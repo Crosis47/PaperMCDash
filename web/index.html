@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Paper Plugin Updater</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="layout topbar-content">
+      <span class="brand"><span class="brand-icon" aria-hidden="true">▤</span> Paper Plugin Updater</span>
+      <div class="topbar-actions">
+        <span id="server-version" class="server-version">Paper server</span>
+        <button id="settings" type="button" aria-haspopup="dialog">Settings</button>
+      </div>
+    </div>
+  </header>
+  <main class="layout">
+    <div class="page-heading">
+      <div>
+        <h1>Plugin inventory</h1>
+        <p id="directory" class="directory"></p>
+      </div>
+      <button id="scan" class="primary" type="button"><span aria-hidden="true">↻</span> Scan plugins</button>
+    </div>
+    <div class="overview" aria-label="Inventory summary">
+      <div><span>JARs found</span><strong id="count-all">—</strong></div>
+      <div><span>Exact file matches</span><strong id="count-exact">—</strong></div>
+      <div><span>Sources to review</span><strong id="count-review">—</strong></div>
+      <div><span>Newer releases</span><strong id="count-newer">—</strong></div>
+    </div>
+    <p id="scan-status" class="scan-status" role="status">Loading inventory…</p>
+    <p id="scan-error" class="notice error" role="alert" hidden></p>
+    <p id="source-error" class="notice" role="status" hidden></p>
+    <section class="inventory" aria-labelledby="table-heading">
+      <div class="inventory-toolbar">
+        <h2 id="table-heading">Plugins</h2>
+        <label class="sr-only" for="search">Filter by plugin name, JAR, or source</label>
+        <input type="search" id="search" placeholder="Filter plugins…">
+        <label class="sr-only" for="filter">Filter by status</label>
+        <select id="filter">
+          <option value="all">All statuses</option>
+          <option value="review">Sources to review</option>
+          <option value="exact">Exact file matches</option>
+          <option value="confirmed">Confirmed sources</option>
+          <option value="local">Locally managed</option>
+          <option value="newer">Newer releases</option>
+          <option value="issues">JAR issues</option>
+        </select>
+      </div>
+      <div id="table-scroll" class="table-scroll" tabindex="0" aria-label="Plugin table">
+        <table>
+          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed</th><th scope="col">Source</th><th scope="col">Release check</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="empty">Waiting for the first scan.</p>
+    </section>
+  </main>
+  <dialog id="details" aria-labelledby="detail-name">
+    <div class="dialog-heading">
+      <div><h2 id="detail-name"></h2><p id="detail-file" class="directory"></p></div>
+      <form method="dialog"><button aria-label="Close plugin details" class="close" type="submit" autofocus>×</button></form>
+    </div>
+    <div id="detail-body"></div>
+    <form id="source-form">
+      <h3>Track a source</h3>
+      <label for="source-kind">Source selection</label>
+      <select id="source-kind" name="kind">
+        <option value="auto">Automatic discovery</option>
+        <option value="project">Confirm a project URL</option>
+        <option value="local">Manage locally</option>
+      </select>
+      <label for="source-url" id="source-url-label" hidden>Project URL</label>
+      <input type="url" id="source-url" name="url" placeholder="Paste a project or repository URL" maxlength="500" hidden>
+      <div class="form-actions"><button id="save-source" class="primary" type="submit">Save source</button><span id="form-status" role="status"></span></div>
+    </form>
+  </dialog>
+  <dialog id="credential-settings" aria-labelledby="credential-heading">
+    <div class="dialog-heading">
+      <div>
+        <h2 id="credential-heading">Source credentials</h2>
+        <p class="directory">Public checks generally work without credentials. Changes apply on the next scan.</p>
+      </div>
+      <form method="dialog"><button aria-label="Close settings" class="close" type="submit" autofocus>×</button></form>
+    </div>
+    <p id="credential-loading" class="notice" role="status" hidden></p>
+    <div id="credential-list" class="credential-list"></div>
+  </dialog>
+</body>
+</html>

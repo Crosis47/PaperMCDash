@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+func openStore(ctx context.Context, directory string) (*sql.DB, error) {
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", filepath.Join(directory, "inventory.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS source_choices (
+		server_path TEXT NOT NULL,
+		plugin_key TEXT NOT NULL,
+		provider TEXT NOT NULL,
+		project TEXT NOT NULL,
+		url TEXT NOT NULL,
+		PRIMARY KEY (server_path, plugin_key)
+	);
+	CREATE TABLE IF NOT EXISTS provider_credentials (
+		provider TEXT PRIMARY KEY,
+		secret BLOB NOT NULL
+	)`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func sourceChoices(ctx context.Context, db *sql.DB, serverPath string) (map[string]Source, error) {
+	rows, err := db.QueryContext(ctx, `SELECT plugin_key, provider, project, url FROM source_choices WHERE server_path = ?`, serverPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	choices := make(map[string]Source)
+	for rows.Next() {
+		var key string
+		var source Source
+		if err := rows.Scan(&key, &source.Provider, &source.Project, &source.URL); err != nil {
+			return nil, err
+		}
+		choices[key] = source
+	}
+	return choices, rows.Err()
+}
+
+func saveChoice(ctx context.Context, db *sql.DB, serverPath, key string, source *Source) error {
+	if source == nil {
+		_, err := db.ExecContext(ctx, `DELETE FROM source_choices WHERE server_path = ? AND plugin_key = ?`, serverPath, key)
+		return err
+	}
+	_, err := db.ExecContext(ctx, `INSERT INTO source_choices (server_path, plugin_key, provider, project, url)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT(server_path, plugin_key) DO UPDATE SET provider = excluded.provider,
+		project = excluded.project, url = excluded.url`, serverPath, key, source.Provider, source.Project, source.URL)
+	return err
+}
