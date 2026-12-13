@@ -49,6 +49,8 @@ type fileEntry struct {
 	Dir      bool      `json:"directory"`
 	Size     int64     `json:"size"`
 	Modified time.Time `json:"modified"`
+	Revision string    `json:"revision,omitempty"`
+	Editable bool      `json:"editable,omitempty"`
 }
 
 func openFileManager(ctx context.Context, configured string, dashboardAuth *oidcAuth) (*fileManager, error) {
@@ -126,9 +128,7 @@ func (m *fileManager) registerRoutes(mux *http.ServeMux, passwordProtected bool)
 			if relative == "" {
 				relative = "."
 			}
-			if _, err := filepath.Localize(relative); err != nil || (relative != "." && slices.ContainsFunc(strings.Split(relative, "/"), func(name string) bool {
-				return !validFileName(name)
-			})) {
+			if !validFilePath(relative) {
 				writeError(w, http.StatusBadRequest, "Invalid file path")
 				return
 			}
@@ -141,7 +141,10 @@ func (m *fileManager) registerRoutes(mux *http.ServeMux, passwordProtected bool)
 	mux.HandleFunc("GET /api/files/preview", browse(previewFile, canRead, readMessage))
 	mux.HandleFunc("GET /api/files/download", browse(downloadFile, canRead, readMessage))
 	mux.HandleFunc("PUT /api/files/upload", browse(m.uploadFile, m.canWrite, writeMessage))
-	mux.HandleFunc("POST /api/files/folder", browse(createFolder, m.canWrite, writeMessage))
+	mux.HandleFunc("POST /api/files/folder", browse(m.createFolder, m.canWrite, writeMessage))
+	for _, action := range []string{"copy", "rename", "delete"} {
+		mux.HandleFunc("POST /api/files/"+action, browse(m.changeEntry(action), m.canWrite, writeMessage))
+	}
 	mux.HandleFunc("PUT /api/files/yaml", browse(m.saveText, m.canWrite, writeMessage))
 	mux.HandleFunc("POST /api/files/yaml/validate", browse(validateText, m.canWrite, writeMessage))
 	mux.HandleFunc("PUT /api/files/edit", browse(m.saveText, m.canWrite, writeMessage))
@@ -163,6 +166,13 @@ func (m *fileManager) registerRoutes(mux *http.ServeMux, passwordProtected bool)
 			writeJSON(w, http.StatusOK, map[string]bool{"signedOut": true})
 		})
 	}
+}
+
+func validFilePath(relative string) bool {
+	_, err := filepath.Localize(relative)
+	return err == nil && (relative == "." || !slices.ContainsFunc(strings.Split(relative, "/"), func(name string) bool {
+		return !validFileName(name)
+	}))
 }
 
 func validFileName(name string) bool {
@@ -206,7 +216,9 @@ func fileError(w http.ResponseWriter, err error) {
 	}
 }
 
-func createFolder(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+func (m *fileManager) createFolder(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+	m.write.Lock()
+	defer m.write.Unlock()
 	if relative == "." || strings.TrimSpace(path.Base(relative)) == "" {
 		writeError(w, http.StatusBadRequest, "Enter a folder name")
 		return
@@ -243,9 +255,17 @@ func listFiles(w http.ResponseWriter, r *http.Request, root *os.Root, relative s
 		if !validFileName(entry.Name()) {
 			continue
 		}
-		info, err := entry.Info()
+		// Read the same metadata used for mutation checks. On Windows, directory
+		// listings can still report an older timestamp after a child is created.
+		name := path.Join(relative, entry.Name())
+		info, err := root.Lstat(filepath.FromSlash(name))
 		if err == nil && (info.Mode().IsRegular() || info.IsDir()) {
-			result = append(result, fileEntry{entry.Name(), info.IsDir(), info.Size(), info.ModTime()})
+			format := editorFormat(entry.Name())
+			result = append(result, fileEntry{
+				Name: entry.Name(), Dir: info.IsDir(), Size: info.Size(), Modified: info.ModTime(),
+				Revision: fileVersion(root, name, info, nil),
+				Editable: !info.IsDir() && info.Size() <= filePreviewLimit && format != "" && format != "log",
+			})
 		}
 	}
 	slices.SortStableFunc(result, func(a, b fileEntry) int {
@@ -446,7 +466,7 @@ func (m *fileManager) replaceFile(w http.ResponseWriter, r *http.Request, root *
 			} else {
 				writeJSON(w, http.StatusConflict, map[string]any{
 					"error":    "A file already exists at this destination.",
-					"conflict": fileEntry{path.Base(relative), false, info.Size(), info.ModTime()},
+					"conflict": fileEntry{Name: path.Base(relative), Size: info.Size(), Modified: info.ModTime()},
 					"version":  version,
 				})
 			}

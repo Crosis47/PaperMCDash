@@ -8,6 +8,14 @@ function setupFileManager() {
   const rows = $('file-rows');
   const open = $('files-open');
   const download = $('files-download');
+  const saveLocal = $('files-save-as');
+  saveLocal.hidden = !window.showSaveFilePicker;
+  const menu = $('file-menu');
+  const deletion = $('file-delete');
+  const details = $('file-details');
+  let clipboard;
+  let renaming;
+  let deleting;
   const preview = $('file-preview');
   const editorHost = $('file-yaml');
   const syntaxStatus = $('file-yaml-syntax');
@@ -236,8 +244,12 @@ function setupFileManager() {
       control.tabIndex = current || (!selected && row.rowIndex === 1) ? 0 : -1;
     }
     open.disabled = !selected;
+    $('files-delete').hidden = !canWrite || search.disabled;
+    $('files-delete').disabled = !selected;
+    $('files-paste').hidden = !canWrite || !clipboard || search.disabled;
     open.textContent = selected?.directory ? 'Open folder' : 'Preview';
     const downloadable = selected && !selected.directory;
+    saveLocal.disabled = !downloadable;
     if (downloadable) download.href = api('download', { root: location.root, path: childPath(location.path, selected.name) });
     else download.removeAttribute('href');
     download.setAttribute('aria-disabled', String(!downloadable));
@@ -254,6 +266,7 @@ function setupFileManager() {
   }
 
   function renderEntries() {
+    menu.hidePopover();
     const comparisons = {
       name: (a, b) => names.compare(a.name, b.name),
       type: (a, b) => names.compare(fileType(a), fileType(b)),
@@ -281,16 +294,10 @@ function setupFileManager() {
         dropFolders.set(row, target);
       } else {
         row.draggable = true;
+        name.draggable = true;
         name.title = 'Drag to Download or to your desktop in supported browsers';
-        row.addEventListener('dragstart', (event) => {
-          select(entry);
-          dragged = new URL(api('download', target), window.location.origin).href;
-          event.dataTransfer.effectAllowed = 'copy';
-          // Chromium hands the authenticated download URL to its desktop drag handler.
-          event.dataTransfer.setData('DownloadURL', `application/octet-stream:${entry.name.replaceAll(':', '_')}:${dragged}`);
-          event.dataTransfer.setData('application/x-papermcdash-file', 'download');
-        });
-        row.addEventListener('dragend', finishDrag);
+        row.addEventListener('dragstart', event => startDownloadDrag(event, entry));
+        row.addEventListener('dragend', endDownloadDrag);
       }
       row.addEventListener('click', (event) => {
         if (!name.contains(event.target)) {
@@ -557,6 +564,7 @@ function setupFileManager() {
   });
 
   async function loadAccess() {
+    clipboard = undefined;
     try {
       const access = await request('/api/files');
       roots = access.roots;
@@ -699,6 +707,27 @@ function setupFileManager() {
     highlighted?.classList.add('file-drop-target');
   }
 
+  // Keep native link data out of the transfer so Explorer gets a file, not a shortcut.
+  function startDownloadDrag(event, entry) {
+    if (!entry || entry.directory) return;
+    select(entry);
+    dragged = download.href;
+    event.dataTransfer.clearData();
+    event.dataTransfer.effectAllowed = 'copy';
+    event.dataTransfer.setData('DownloadURL', `application/octet-stream:${entry.name}:${dragged}`);
+  }
+
+  function endDownloadDrag(event) {
+    if (dragged && event.dataTransfer.dropEffect === 'none') {
+      status.textContent = saveLocal.hidden ? 'If the drop failed, use Download.' :
+        'If the drop failed, choose Save as… to save the file to your desktop.';
+    }
+    finishDrag();
+  }
+  download.addEventListener('dragstart', event => startDownloadDrag(event, selected));
+  download.addEventListener('dragend', endDownloadDrag);
+  saveLocal.addEventListener('click', saveAs);
+
   function finishDrag() {
     highlight(null);
     dragged = null;
@@ -714,7 +743,7 @@ function setupFileManager() {
   document.addEventListener('dragover', (event) => {
     if (!dragged && !event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
-    const control = dragged ? event.target.closest('#files-download') : uploadDestination(event);
+    const control = dragged ? event.target.closest('#files-download, #files-save-as') : uploadDestination(event);
     highlight(control);
     event.dataTransfer.dropEffect = control ? 'copy' : 'none';
   });
@@ -729,7 +758,9 @@ function setupFileManager() {
     const url = dragged;
     finishDrag();
     if (url) {
-      if (download.contains(event.target)) {
+      if (saveLocal.contains(event.target)) {
+        saveAs();
+      } else if (download.contains(event.target)) {
         download.href = url;
         download.click();
         select(selected);
@@ -805,14 +836,189 @@ function setupFileManager() {
     }
   });
 
-  let parentFolder;
-  $('files-new').addEventListener('click', () => {
-    parentFolder = location;
-    $('folder-parent').textContent = label(parentFolder);
-    $('folder-error').hidden = true;
-    folderName.value = '';
-    folderDialog.showModal();
+  function item(entry) {
+    return { entry, folder: location, root: location.root, path: childPath(location.path, entry.name) };
+  }
+
+  function change(action, source, options = {}) {
+    return request(api(action, { root: source.root, path: source.path, ...options }), {
+      method: 'POST', headers: { 'If-Match': `"${source.entry.revision}"` },
+    });
+  }
+
+  async function refreshAfter(folder, message, name) {
+    if (location !== folder) return;
+    if (name) search.value = '';
+    await browse(folder, false, message);
+    if (location !== folder) return;
+    if (name) select(entries.find(entry => entry.name === name));
+    (rows.querySelector('button[tabindex="0"]') || details).focus();
+  }
+
+  function copySelected() {
+    clipboard = item(selected);
+    $('files-paste').hidden = false;
+    status.textContent = `Copied ${selected.name}. Open a folder and choose Paste.`;
+  }
+
+  let pasting = false;
+  async function paste(destination = location) {
+    if (!clipboard || pasting || !canWrite || search.disabled) return;
+    const source = clipboard;
+    const folder = location;
+    let name = source.entry.name;
+    if (destination === folder && entries.some(entry => entry.name === name)) {
+      const dot = source.entry.directory ? -1 : name.lastIndexOf('.');
+      const base = dot > 0 ? name.slice(0, dot) : name;
+      const extension = dot > 0 ? name.slice(dot) : '';
+      let i = 1;
+      do {
+        name = `${base} - Copy${i === 1 ? '' : ' (' + i + ')'}${extension}`;
+        i++;
+      } while (entries.some(entry => entry.name === name));
+    }
+    pasting = true;
+    $('files-paste').disabled = true;
+    status.textContent = `Copying ${name}…`;
+    try {
+      await change('copy', source, { toRoot: destination.root, toPath: destination.path, name });
+      if (destination !== folder) folders.delete(label(destination));
+      await refreshAfter(folder, `Copied ${name} to ${label(destination)}.`, destination === folder ? name : undefined);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      pasting = false;
+      $('files-paste').disabled = false;
+    }
+  }
+
+  function confirmDelete() {
+    if (!canWrite || !selected || deletion.open) return;
+    deleting = item(selected);
+    $('delete-detail').textContent = `Delete “${label(deleting)}” from the server? This cannot be undone.` +
+      (selected.directory ? ' Only empty folders can be deleted.' : '');
+    $('delete-error').hidden = true;
+    deletion.showModal();
+  }
+  $('files-delete').addEventListener('click', confirmDelete);
+  $('files-paste').addEventListener('click', () => paste());
+  $('delete-cancel').addEventListener('click', () => deletion.close());
+  deletion.addEventListener('cancel', event => {
+    if ($('delete-confirm').disabled) event.preventDefault();
   });
+  $('delete-confirm').addEventListener('click', async () => {
+    const source = deleting;
+    $('delete-confirm').disabled = $('delete-cancel').disabled = true;
+    try {
+      await change('delete', source);
+      deletion.close();
+      if (clipboard && label(clipboard) === label(source)) clipboard = undefined;
+      await refreshAfter(source.folder, `Deleted ${label(source)}.`);
+    } catch (error) {
+      $('delete-error').textContent = error.message;
+      $('delete-error').hidden = false;
+    } finally {
+      $('delete-confirm').disabled = $('delete-cancel').disabled = false;
+    }
+  });
+
+  async function saveAs() {
+    const url = download.href;
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: selected.name, startIn: 'desktop' });
+      const response = await dashboardFetch(url);
+      if (!response.ok || !response.headers.get('Content-Disposition')?.startsWith('attachment')) {
+        throw new Error('Download failed. Refresh the folder and try again.');
+      }
+      await response.body.pipeTo(await handle.createWritable());
+      status.textContent = `Saved ${handle.name}.`;
+    } catch (error) {
+      if (error.name !== 'AbortError') status.textContent = `${error.message} Try Download instead.`;
+    }
+  }
+
+  details.addEventListener('contextmenu', event => {
+    if (search.disabled) return;
+    event.preventDefault();
+    menu.hidePopover();
+    const control = event.target.closest('tr')?.querySelector('.file-name');
+    const entry = entries.find(entry => entry.name === control?.dataset.name);
+    select(entry);
+    (control || details).focus({ preventScroll: true });
+    menu.replaceChildren();
+    function action(text, run, shortcut, disabled = false) {
+      const option = button(text, () => {
+        menu.hidePopover();
+        (control || details).focus({ preventScroll: true });
+        run();
+      }, text === 'Delete' ? 'danger' : '');
+      option.setAttribute('role', 'menuitem');
+      if (shortcut) option.append(element('kbd', shortcut));
+      option.disabled = disabled;
+      menu.append(option);
+    }
+    if (entry) {
+      action(entry.directory ? 'Open' : canWrite && entry.editable ? 'Edit' : 'Preview', openSelected, 'Enter');
+      if (!entry.directory) {
+        action('Download', () => download.click());
+        if (window.showSaveFilePicker) action('Save as…', saveAs);
+      }
+      if (canWrite) {
+        menu.append(element('hr'));
+        action('Copy', copySelected, 'Ctrl+C');
+        action('Paste', () => paste(entry.directory ? dropFolders.get(control.closest('tr')) : location), 'Ctrl+V', !clipboard || pasting);
+        action('Rename', () => nameDialog(entry), 'F2');
+        action('Delete', confirmDelete, 'Del');
+      }
+    } else {
+      if (canWrite) {
+        action('New folder', () => nameDialog());
+        action('Upload', () => upload.click());
+        action('Paste', () => paste(), 'Ctrl+V', !clipboard || pasting);
+      }
+      action('Refresh', () => browse(location));
+    }
+    menu.showPopover();
+    menu.style.left = Math.max(6, Math.min(event.clientX, innerWidth - menu.offsetWidth - 6)) + 'px';
+    menu.style.top = Math.max(6, Math.min(event.clientY, innerHeight - menu.offsetHeight - 6)) + 'px';
+    menu.querySelector('button').focus({ preventScroll: true });
+  });
+  menu.addEventListener('keydown', event => {
+    const options = [...menu.querySelectorAll('button:enabled')];
+    const index = options.indexOf(document.activeElement);
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
+    if (event.key === 'Tab') menu.hidePopover();
+    if (next === undefined) return;
+    event.preventDefault();
+    options[(next + options.length) % options.length].focus();
+  });
+  panel.addEventListener('keydown', event => {
+    if (!canWrite || search.disabled || event.altKey || event.target.closest('input,textarea,[contenteditable]')) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() === 'v' && clipboard) paste();
+      else if (event.key.toLowerCase() === 'c' && selected && rows.contains(event.target)) copySelected();
+      else return;
+    } else if (selected && rows.contains(event.target) && event.key === 'Delete') confirmDelete();
+    else if (selected && rows.contains(event.target) && event.key === 'F2') nameDialog(selected);
+    else return;
+    event.preventDefault();
+  });
+
+  let parentFolder;
+  function nameDialog(entry) {
+    renaming = entry && item(entry);
+    parentFolder = location;
+    $('folder-title').textContent = entry ? 'Rename' : 'New folder';
+    $('folder-create').textContent = entry ? 'Rename' : 'Create';
+    folderName.labels[0].textContent = entry ? 'New name' : 'Folder name';
+    $('folder-parent').textContent = label(renaming || parentFolder);
+    $('folder-error').hidden = true;
+    folderName.value = entry?.name || '';
+    folderDialog.showModal();
+    const dot = folderName.value.lastIndexOf('.');
+    folderName.setSelectionRange(0, !entry?.directory && dot > 0 ? dot : folderName.value.length);
+  }
+  $('files-new').addEventListener('click', () => nameDialog());
   $('folder-cancel').addEventListener('click', () => folderDialog.close());
   folderDialog.addEventListener('cancel', (event) => {
     if ($('folder-create').disabled) event.preventDefault();
@@ -823,7 +1029,7 @@ function setupFileManager() {
     const name = folderName.value.trim();
     const errorBox = $('folder-error');
     if (!name || name === '.' || name === '..' || /[\\/:]/.test(name)) {
-      errorBox.textContent = 'Enter a single folder name without slashes or colons.';
+      errorBox.textContent = 'Enter a single name without slashes or colons.';
       errorBox.hidden = false;
       folderName.focus();
       return;
@@ -832,16 +1038,10 @@ function setupFileManager() {
     const controls = [folderName, $('folder-create'), $('folder-cancel')];
     for (const control of controls) control.disabled = true;
     try {
-      await request(api('folder', target), { method: 'POST' });
+      if (renaming) await change('rename', renaming, { name });
+      else await request(api('folder', target), { method: 'POST' });
       folderDialog.close();
-      if (location === parentFolder) {
-        search.value = '';
-        await browse(parentFolder, false, `Created ${label(target)}.`);
-        if (location === parentFolder) {
-          select(entries.find((entry) => entry.directory && entry.name === name));
-          rows.querySelector('[aria-pressed="true"]')?.focus();
-        }
-      }
+      await refreshAfter(parentFolder, renaming ? `Renamed to ${name}.` : `Created ${label(target)}.`, name);
     } catch (error) {
       errorBox.textContent = error.message;
       errorBox.hidden = false;

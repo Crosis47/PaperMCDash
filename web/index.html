@@ -313,14 +313,17 @@
           <span aria-hidden="true">↑</span><input type="file" id="file-upload" multiple>Upload
         </label>
         <button id="files-open" type="button" disabled>Preview</button>
+        <button id="files-paste" type="button" hidden>Paste</button>
+        <button id="files-delete" type="button" hidden disabled>Delete</button>
         <a id="files-download" role="link" aria-disabled="true" title="Select a file or drag it here to download">Download</a>
+        <button id="files-save-as" type="button" title="Choose a local folder or your desktop" hidden disabled>Save as…</button>
       </div>
       <div class="file-explorer-body">
         <nav id="file-folders" aria-label="Folders">
           <p>Folders</p>
           <ul id="file-root"></ul>
         </nav>
-        <div id="file-details">
+        <div id="file-details" tabindex="-1">
           <div id="files-table" class="table-scroll" aria-label="Files and folders">
             <table class="files-table">
               <thead>
@@ -333,13 +336,24 @@
               </thead>
               <tbody id="file-rows"></tbody>
             </table>
+            <p id="files-empty" class="files-empty" hidden></p>
           </div>
-          <p id="files-empty" class="files-empty" hidden></p>
         </div>
       </div>
       <footer class="file-summary"><span id="files-count"></span><span id="files-selection" role="status"></span></footer>
     </section>
   </main>
+
+  <div id="file-menu" role="menu" aria-label="File actions" popover="auto"></div>
+  <dialog id="file-delete" aria-labelledby="delete-title" aria-describedby="delete-detail">
+    <h2 id="delete-title">Delete permanently?</h2>
+    <p class="directory" id="delete-detail"></p>
+    <p id="delete-error" class="notice error" role="alert" hidden></p>
+    <div class="files-actions">
+      <button type="button" id="delete-cancel" autofocus>Cancel</button>
+      <button type="button" id="delete-confirm">Delete</button>
+    </div>
+  </dialog>
 
   <dialog id="folder-dialog" aria-labelledby="folder-title">
     <form id="folder-form">

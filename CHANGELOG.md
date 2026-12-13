@@ -7,6 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Right-click files and folders for actions. Admins can rename with **F2**, copy and paste with **Ctrl+C** and **Ctrl+V**, and press **Delete** to confirm permanent deletion of a file or empty folder.
+- Use **Save as…** in supported browsers to choose a local destination when desktop drag and drop is unavailable.
+
+### Changed
+
+- The file manager fills the available window space and resizes with the browser. The folder tree and file list scroll independently.
+
+### Fixed
+
+- YAML comments and values keep their highlighting when opening or reopening a file.
+- The editor remains visible and scrollable when a browser blocks generated styles.
+- Scrollbars leave room for rounded corners on dialogs, tables, and previews.
+
 ## [0.2.0-beta.5] - 2026-12-13
 
 ### Added

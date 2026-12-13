@@ -64,6 +64,28 @@
 }
 
 * { box-sizing: border-box; }
+/* Leave the rounded ends of scrollable panels clear, including on systems
+   with always-visible scrollbars. Keep the full track available for dragging. */
+@media (forced-colors: none) {
+  :where(dialog, .table-scroll, .file-content, #file-diff, #file-menu, #history-output, #console-suggestions) {
+    @supports not selector(::-webkit-scrollbar) {
+      scrollbar-color: var(--muted) transparent;
+      scrollbar-width: thin;
+    }
+    @supports selector(::-webkit-scrollbar) {
+      &::-webkit-scrollbar { width: 14px; height: 14px; }
+      &::-webkit-scrollbar-track { margin: 8px; }
+      &::-webkit-scrollbar-corner { background: transparent; }
+      &::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--muted) 75%, var(--border));
+        background-clip: padding-box;
+        border: 3px solid transparent;
+        border-radius: 10px;
+      }
+      &::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+    }
+  }
+}
 [hidden] { display: none !important; }
 .sign-in-page { display: grid; grid-template-columns: 1fr; min-height: 100dvh; place-items: center; padding: 20px; }
 .sign-in-card { width: min(100%, 420px); padding: 28px; }
@@ -226,15 +248,59 @@ dialog::backdrop { background: #070d0bd9; }
 .credential-feedback.failed { color: var(--error-text); }
 .console-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .files-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.files-heading { margin-bottom: 18px; }
+body:has(#files-view:not([hidden])) {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+#files-view {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: clamp(10px, 1.5vw, 24px);
+}
+.files-heading { margin-bottom: 12px; }
 .files-heading h1 { font-size: clamp(27px, 3vw, 34px); }
 .files-actions button { min-height: 34px; font-size: 13px; }
-#files-status:not(:empty) { margin-block: 0 14px; }
-.file-explorer { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px #0001; }
+#files-status { margin: 0; }
+#files-status:not(:empty) { margin-bottom: 14px; }
+.file-explorer { display: flex; flex-direction: column; flex: 1 0 auto; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px #0001; }
 .file-location-bar, .file-command-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .file-location-bar { background: var(--sidebar-bg); }
 #files-search { width: clamp(145px, 22%, 260px); min-height: 36px; border-color: var(--border); font-size: 13px; }
-#folder-dialog { width: min(410px, calc(100% - 24px)); }
+#folder-dialog, #file-delete { width: min(410px, calc(100% - 24px)); }
+#delete-detail { overflow-wrap: anywhere; }
+#delete-confirm, #files-delete:enabled, #file-menu .danger { color: var(--error-text); }
+#file-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(222px, calc(100vw - 12px));
+  max-height: calc(100dvh - 12px);
+  overflow: auto;
+  padding: 5px;
+  background: var(--panel);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px #0003;
+}
+#file-menu button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+#file-menu button:is(:hover, :focus-visible):enabled { background: var(--control-bg); }
+#file-menu kbd { color: var(--muted); font: inherit; font-size: 12px; }
+#file-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px; }
 #folder-form { display: grid; gap: 10px; }
 #folder-form .files-actions { justify-content: flex-end; }
 #folder-form input { width: 100%; min-width: 0; }
@@ -259,7 +325,13 @@ dialog::backdrop { background: #070d0bd9; }
 .file-upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .file-upload:focus-within, .file-content:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .file-upload:has(input:disabled) { opacity: .65; cursor: wait; }
-.file-explorer-body { display: grid; grid-template-columns: clamp(150px, 19%, 220px) minmax(0, 1fr); min-height: clamp(350px, 55vh, 670px); }
+.file-explorer-body {
+  flex: 1 0 120px;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(150px, 19%, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
 #file-folders { overflow: auto; padding: 12px 7px; background: color-mix(in srgb, var(--sidebar-bg), var(--panel) 45%); border-right: 1px solid var(--border); }
 #file-folders p { margin: 2px 8px 7px; color: var(--muted); font-size: 12px; font-weight: 650; }
 #file-folders ul { display: grid; gap: 2px; margin: 0; padding-inline-start: 12px; list-style: none; }
@@ -277,8 +349,7 @@ dialog::backdrop { background: #070d0bd9; }
 .document-icon::before { content: ''; position: absolute; inset: 0 2px; border: 1px solid var(--strong-border); border-radius: 2px; background: var(--panel); }
 .document-icon::after { content: ''; position: absolute; inset: 5px 5px; border-block: 1px solid var(--muted); }
 .files-empty { padding: 38px 15px; color: var(--muted); text-align: center; font-size: 13px; }
-#files-table, #file-folders { max-height: clamp(350px, 62vh, 800px); }
-#files-table { border-radius: 0; overflow: auto; scroll-padding-top: 40px; }
+#files-table { height: 100%; border-radius: 0; overflow: auto; scroll-padding-top: 40px; }
 #files-table th { position: sticky; top: 0; z-index: 1; background: var(--panel); box-shadow: inset 0 -1px var(--border); }
 .files-table { min-width: 515px; font-size: 13px; }
 .files-table :is(th, td) { height: 35px; padding: 0 10px; border-top: 0; text-align: start; }
@@ -304,9 +375,15 @@ dialog::backdrop { background: #070d0bd9; }
 #files-folders-toggle { display: none; }
 @media (max-width: 840px) {
   #files-folders-toggle { display: inline-flex; }
-  .file-explorer-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
-  #file-folders { display: none; max-height: 185px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .file-explorer-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(min(40%, 185px)) minmax(0, 1fr); }
+  #file-details { grid-row: 2; }
+  #file-folders { display: none; border-right: 0; border-bottom: 1px solid var(--border); }
   .file-explorer:has(#files-folders-toggle[aria-expanded="true"]) #file-folders { display: block; }
+}
+@media (max-height: 480px) {
+  #files-view { padding-block: 4px; }
+  .files-heading { margin-bottom: 4px; }
+  .file-location-bar, .file-command-bar { padding-block: 3px; }
 }
 @media (max-width: 540px) {
   .file-location-bar { flex-wrap: wrap; }
@@ -351,6 +428,44 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
   overflow: hidden;
   resize: vertical;
 }
+/* Keep the gutter beside the document even when the browser rejects CodeMirror's
+   generated stylesheet. Its normal, unlayered rules take precedence. */
+@layer editor-base {
+  #file-preview .cm-editor { position: relative; display: flex; flex-direction: column; min-width: 0; }
+  #file-preview .cm-scroller {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    height: 100%;
+    min-height: 0;
+    overflow: auto;
+    overflow-anchor: none;
+    z-index: 0;
+    font-family: monospace;
+  }
+  #file-preview .cm-content { flex: 2 0 auto; min-height: 100%; white-space: pre; overflow-wrap: normal; outline: none; }
+  #file-preview .cm-lineWrapping { flex-shrink: 1; white-space: break-spaces; overflow-wrap: anywhere; }
+  #file-preview .cm-gutters { display: flex; flex-shrink: 0; height: 100%; inset-inline-start: 0; z-index: 2; user-select: none; }
+  #file-preview .cm-gutter { display: flex; flex-direction: column; flex-shrink: 0; min-height: 100%; overflow: hidden; }
+  #file-preview .cm-gutterElement { box-sizing: border-box; flex-shrink: 0; }
+  #file-preview .cm-lineNumbers .cm-gutterElement { text-align: right; white-space: nowrap; padding-inline: 5px 3px; }
+  #file-preview .cm-layer, #file-preview .cm-layer > * { position: absolute; pointer-events: none; }
+  #file-preview .cm-layer { top: 0; left: 0; user-select: none; contain: size style; }
+  #file-diff .cm-mergeViewEditors { display: flex; }
+  #file-diff .cm-mergeViewEditor { flex: 1; min-width: 0; }
+  #file-diff .cm-scroller { overflow: visible; height: auto; }
+}
+#file-preview .token-strong { font-weight: bold; }
+#file-preview .token-emphasis { font-style: italic; }
+#file-preview .token-link { text-decoration: underline; }
+#file-preview .token-key { color: var(--yaml-key); }
+#file-preview .token-string { color: var(--yaml-string); }
+#file-preview .token-number { color: var(--yaml-number); }
+#file-preview .token-literal { color: var(--yaml-literal); }
+#file-preview .token-comment { color: var(--yaml-comment); font-style: italic; }
+#file-preview .token-tag { color: var(--yaml-tag); }
+#file-preview .token-punctuation { color: var(--yaml-punctuation); }
+#file-preview .token-invalid { color: var(--error-text); }
 #file-yaml .cm-editor { height: 100%; }
 #file-yaml .cm-editor.cm-focused { outline: 2px solid var(--accent); outline-offset: -2px; }
 #file-yaml .cm-scroller { font: inherit; }
@@ -462,6 +577,12 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 
 @media (max-width: 720px) {
   body { display: block; }
+  body:has(#files-view:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #files-view { grid-area: 2 / 1; }
   body.sidebar-open { overflow: hidden; }
   .mobile-bar { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; background: var(--sidebar-bg); border-bottom: 1px solid var(--border); font-weight: 650; }
   #open-navigation { flex-shrink: 0; width: 38px; padding-inline: 0; font-size: 19px; }

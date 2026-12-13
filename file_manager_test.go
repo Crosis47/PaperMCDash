@@ -232,3 +232,95 @@ func TestEditorSyntax(t *testing.T) {
 		})
 	}
 }
+
+func TestFileActions(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	config, _ := json.Marshal(map[string]string{"Source": src, "Target": dst})
+	auth := &oidcAuth{config: oidcConfig{sessionCookie: fileSessionCookie}, sessions: map[string]oidcSession{
+		"admin": {role: oidcAdmin, renewedAt: time.Now()},
+	}}
+	manager, err := openFileManager(t.Context(), string(config), auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.close()
+	mux := http.NewServeMux()
+	manager.registerRoutes(mux, true)
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(src, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.yml", "first")
+	write("b.yml", "second")
+	if err := os.Mkdir(filepath.Join(src, "folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("folder/inner", "nested")
+	list := func() map[string]string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/files/list?root=Source", nil))
+		var entries []fileEntry
+		if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil {
+			t.Fatal(err)
+		}
+		result := map[string]string{}
+		for _, entry := range entries {
+			result[entry.Name] = entry.Revision
+		}
+		return result
+	}
+	revisions := list()
+	send := func(action, source, root, parent, name, session string, want int) {
+		t.Helper()
+		q := url.Values{"root": {"Source"}, "path": {source}, "toRoot": {root}, "toPath": {parent}, "name": {name}}
+		r := httptest.NewRequest("POST", "/api/files/"+action+"?"+q.Encode(), nil)
+		r.Header.Set("If-Match", `"`+revisions[source]+`"`)
+		r.AddCookie(&http.Cookie{Name: fileSessionCookie, Value: session})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %q: got %d %s, want %d", action, source, w.Code, w.Body.String(), want)
+		}
+	}
+	for _, action := range []string{"rename", "copy", "delete"} {
+		send(action, "a.yml", "Target", "", "copy", "", 403)
+		send(action, ".", "Target", "", "copy", "admin", 400)
+		send(action, "../other", "Target", "", "copy", "admin", 400)
+	}
+	send("copy", "a.yml", "Target", "../bad", "copy", "admin", 400)
+	send("copy", "folder", "Source", "folder", "loop", "admin", 400)
+	send("copy", "folder", "Target", "", "new", "admin", 200)
+	send("copy", "a.yml", "Target", "new", "copy", "admin", 200)
+	send("copy", "b.yml", "Target", "new", "copy", "admin", 409)
+	send("rename", "a.yml", "", "", "../bad", "admin", 400)
+	send("rename", "a.yml", "", "", "b.yml", "admin", 409)
+	send("delete", "folder", "", "", "", "admin", 409)
+	send("rename", "folder", "", "", "renamed", "admin", 200)
+	send("rename", "b.yml", "", "", "c.yml", "admin", 200)
+	write("a.yml", "changed")
+	send("delete", "a.yml", "", "", "", "admin", 409)
+	revisions = list()
+	send("delete", "c.yml", "", "", "", "admin", 200)
+	if _, err := os.Stat(filepath.Join(src, "c.yml")); !os.IsNotExist(err) {
+		t.Fatalf("expected deleted file, got %v", err)
+	}
+	for name, want := range map[string]string{
+		filepath.Join(src, "a.yml"): "changed", filepath.Join(src, "renamed", "inner"): "nested",
+		filepath.Join(dst, "new", "copy"): "first", filepath.Join(dst, "new", "inner"): "nested",
+	} {
+		if got, err := os.ReadFile(name); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", name, got, err)
+		}
+	}
+	if err := os.Symlink(dst, filepath.Join(src, "renamed", "link")); err == nil {
+		revisions = list()
+		send("copy", "renamed", "Target", "", "blocked", "admin", 400)
+		entries, err := os.ReadDir(dst)
+		if err != nil || len(entries) != 1 {
+			t.Errorf("partial copy left behind: %v %v", entries, err)
+		}
+	}
+}

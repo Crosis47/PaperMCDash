@@ -248,7 +248,11 @@ The dashboard discovers the provider at startup. File-only sessions use the same
 
 Admins can drop one or more local files into the file list to upload to the current folder, or onto a folder in the list or sidebar to upload there. **Upload** also accepts multiple files. Each file can be up to 64 MiB. Uploading whole directories is unsupported. The dashboard confirms each replacement and asks again if the destination changes. Canceling skips that file and continues the batch.
 
-Drag a file row onto **Download** to save it, or select the file and click **Download**. Browsers that support dragging downloads to the desktop can also save a file directly into a local folder. Downloading leaves the server copy in place.
+Right-click a file or folder for actions, or right-click empty space for folder actions. Admins can rename with **F2**, copy with **Ctrl+C**, and paste with **Ctrl+V** in the file manager. Paste into the current folder or right-click a destination folder and choose **Paste**. Pasting a duplicate in the current folder creates a numbered copy as needed. Copies do not overwrite existing files.
+
+Select a file or empty folder and press **Delete** or choose **Delete** from the menu. Check the server path before confirming. Deletion is permanent. Nonempty folders must be emptied first.
+
+Drag a file row onto **Download** or click **Download**. You can also drag the row or Download link directly to your desktop in browsers that support file drops outside the browser. If that fails, click **Save as…** or drag the row onto it to choose a local destination. This option appears when the browser provides a save picker. Downloading leaves the server copy in place.
 
 ### Editing and restoring files
 

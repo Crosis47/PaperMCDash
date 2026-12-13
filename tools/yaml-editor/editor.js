@@ -2,7 +2,7 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, drawSelection, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { HighlightStyle, bracketMatching, indentOnInput, indentUnit, syntaxHighlighting, syntaxTree } from '@codemirror/language';
-import { yaml } from '@codemirror/lang-yaml';
+import { yamlMode } from './yaml-mode.js';
 import { json } from '@codemirror/lang-json';
 import { xml } from '@codemirror/lang-xml';
 import { markdown } from '@codemirror/lang-markdown';
@@ -16,19 +16,19 @@ import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import { tags } from '@lezer/highlight';
 
 const colors = HighlightStyle.define([
-  { tag: [tags.heading, tags.strong], fontWeight: 'bold', color: 'var(--yaml-key)' },
-  { tag: tags.emphasis, fontStyle: 'italic' },
-  { tag: [tags.link, tags.url], textDecoration: 'underline', color: 'var(--yaml-tag)' },
-  { tag: [tags.quote, tags.monospace, tags.attributeValue], color: 'var(--yaml-string)' },
-  { tag: [tags.attributeName, tags.definition(tags.variableName)], color: 'var(--yaml-key)' },
-  { tag: [tags.propertyName, tags.definition(tags.propertyName)], color: 'var(--yaml-key)' },
-  { tag: [tags.content, tags.string, tags.special(tags.string)], color: 'var(--yaml-string)' },
-  { tag: [tags.number, tags.integer, tags.float], color: 'var(--yaml-number)' },
-  { tag: [tags.bool, tags.null, tags.atom, tags.keyword], color: 'var(--yaml-literal)' },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: 'var(--yaml-comment)', fontStyle: 'italic' },
-  { tag: [tags.labelName, tags.tagName, tags.typeName, tags.meta, tags.variableName, tags.definition(tags.variableName)], color: 'var(--yaml-tag)' },
-  { tag: [tags.punctuation, tags.separator, tags.bracket, tags.operator], color: 'var(--yaml-punctuation)' },
-  { tag: tags.invalid, color: 'var(--error-text)' },
+  { tag: [tags.heading, tags.strong], class: 'token-key token-strong' },
+  { tag: tags.emphasis, class: 'token-emphasis' },
+  { tag: [tags.link, tags.url], class: 'token-tag token-link' },
+  { tag: [tags.quote, tags.monospace, tags.attributeValue], class: 'token-string' },
+  { tag: [tags.attributeName, tags.definition(tags.variableName)], class: 'token-key' },
+  { tag: [tags.propertyName, tags.definition(tags.propertyName)], class: 'token-key' },
+  { tag: [tags.content, tags.string, tags.special(tags.string)], class: 'token-string' },
+  { tag: [tags.number, tags.integer, tags.float], class: 'token-number' },
+  { tag: [tags.bool, tags.null, tags.atom, tags.keyword], class: 'token-literal' },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], class: 'token-comment' },
+  { tag: [tags.labelName, tags.tagName, tags.typeName, tags.meta, tags.variableName, tags.definition(tags.variableName)], class: 'token-tag' },
+  { tag: [tags.punctuation, tags.separator, tags.bracket, tags.operator], class: 'token-punctuation' },
+  { tag: tags.invalid, class: 'token-invalid' },
 ]);
 
 const numeric = /^[+-]?(?:0x[0-9a-f]+|0o[0-7]+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|\.inf|\.nan)$/i;
@@ -36,9 +36,9 @@ const literal = /^(?:true|false|null|~)$/i;
 const numberMark = Decoration.mark({ class: 'yaml-number' });
 const literalMark = Decoration.mark({ class: 'yaml-literal' });
 
-function colorScalars(view) {
-  const marks = [];
+function yamlDecorations(view) {
   const tree = syntaxTree(view.state);
+  const marks = [];
   for (const { from, to } of view.visibleRanges) {
     tree.iterate({ from, to, enter(node) {
       if (node.name !== 'Literal' || node.node.parent?.name === 'Key') return;
@@ -50,13 +50,13 @@ function colorScalars(view) {
   return Decoration.set(marks, true);
 }
 
-const scalarColors = ViewPlugin.fromClass(class {
+const yamlColors = ViewPlugin.fromClass(class {
   constructor(view) {
-    this.decorations = colorScalars(view);
+    this.decorations = yamlDecorations(view);
   }
   update(update) {
     if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-      this.decorations = colorScalars(update.view);
+      this.decorations = yamlDecorations(update.view);
     }
   }
 }, { decorations: (plugin) => plugin.decorations });
@@ -97,7 +97,7 @@ const hocon = StreamLanguage.define({
 });
 
 const modes = {
-  yaml: [yaml(), scalarColors], json: json(), jsonc: StreamLanguage.define(jsonComments),
+  yaml: [yamlMode, yamlColors], json: json(), jsonc: StreamLanguage.define(jsonComments),
   ini: StreamLanguage.define(properties), properties: StreamLanguage.define(properties),
   toml: StreamLanguage.define(toml), xml: xml(), markdown: markdown(), hocon, log, text: [],
 };
