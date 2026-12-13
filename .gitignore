@@ -1,4 +1,6 @@
 /data/
+/.env
+/compose.yaml
 /dist/
 /paper-plugin-updater.exe
 /paper-plugin-updater

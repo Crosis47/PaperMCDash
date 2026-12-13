@@ -22,6 +22,19 @@ The app also builds into a native executable with `go build -o papermcdash .` (u
 
 ## Run with Docker
 
+### Docker Compose
+
+Save [compose.example.yaml](compose.example.yaml) as `compose.yaml` and [.env.example](.env.example) as `.env` in the same directory. Set `PAPER_DIR` to the server folder containing `plugins/` and set `PPU_MINECRAFT` to your server version. The sample builds from the GitHub tag pinned in `build.context`. Update that tag when upgrading.
+
+```sh
+docker compose config --quiet
+docker compose up -d --build
+```
+
+Open `http://127.0.0.1:8080`. The default setup mounts plugins read-only and stores dashboard state in the `papermcdash-data` volume. For remote access, configure [Authentik](#openid-connect-with-authentik) or a dashboard password in `.env` and point your HTTPS reverse proxy on the host at the local port. Optional log and update mounts are commented in the Compose file.
+
+### Docker CLI
+
 Mount the Paper plugins directory read-only and give the dashboard its own persistent volume. Paper can run natively on the Docker host or in another container with access to the same directory.
 
 ```sh

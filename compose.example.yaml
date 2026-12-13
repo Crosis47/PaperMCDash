@@ -1,0 +1,41 @@
+services:
+  dashboard:
+    build:
+      context: "https://github.com/Crosis47/PaperMCDash.git#v0.1.0-beta"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
+    environment:
+      PPU_MINECRAFT: "${PPU_MINECRAFT:-}"
+      PPU_BRAND_NAME: "${PPU_BRAND_NAME:-PaperMCDash}"
+      PPU_BRAND_ACCENT: "${PPU_BRAND_ACCENT:-}"
+      PPU_PASSWORD: "${PPU_PASSWORD:-}"
+      PPU_OIDC_ISSUER: "${PPU_OIDC_ISSUER:-}"
+      PPU_OIDC_CLIENT_ID: "${PPU_OIDC_CLIENT_ID:-}"
+      PPU_OIDC_CLIENT_SECRET: "${PPU_OIDC_CLIENT_SECRET:-}"
+      PPU_OIDC_REDIRECT_URL: "${PPU_OIDC_REDIRECT_URL:-}"
+      PPU_OIDC_ADMIN_GROUPS: "${PPU_OIDC_ADMIN_GROUPS:-}"
+      PPU_OIDC_VIEWER_GROUPS: "${PPU_OIDC_VIEWER_GROUPS:-}"
+      PPU_OIDC_ADMIN_SUBJECTS: "${PPU_OIDC_ADMIN_SUBJECTS:-}"
+      PPU_OIDC_VIEWER_SUBJECTS: "${PPU_OIDC_VIEWER_SUBJECTS:-}"
+      PPU_RCON_ADDRESS: "${PPU_RCON_ADDRESS:-}"
+      PPU_RCON_PASSWORD: "${PPU_RCON_PASSWORD:-}"
+      # Enable these together with their corresponding mounts below.
+      # PPU_CONSOLE_LOG: /paper-logs/latest.log
+      # PPU_UPDATE_DIR: /paper-update
+      # PPU_FILE_ROOTS: '{"Plugins":"/plugins"}'
+    volumes:
+      - dashboard-data:/data
+      - type: bind
+        source: "${PAPER_DIR:?Set PAPER_DIR in .env}/plugins"
+        target: /plugins
+        read_only: true
+        bind:
+          create_host_path: false
+      # Optional console and update queue. Create plugins/update first.
+      # - "${PAPER_DIR}/logs:/paper-logs:ro"
+      # - "${PAPER_DIR}/plugins/update:/paper-update:rw"
+
+volumes:
+  dashboard-data:
+    name: "${DASHBOARD_VOLUME:-papermcdash-data}"
