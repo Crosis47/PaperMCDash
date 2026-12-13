@@ -158,20 +158,25 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth) {
 		OIDC         bool
 		ReadOnly     bool
 		EditorNonce  string
+		Page         string
 	}{
 		Name: brand.displayName(), CustomAccent: brand.stylesheet != "", CustomLogo: len(brand.logo) > 0, OIDC: auth != nil,
 	}
-	var adminPage, viewerPage bytes.Buffer
-	if err := dashboardPage.ExecuteTemplate(&adminPage, "index.html", data); err != nil {
-		panic(err)
-	}
-	if auth != nil {
-		data.ReadOnly = true
-		if err := dashboardPage.ExecuteTemplate(&viewerPage, "index.html", data); err != nil {
+	for route, name := range map[string]string{
+		"GET /{$}": "dashboard", "GET /updates": "updates", "GET /sources": "sources", "GET /console": "console",
+	} {
+		pageData := data
+		pageData.Page = name
+		var adminPage, viewerPage bytes.Buffer
+		if err := dashboardPage.ExecuteTemplate(&adminPage, "index.html", pageData); err != nil {
 			panic(err)
 		}
-	}
-	for _, route := range []string{"GET /{$}", "GET /updates", "GET /sources", "GET /console"} {
+		if auth != nil {
+			pageData.ReadOnly = true
+			if err := dashboardPage.ExecuteTemplate(&viewerPage, "index.html", pageData); err != nil {
+				panic(err)
+			}
+		}
 		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			page := &adminPage
@@ -183,6 +188,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth) {
 	}
 	mux.HandleFunc("GET /files", func(w http.ResponseWriter, r *http.Request) {
 		filesData := data
+		filesData.Page = "files"
 		filesData.ReadOnly = auth != nil && auth.sessionRole(r) != oidcAdmin
 		filesData.EditorNonce = rand.Text()
 		var page bytes.Buffer

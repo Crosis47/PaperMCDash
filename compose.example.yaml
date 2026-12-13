@@ -34,6 +34,8 @@ services:
       - type: bind
         source: "${PAPER_DIR:?Set PAPER_DIR in .env}/plugins"
         target: /plugins
+        # Set to false for admin edits throughout Plugins. In that case use
+        # /plugins/update for PPU_UPDATE_DIR and omit both update mounts below.
         read_only: true
         bind:
           create_host_path: false

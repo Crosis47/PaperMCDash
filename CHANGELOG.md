@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Log history shows the first and last timestamps for each visible archive, including compressed logs.
+
+### Fixed
+
+- Opening Updates, Sources, Console, or Files displays the selected page immediately without flashing the Dashboard.
+- Saved themes apply before the first render, and dialog backdrops dim the selected theme without a green tint.
+- Close icons are centered in their buttons.
+- Files identifies read-only mounts and explains how to enable uploads to Plugins/update.
+
 ## [0.2.0-beta.6] - 2026-12-13
 
 ### Added

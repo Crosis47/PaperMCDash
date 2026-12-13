@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 const readOnly = document.body.hasAttribute('data-read-only');
 const number = new Intl.NumberFormat();
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const page = ({ '/updates': 'updates', '/sources': 'sources', '/console': 'console', '/files': 'files' })[location.pathname] || 'dashboard';
+const page = document.body.dataset.page;
 const [scanID, statusID, scanError, sourceError] = ({
   updates: ['check-updates', 'updates-status', 'updates-scan-error', 'updates-source-error'],
   sources: ['scan-sources', 'sources-status', 'sources-scan-error', 'sources-error'],
@@ -1257,12 +1257,6 @@ $('console-form').addEventListener('submit', async (event) => {
   }
 });
 
-$('inventory-view').hidden = page !== 'dashboard';
-$('updates-view').hidden = page !== 'updates';
-$('sources-view').hidden = page !== 'sources';
-$('console-view').hidden = page !== 'console';
-$('files-view').hidden = page !== 'files';
-$(`nav-${page}`).setAttribute('aria-current', 'page');
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent} · ${document.title}`;
 if (page === 'console') {
   setupLogHistory();

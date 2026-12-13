@@ -17,7 +17,7 @@
   <script src="/files.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
-<body{{if .OIDC}} data-oidc{{end}}{{if .ReadOnly}} data-read-only{{end}}>
+<body data-page="{{.Page}}"{{if .OIDC}} data-oidc{{end}}{{if .ReadOnly}} data-read-only{{end}}>
   <header id="mobile-bar" class="mobile-bar">
     <button id="open-navigation" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">☰</button>
     {{template "brand" .}}
@@ -29,11 +29,11 @@
       <button id="close-navigation" class="close" type="button" aria-label="Close navigation">×</button>
     </div>
     <nav class="sidebar-nav" aria-label="Main navigation">
-      <a class="nav-link" id="nav-dashboard" href="/">Dashboard</a>
-      <a class="nav-link" id="nav-updates" href="/updates">Updates</a>
-      <a class="nav-link" id="nav-sources" href="/sources">Sources</a>
-      <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}>Console</a>
-      <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}>Files</a>
+      <a class="nav-link" id="nav-dashboard" href="/"{{if eq .Page "dashboard"}} aria-current="page"{{end}}>Dashboard</a>
+      <a class="nav-link" id="nav-updates" href="/updates"{{if eq .Page "updates"}} aria-current="page"{{end}}>Updates</a>
+      <a class="nav-link" id="nav-sources" href="/sources"{{if eq .Page "sources"}} aria-current="page"{{end}}>Sources</a>
+      <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "console"}} aria-current="page"{{end}}>Console</a>
+      <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}>Files</a>
     </nav>
     <div class="sidebar-footer">
       <div class="appearance">
@@ -65,7 +65,7 @@
       <span id="server-version" class="server-version">Paper server</span>
     </div>
   </aside>
-  <main id="inventory-view" class="layout">
+  <main id="inventory-view" class="layout"{{if ne .Page "dashboard"}} hidden{{end}}>
     <div class="page-heading">
       <div>
         <h1>Plugin dashboard</h1>
@@ -108,7 +108,7 @@
       <p id="empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
-  <main id="updates-view" class="layout" hidden>
+  <main id="updates-view" class="layout"{{if ne .Page "updates"}} hidden{{end}}>
     <div class="page-heading">
       <div>
         <h1>Plugin updates</h1>
@@ -143,7 +143,7 @@
       <div id="update-attempts"></div>
     </section>
   </main>
-  <main id="sources-view" class="layout" hidden>
+  <main id="sources-view" class="layout"{{if ne .Page "sources"}} hidden{{end}}>
     <div class="page-heading">
       <div>
         <h1>Plugin sources</h1>
@@ -178,7 +178,7 @@
       <p id="source-empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
-  <main id="console-view" class="layout" hidden>
+  <main id="console-view" class="layout"{{if ne .Page "console"}} hidden{{end}}>
     <div class="page-heading">
       <h1 id="console-heading" tabindex="-1">Server console</h1>
       <div class="log-actions">
@@ -282,7 +282,7 @@
       <div id="command-replies" role="log" aria-label="Command replies" hidden></div>
     </section>
   </main>
-  <main id="files-view" class="layout" hidden>
+  <main id="files-view" class="layout"{{if ne .Page "files"}} hidden{{end}}>
     <header class="page-heading files-heading">
       <h1 id="files-heading" tabindex="-1">Files</h1>
       <div class="files-actions">

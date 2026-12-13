@@ -14,6 +14,25 @@ import (
 	"testing"
 )
 
+func TestInitialDashboardView(t *testing.T) {
+	handler := (&dashboard{}).routes("")
+	for _, name := range []string{"dashboard", "updates", "sources", "console", "files"} {
+		path, view := "/"+name, name
+		if name == "dashboard" {
+			path, view = "/", "inventory"
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		html := rec.Body.String()
+		if !strings.Contains(html, `data-page="`+name+`"`) ||
+			!strings.Contains(html, `<main id="`+view+`-view" class="layout">`) ||
+			strings.Count(html, `<main `) != strings.Count(html, `class="layout" hidden>`)+1 ||
+			!strings.Contains(html, `id="nav-`+name+`" href="`+path+`" aria-current="page"`) {
+			t.Errorf("wrong initial view or navigation for %s", path)
+		}
+	}
+}
+
 func TestAppearanceBeforeStyles(t *testing.T) {
 	handler := (&dashboard{}).routes("")
 	for _, path := range []string{"/", "/updates", "/sources", "/console", "/files"} {
