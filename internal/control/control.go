@@ -8,6 +8,10 @@ import (
 	"unicode"
 )
 
+// Release builds embed their tag in both binaries. Source builds target the
+// first published bridge with a control socket.
+var Version = "v0.2.0-beta.3"
+
 type Request struct {
 	Action   string `json:"action"`
 	Interval string `json:"interval,omitempty"`
@@ -15,10 +19,11 @@ type Request struct {
 }
 
 type Status struct {
-	State      string `json:"state"`
-	CanStart   bool   `json:"canStart"`
-	CanRestart bool   `json:"canRestart"`
-	Message    string `json:"message,omitempty"`
+	BridgeVersion string `json:"bridgeVersion,omitempty"`
+	State         string `json:"state"`
+	CanStart      bool   `json:"canStart"`
+	CanRestart    bool   `json:"canRestart"`
+	Message       string `json:"message,omitempty"`
 }
 
 var intervalPattern = regexp.MustCompile(`^([1-9][0-9]{0,8}|([01]?[0-9]|2[0-3]):[0-5][0-9])$`)

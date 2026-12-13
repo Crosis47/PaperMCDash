@@ -314,6 +314,8 @@ func (app *dashboard) routes(password string) http.Handler {
 	if app.console != nil {
 		api.HandleFunc("GET /api/console/terminal", app.terminal(authenticated))
 		api.HandleFunc("GET /api/console/server", app.console.serverControl(authenticated))
+		api.HandleFunc("GET /api/console/bridge-setup", app.console.bridgeSetup(authenticated))
+		api.HandleFunc("POST /api/console/bridge-install", app.console.installBridge(authenticated))
 		api.HandleFunc("POST /api/console/server", app.console.serverControl(authenticated))
 		for _, route := range []string{"GET /terminal.js", "GET /xterm.js", "GET /xterm.css", "GET /xterm.LICENSE.txt"} {
 			api.Handle(route, static)

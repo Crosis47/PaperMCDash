@@ -191,12 +191,26 @@
           <p class="directory" id="server-feedback" role="status"></p>
         </div>
         <div id="server-actions">
+          <button id="bridge-install" class="primary" type="button" hidden>Install bridge</button>
           <button type="button" id="server-start" disabled>Start</button>
           <button type="button" id="server-restart" disabled>Restart</button>
           <button type="button" id="server-stop" disabled>Stop</button>
         </div>
       </div>
     </section>
+    <dialog id="bridge-dialog" aria-labelledby="bridge-title">
+      <h2 id="bridge-title">Install bridge</h2>
+      <p id="bridge-description" role="status"></p>
+      <div id="bridge-setup" hidden>
+        <p>Download the installer and run it once on the Linux host. Substitute your detached tmux launcher path.</p>
+        <pre>sudo python3 -I bridge-installer.py --launcher /path/to/start.sh</pre>
+        <a href="/api/console/bridge-setup?download" download>Download host installer</a>
+      </div>
+      <div class="form-actions">
+        <button id="bridge-close" type="button" autofocus>Close</button>
+        <button id="bridge-confirm" class="primary" type="button">Install bridge</button>
+      </div>
+    </dialog>
     <dialog id="server-confirm" aria-labelledby="server-confirm-title">
       <form id="server-action-form">
         <h2 id="server-confirm-title"></h2>

@@ -1022,10 +1022,17 @@ function setupServerControls() {
   let revision = 0;
   let message = '';
   let action;
+  let installing = false;
+  const bridgeDialog = $('bridge-dialog');
+  const bridgeButton = $('bridge-install');
+  const bridgeConfirm = $('bridge-confirm');
   banner.hidden = false;
 
   function render(status, busy = false) {
     current = status;
+    bridgeButton.hidden = !status.updateBridge && !status.bridgeUnavailable;
+    bridgeButton.textContent = status.updateBridge ? 'Update bridge' : 'Install bridge';
+    bridgeButton.disabled = busy || installing;
     $('server-state').textContent = labels[status.state] || labels.unknown;
     $('server-state').dataset.state = status.state;
     $('server-start').disabled = busy || !status.canStart;
@@ -1037,6 +1044,7 @@ function setupServerControls() {
   }
 
   async function update(payload) {
+    if (installing) return;
     const version = ++revision;
     clearTimeout(timer);
     if (payload) {
@@ -1054,11 +1062,58 @@ function setupServerControls() {
     } catch (error) {
       if (version !== revision) return;
       if (payload) message = error.message;
-      render({ state: 'unknown', message: error.message });
+      render({ state: 'unknown', message: error.message, bridgeUnavailable: !payload });
     } finally {
       if (version === revision) timer = setTimeout(update, 3000);
     }
   }
+
+  async function inspectInstaller() {
+    bridgeConfirm.disabled = true;
+    $('bridge-setup').hidden = true;
+    $('bridge-description').textContent = 'Checking the host installer…';
+    try {
+      const { ready, version } = await request('/api/console/bridge-setup');
+      $('bridge-setup').hidden = ready;
+      $('bridge-description').textContent = ready
+        ? `Install ${version} from GitHub Releases and restart the bridge? The terminal will briefly disconnect. Paper will keep running.`
+        : 'The host needs one-time setup to manage the bridge from Docker.';
+      bridgeConfirm.textContent = ready ? $('bridge-title').textContent : 'Check again';
+      bridgeConfirm.disabled = false;
+    } catch (error) {
+      $('bridge-description').textContent = error.message;
+    }
+  }
+
+  bridgeButton.addEventListener('click', () => {
+    $('bridge-title').textContent = bridgeButton.textContent;
+    bridgeDialog.showModal();
+    inspectInstaller();
+  });
+  $('bridge-close').addEventListener('click', () => bridgeDialog.close());
+  bridgeConfirm.addEventListener('click', async () => {
+    if (!$('bridge-setup').hidden) return inspectInstaller();
+    installing = true;
+    ++revision;
+    clearTimeout(timer);
+    render(current, true);
+    bridgeConfirm.disabled = true;
+    $('bridge-description').textContent = 'Installing and verifying the bridge…';
+    try {
+      const { version } = await request('/api/console/bridge-install', {
+        method: 'POST', headers: { 'X-PaperMCDash-Action': 'install-bridge' },
+      });
+      bridgeDialog.close();
+      current = null;
+      message = `Bridge ${version} installed.`;
+    } catch (error) {
+      $('bridge-description').textContent = error.message;
+      bridgeConfirm.disabled = false;
+    } finally {
+      installing = false;
+      update();
+    }
+  });
 
   function preview() {
     $('restart-preview').textContent = ('uar now ' + interval.value + ' ' + reason.value.trim()).trim();

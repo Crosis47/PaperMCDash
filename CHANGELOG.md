@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Console admins can install a missing or unreachable Paper terminal bridge and update an older bridge to match the dashboard release. The host verifies the download checksum and checks the control socket after restarting the bridge.
+- Download the one-time Linux host installer from the Console dialog. Set the launcher path to enable Start while Paper is offline. [Host setup](https://github.com/Crosis47/PaperMCDash/blob/v0.2.0-beta.4/README.md#install-or-update-the-bridge-from-console)
+
 ## [0.2.0-beta.3] - 2026-12-13
 
 ### Added

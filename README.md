@@ -159,6 +159,18 @@ Only the bridge directory needs to be shared with Docker. Access to its socket g
 
 ### Server controls and UltimateAutoRestart
 
+#### Install or update the bridge from Console
+
+With `PPU_TERMINAL_SOCKET` configured, dashboard admins see **Install bridge** when the control socket is unavailable or **Update bridge** when a release includes a newer bridge. The container uses a separate host installer socket in the existing shared directory. The installer works even while Paper and the terminal bridge are stopped.
+
+1. Click the button and download **bridge-installer.py**. Copy it to the Linux host. For an existing standard systemd installation the helper reads the service user and keeps the tmux target. For a new installation the defaults are `minecraft` and `minecraft:0.0`. Override them with `--user` and `--target`.
+2. Run `sudo python3 -I bridge-installer.py --launcher /absolute/path/to/start.sh` once. Use your actual executable detached tmux launcher. Omit `--launcher` if the service already has `PAPER_START_SCRIPT`. This step enables `papermcdash-bridge.socket` under `/run/paper-terminal`. Share that directory with the dashboard using the group and read-only mount above.
+3. Select **Check again**, then confirm. The host downloads the matching Linux amd64 or arm64 binary from PaperMCDash GitHub Releases, verifies its SHA-256 checksum, restarts the bridge, and checks its control socket. If the new service fails verification, the installer restores the previous binary. The terminal reconnects automatically.
+
+The installer requires systemd, Python 3, tmux and the standard `/usr/local/bin/paper-terminal` and `/run/paper-terminal/console.sock` paths. Restrict socket group membership to trusted admins. Disable future installations with `sudo systemctl disable --now papermcdash-bridge.socket`. For manual installation, follow the steps below.
+
+#### Manual bridge configuration
+
 The Console banner checks the Java process in the configured tmux pane every three seconds. **Running** means Java owns the pane. Paper may still be loading plugins. The controls use a separate socket beside the terminal socket and work while the browser terminal is disconnected. If the host bridge is unreachable, the banner shows an unknown state and disables the buttons.
 
 Install the updated dashboard and host bridge together. Reuse your existing socket directory mount and group. For an existing systemd installation, run `sudo systemctl edit paper-terminal` and add the following under the service section, substituting the path to **your detached tmux launcher**.

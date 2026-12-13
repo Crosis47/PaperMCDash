@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Crosis47/PaperMCDash/internal/control"
+	"golang.org/x/mod/semver"
 )
 
 func (console *paperConsole) serverControl(authenticated bool) http.HandlerFunc {
@@ -49,10 +50,14 @@ func (console *paperConsole) serverControl(authenticated bool) http.HandlerFunc 
 			writeError(w, 502, "No response from the bridge. Verify server state before retrying.")
 			return
 		}
+		if status.BridgeVersion == "" {
+			status.BridgeVersion = "v0.2.0-beta.3"
+		}
 		writeJSON(w, http.StatusOK, struct {
 			control.Status
-			Interval string `json:"interval"`
-			Reason   string `json:"reason"`
-		}{status, envOr("PPU_RESTART_INTERVAL", "60"), os.Getenv("PPU_RESTART_REASON")})
+			UpdateBridge bool   `json:"updateBridge"`
+			Interval     string `json:"interval"`
+			Reason       string `json:"reason"`
+		}{status, semver.Compare(status.BridgeVersion, control.Version) < 0, envOr("PPU_RESTART_INTERVAL", "60"), os.Getenv("PPU_RESTART_REASON")})
 	}
 }

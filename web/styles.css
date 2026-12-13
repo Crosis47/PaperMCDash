@@ -376,6 +376,8 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 #server-state[data-state="running"]::before { background: light-dark(#16814e, #58da96); }
 #server-state:is([data-state="starting"], [data-state="stopping"])::before { background: #e2a337; }
 #server-actions { display: flex; gap: 8px; }
+#bridge-dialog p { margin: 12px 0; }
+#bridge-setup pre { background: var(--page-bg); padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #server-stop:enabled { color: var(--error-text); border-color: var(--error-border); }
 #server-start:enabled { color: var(--success-text); background: var(--success-bg); }
 #server-confirm { width: min(460px, calc(100% - 24px)); }

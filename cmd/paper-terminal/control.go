@@ -40,6 +40,7 @@ func (s *serverControls) listen(ctx context.Context, listener net.Listener) {
 				return
 			}
 			result := s.handle(ctx, req)
+			result.BridgeVersion = control.Version
 			json.NewEncoder(conn).Encode(result)
 		}()
 	}

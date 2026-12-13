@@ -53,9 +53,10 @@ jobs:
             export GOOS="${target%/*}" GOARCH="${target#*/}"
             name="papermcdash-v$VERSION-$GOOS-$GOARCH"
             if [[ "$GOOS" == windows ]]; then name="$name.exe"; fi
-            go build -trimpath -o "dist/$name" .
+            version_flags="-X github.com/Crosis47/PaperMCDash/internal/control.Version=v$VERSION"
+            go build -trimpath -ldflags "$version_flags" -o "dist/$name" .
             if [[ "$GOOS" == linux ]]; then
-              go build -trimpath -o "dist/papermcdash-terminal-v$VERSION-linux-$GOARCH" ./cmd/paper-terminal
+              go build -trimpath -ldflags "$version_flags" -o "dist/papermcdash-terminal-v$VERSION-linux-$GOARCH" ./cmd/paper-terminal
             fi
           done
           cd dist
