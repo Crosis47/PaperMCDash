@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Pull prebuilt PaperMCDash images from GitHub Container Registry on Linux amd64 and arm64. Set `PAPERMCDASH_TAG` to pin a version or follow the `beta` channel in Docker Compose.
+
+### Fixed
+
+- Preserve 24-bit text and background colors in the live Paper terminal and after reconnecting.
+
 ## [0.2.0-beta] - 2026-12-13
 
 ### Changed

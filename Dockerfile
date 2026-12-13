@@ -15,10 +15,17 @@ COPY *.go ./
 COPY web/ ./web/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/papermcdash .
 
-FROM alpine:3.23
+FROM alpine:3.23 AS runtime
 RUN apk add --no-cache ca-certificates && addgroup -S updater && adduser -S -G updater updater && mkdir /data && chown updater:updater /data
-COPY --from=build /out/papermcdash /usr/local/bin/papermcdash
 USER updater
 ENV PPU_LISTEN=0.0.0.0:8080 PPU_PLUGINS=/plugins PPU_DATA=/data
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/papermcdash"]
+
+# The release workflow supplies the same checksummed binaries as GitHub Releases.
+FROM runtime AS release
+ARG TARGETARCH
+COPY --chmod=0755 release-bin/${TARGETARCH} /usr/local/bin/papermcdash
+
+FROM runtime AS dashboard
+COPY --from=build /out/papermcdash /usr/local/bin/papermcdash

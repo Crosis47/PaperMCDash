@@ -332,8 +332,9 @@ func (app *dashboard) routes(password string) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		if r.URL.Path == "/console" && app.console != nil && app.console.terminalSocket != "" {
-			// xterm's DOM renderer creates stylesheets for terminal cell metrics and colors.
-			w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; style-src-elem 'self' 'unsafe-inline'")
+			// xterm uses stylesheets for indexed colors and per-cell style attributes for 24-bit RGB.
+			w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+
+				"; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'")
 		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if app.oidc != nil {

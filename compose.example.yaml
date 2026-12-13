@@ -1,7 +1,6 @@
 services:
   dashboard:
-    build:
-      context: "https://github.com/Crosis47/PaperMCDash.git#v0.1.0-beta"
+    image: "ghcr.io/crosis47/papermcdash:${PAPERMCDASH_TAG:-beta}"
     restart: unless-stopped
     # Native terminal only. Use the numeric group of the host bridge socket.
     # group_add:

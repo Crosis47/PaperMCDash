@@ -73,6 +73,30 @@ func TestConsoleRequiresAuthenticationForRemoteLogsAndCommands(t *testing.T) {
 	}
 }
 
+func TestTerminalColorPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		path, socket string
+		allowStyles  bool
+	}{
+		{"/console", "/run/paper-terminal/console.sock", true},
+		{"/console", "", false},
+		{"/", "/run/paper-terminal/console.sock", false},
+		{"/files", "/run/paper-terminal/console.sock", false},
+	} {
+		app := &dashboard{console: &paperConsole{terminalSocket: tc.socket}}
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.SetBasicAuth("admin", "secret")
+		rec := httptest.NewRecorder()
+		app.routes("secret").ServeHTTP(rec, req)
+		policy := rec.Header().Get("Content-Security-Policy")
+		if rec.Code != http.StatusOK ||
+			strings.Contains(policy, "style-src-elem 'self' 'unsafe-inline'") != tc.allowStyles ||
+			strings.Contains(policy, "style-src-attr 'unsafe-inline'") != tc.allowStyles {
+			t.Errorf("GET %s (socket %q): HTTP %d, policy %q", tc.path, tc.socket, rec.Code, policy)
+		}
+	}
+}
+
 func TestTerminalRequiresAuthenticationAndOrigin(t *testing.T) {
 	console := &paperConsole{terminalSocket: "/run/paper-terminal/console.sock"}
 	if console.validate(false) == nil {

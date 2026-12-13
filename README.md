@@ -24,11 +24,22 @@ The app also builds into a native executable with `go build -o papermcdash .` (u
 
 ### Docker Compose
 
-Save [compose.example.yaml](compose.example.yaml) as `compose.yaml` and [.env.example](.env.example) as `.env` in the same directory. Set `PAPER_DIR` to the server folder containing `plugins/` and set `PPU_MINECRAFT` to your server version. The sample builds from the GitHub tag pinned in `build.context`. Update that tag when upgrading.
+Save [compose.example.yaml](compose.example.yaml) as `compose.yaml` and [.env.example](.env.example) as `.env` in the same directory. Set `PAPER_DIR` to the server folder containing `plugins/` and set `PPU_MINECRAFT` to your server version. The sample pulls a prebuilt Linux image for amd64 or arm64 from [GitHub Container Registry](https://github.com/Crosis47/PaperMCDash/pkgs/container/papermcdash).
+
+For an existing installation, replace the dashboard's `build:` block (including `context:`) with this line under `dashboard:`. Keep your environment, mounts, data volume, and terminal override.
+
+```yaml
+    image: "ghcr.io/crosis47/papermcdash:${PAPERMCDASH_TAG:-beta}"
+```
+
+Set `PAPERMCDASH_TAG=beta` in `.env` to follow beta releases, or pin a version with `PAPERMCDASH_TAG=v0.2.0-beta.1`. Version tags also work without the leading `v`. The `alpha`, `beta` and `rc` tags each follow their own series. Only stable releases update `latest`. Each tag becomes available with its first image release.
+
+Run these commands for the initial deployment and each update.
 
 ```sh
 docker compose config --quiet
-docker compose up -d --build
+docker compose pull dashboard
+docker compose up -d --no-deps dashboard
 ```
 
 Open `http://127.0.0.1:8080`. The default setup mounts plugins read-only and stores dashboard state in the `papermcdash-data` volume. For remote access, configure [Authentik](#openid-connect-with-authentik) or a dashboard password in `.env` and point your HTTPS reverse proxy on the host at the local port. Optional log and update mounts are commented in the Compose file.
@@ -38,11 +49,10 @@ Open `http://127.0.0.1:8080`. The default setup mounts plugins read-only and sto
 Mount the Paper plugins directory read-only and give the dashboard its own persistent volume. Paper can run natively on the Docker host or in another container with access to the same directory.
 
 ```sh
-docker build -t papermcdash .
 docker run --rm --name papermcdash -p 127.0.0.1:8080:8080 \
   --mount type=bind,source=/path/to/paper/plugins,target=/plugins,readonly \
   --mount type=volume,source=papermcdash-data,target=/data \
-  -e PPU_MINECRAFT=1.21.11 papermcdash
+  -e PPU_MINECRAFT=1.21.11 ghcr.io/crosis47/papermcdash:beta
 ```
 
 The container runs as a non-root user. Give that user read access to the mounted directory and JARs. Keep the dashboard bound to loopback for local use. For remote access, use an HTTPS reverse proxy with [OpenID Connect sign-in](#openid-connect-with-authentik) or set `PPU_PASSWORD` for HTTP Basic authentication with username `admin`.
@@ -59,12 +69,12 @@ Set any of these optional environment variables before starting the dashboard. E
 | `PPU_BRAND_LOGO` | Path accessible to the dashboard process. Use a PNG or JPEG up to 1 MiB and 1024 × 1024 pixels. This appears next to the name and as the browser icon. |
 | `PPU_BRAND_ACCENT` | Six-digit hex color such as `#79b8ff`. Quote the value in Compose. |
 
-For a custom Docker deployment, build the image as above and put this in `compose.yaml`. Adjust the host paths and give the container user read access to the logo. Omit the branding variables and the logo mount to use the default name, icon, and colors.
+For a custom Docker deployment, put this in `compose.yaml`. Adjust the host paths and give the container user read access to the logo. Omit the branding variables and the logo mount to use the default name, icon, and colors.
 
 ```yaml
 services:
   dashboard:
-    image: papermcdash
+    image: ghcr.io/crosis47/papermcdash:beta
     ports:
       - "127.0.0.1:8080:8080"
     environment:
@@ -129,13 +139,12 @@ Use this mode when Paper runs in tmux on the dashboard's Linux host. The dashboa
    stat -c %g /run/paper-terminal/console.sock
    ```
 
-4. Set `TERMINAL_GID` in Compose's `.env` to the number from `stat`. Configure dashboard OIDC with admin access or set `PPU_PASSWORD`. In your existing Compose service enable the following entries, merging them with your existing settings. Build the dashboard from this checkout for native terminal support.
+4. Set `TERMINAL_GID` in Compose's `.env` to the number from `stat`. Configure dashboard OIDC with admin access or set `PPU_PASSWORD`. In your existing Compose service enable the following entries, merging them with your existing settings. Dashboard image upgrades can reuse the installed host bridge.
 
    ```yaml
    services:
      dashboard:
-       build:
-         context: .
+       image: "ghcr.io/crosis47/papermcdash:${PAPERMCDASH_TAG:-beta}"
        group_add:
          - "${TERMINAL_GID}"
        environment:
@@ -144,7 +153,7 @@ Use this mode when Paper runs in tmux on the dashboard's Linux host. The dashboa
          - "/run/paper-terminal:/paper-terminal:ro"
    ```
 
-5. Run `docker compose up -d --build dashboard`. For a reverse proxy, enable WebSocket upgrades on `/api/console/terminal` and preserve the external Host header. Use HTTPS for remote access. Sign in as an admin, open **Console** and try typing `lis` followed by Tab and Enter. If the connection retries, check `journalctl -u paper-terminal -n 30` and the socket's group permissions.
+5. Run `docker compose up -d --pull always dashboard`. For a reverse proxy, enable WebSocket upgrades on `/api/console/terminal` and preserve the external Host header. Use HTTPS for remote access. Sign in as an admin, open **Console** and try typing `lis` followed by Tab and Enter. If the connection retries, check `journalctl -u paper-terminal -n 30` and the socket's group permissions.
 
 Only the bridge directory needs to be shared with Docker. Access to its socket grants interactive console control. The log viewer and RCON are optional and available separately when configured. Update verification still uses `PPU_CONSOLE_LOG`.
 
@@ -316,6 +325,6 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 
 1. Add user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Use one line per Markdown bullet under `### Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. Omit empty categories.
 2. Open [Actions → Release](https://github.com/Crosis47/PaperMCDash/actions/workflows/release.yml) and select **Run workflow** on `main`. Enter a version such as `0.1.0-beta.1`, `0.1.0-rc.1`, or `0.1.0`. Leave publishing unchecked to preview the notes in the run summary and download the proposed changelog, binaries, and checksums from the run artifact.
-3. Run the same version on the reviewed revision of `main` with publishing checked. After tests and builds pass, the workflow commits the dated changelog, creates the matching `v` tag, and publishes the binaries and checksums to GitHub Releases. If publication fails after tagging, rerun the failed job on the same run.
+3. Run the same version on the reviewed revision of `main` with publishing checked. After tests and builds pass, the workflow commits the dated changelog, creates the matching `v` tag, packages the checksummed Linux binaries in a multi-platform GHCR image, and publishes the binaries and checksums to GitHub Releases. On first publication, verify that the package visibility allows public pulls. If publication fails after tagging, rerun the failed job on the same run.
 
 Versions increase in Semantic Versioning order. The `-alpha`, `-beta`, and `-rc` suffixes create GitHub prereleases and leave the latest stable release in place. Each suffix accepts an optional number, so `0.1.0-beta` comes before `0.1.0-beta.1`. A stable version combines Unreleased changes with the entries from its own prerelease series. Each published version keeps its own changelog section and comparison link.
