@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.4] - 2026-12-13
+
 ### Added
 
 - Console admins can install a missing or unreachable Paper terminal bridge and update an older bridge to match the dashboard release. The host verifies the download checksum and checks the control socket after restarting the bridge.
@@ -54,7 +56,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.3...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.4...HEAD
+[0.2.0-beta.4]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.3...v0.2.0-beta.4
 [0.2.0-beta.3]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.2...v0.2.0-beta.3
 [0.2.0-beta.2]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.1...v0.2.0-beta.2
 [0.2.0-beta.1]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta...v0.2.0-beta.1
