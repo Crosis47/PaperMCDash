@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -37,22 +38,32 @@ type Match struct {
 }
 
 type Release struct {
-	Version       string    `json:"version"`
-	Provider      string    `json:"provider"`
-	Published     time.Time `json:"published"`
-	URL           string    `json:"url"`
-	Download      string    `json:"download,omitempty"`
-	Compatibility string    `json:"compatibility"`
+	Version       string               `json:"version"`
+	Provider      string               `json:"provider"`
+	Published     time.Time            `json:"published"`
+	URL           string               `json:"url"`
+	NotesURL      string               `json:"notesUrl,omitempty"`
+	Download      string               `json:"download,omitempty"`
+	Artifact      string               `json:"artifact,omitempty"`
+	SHA256        string               `json:"sha256,omitempty"`
+	SHA512        string               `json:"sha512,omitempty"`
+	SHA1          string               `json:"sha1,omitempty"`
+	MD5           string               `json:"md5,omitempty"`
+	DownloadNote  string               `json:"downloadNote,omitempty"`
+	Artifacts     []repositoryDownload `json:"artifacts,omitempty"`
+	githubAsset   string
+	Compatibility string `json:"compatibility"`
 }
 
 type SourceListing struct {
 	Source
-	Match         *Match   `json:"match,omitempty"`
-	Release       *Release `json:"release,omitempty"`
-	LatestRelease *Release `json:"latestRelease,omitempty"`
-	ReleaseState  string   `json:"releaseState,omitempty"`
-	Tracked       bool     `json:"tracked,omitempty"`
-	Confirmed     bool     `json:"confirmed,omitempty"`
+	Match         *Match       `json:"match,omitempty"`
+	Release       *Release     `json:"release,omitempty"`
+	LatestRelease *Release     `json:"latestRelease,omitempty"`
+	ReleaseState  string       `json:"releaseState,omitempty"`
+	Tracked       bool         `json:"tracked,omitempty"`
+	Confirmed     bool         `json:"confirmed,omitempty"`
+	LookupIssue   *lookupIssue `json:"lookupIssue,omitempty"`
 }
 
 func minecraftCompatibility(versions []string, target string) string {
@@ -90,9 +101,11 @@ type modrinthVersion struct {
 }
 
 type modrinthFile struct {
-	Name   string `json:"filename"`
-	Type   string `json:"file_type"`
-	Hashes struct {
+	Name    string `json:"filename"`
+	Type    string `json:"file_type"`
+	URL     string `json:"url"`
+	Primary bool   `json:"primary"`
+	Hashes  struct {
 		SHA512 string `json:"sha512"`
 	} `json:"hashes"`
 }
@@ -147,8 +160,11 @@ func requestProvider(ctx context.Context, client *http.Client, method, endpoint 
 	if err != nil {
 		return err
 	}
-	request.Header.Set("User-Agent", "PaperPluginUpdater/0.1 (standalone Paper plugin inventory)")
+	request.Header.Set("User-Agent", appName+"/0.1 (standalone Paper plugin inventory)")
 	request.Header.Set("Accept", "application/json")
+	if strings.HasPrefix(endpoint, githubAPI+"/") {
+		request.Header.Set("Accept", "application/vnd.github+json")
+	}
 	if auth.header != "" && strings.HasPrefix(endpoint, auth.base+"/") {
 		request.Header.Set(auth.header, auth.value)
 	}
@@ -161,7 +177,13 @@ func requestProvider(ctx context.Context, client *http.Client, method, endpoint 
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return providerStatus(response.StatusCode)
+		status := providerStatus(response.StatusCode)
+		github := strings.HasPrefix(endpoint, githubAPI+"/")
+		if status == http.StatusTooManyRequests || github && status == http.StatusForbidden &&
+			(response.Header.Get("X-RateLimit-Remaining") == "0" || response.Header.Get("Retry-After") != "") {
+			return providerRateLimit{status: status, retryAt: rateLimitRetryAt(endpoint, response.Header, time.Now())}
+		}
+		return status
 	}
 	if value, ok := result.(*string); ok {
 		content, err := io.ReadAll(io.LimitReader(response.Body, 512))
@@ -274,7 +296,29 @@ func selectModrinthVersion(versions []modrinthVersion, match *Match, minecraft s
 }
 
 func modrinthReleaseLink(version modrinthVersion) *Release {
-	return &Release{Version: version.Version, Provider: "Modrinth", Published: version.Date, URL: modrinthSource(version.Project).URL + "/version/" + version.ID}
+	versionURL := modrinthSource(version.Project).URL + "/version/" + version.ID
+	release := &Release{Version: version.Version, Provider: "Modrinth", Published: version.Date, URL: versionURL, NotesURL: versionURL}
+	var jars, primary []modrinthFile
+	for _, file := range version.Files {
+		if !isPluginAsset(file.Name, file.Type) {
+			continue
+		}
+		jars = append(jars, file)
+		if file.Primary {
+			primary = append(primary, file)
+		}
+	}
+	if len(primary) == 1 {
+		jars = primary
+	}
+	if len(jars) == 1 {
+		if download, err := url.Parse(jars[0].URL); err == nil && download.Scheme == "https" && download.Host == "cdn.modrinth.com" && download.User == nil {
+			release.Download = download.String()
+			release.Artifact = jars[0].Name
+			release.SHA512 = jars[0].Hashes.SHA512
+		}
+	}
+	return release
 }
 
 func hasModrinthArtifact(version modrinthVersion, hash string) bool {

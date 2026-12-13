@@ -1,11 +1,22 @@
 const $ = (id) => document.getElementById(id);
+const readOnly = document.body.hasAttribute('data-read-only');
 const number = new Intl.NumberFormat();
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const page = ({ '/updates': 'updates', '/sources': 'sources', '/console': 'console', '/files': 'files' })[location.pathname] || 'dashboard';
+const [scanID, statusID, scanError, sourceError] = ({
+  updates: ['check-updates', 'updates-status', 'updates-scan-error', 'updates-source-error'],
+  sources: ['scan-sources', 'sources-status', 'sources-scan-error', 'sources-error'],
+})[page] || ['scan', 'scan-status', 'scan-error', 'source-error'];
+const scanButton = $(scanID);
+const scanStatus = $(statusID);
 let state = { plugins: [], scanning: true };
+let updates = [];
+let updateHistory = [];
 let previousSnapshot = '';
 let pollTimer;
 let pendingRequest = false;
 let selectedFile;
+let reviewedUpdate;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -22,8 +33,29 @@ function link(text, url) {
   return anchor;
 }
 
-async function request(url, options) {
+function actionLink(text, url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+      const anchor = link(text, parsed.href);
+      anchor.classList.add('table-action');
+      return anchor;
+    }
+  } catch {
+    // A provider may supply only a project link.
+  }
+}
+
+async function dashboardFetch(url, options) {
   const response = await fetch(url, options);
+  if (response.status === 401 && document.body.hasAttribute('data-oidc')) {
+    location.replace(`/auth/sign-in?${new URLSearchParams({ next: location.pathname })}`);
+  }
+  return response;
+}
+
+async function request(url, options) {
+  const response = await dashboardFetch(url, options);
   if (response.ok) return response.json();
   const body = await response.json().catch(() => ({}));
   throw new Error(body.error || `Request failed (HTTP ${response.status}).`);
@@ -114,6 +146,10 @@ function needsReview(plugin) {
   return Boolean(plugin.key && !plugin.choice && !plugin.match);
 }
 
+function needsSourceReview(plugin) {
+  return !plugin.duplicate && (needsReview(plugin) || plugin.sources?.some((source) => source.lookupIssue));
+}
+
 const filters = {
   all: () => true,
   review: needsReview,
@@ -138,6 +174,7 @@ function renderTable() {
     const row = element('tr');
     const title = element('td');
     title.append(element('strong', name));
+    if (plugin.authors?.length) title.append(element('small', plugin.authors.join(', ')));
     if (plugin.name) title.append(element('small', plugin.filename));
     if (plugin.issues?.length) title.append(element('span', plugin.duplicate ? 'Duplicate plugin name' : 'JAR issue', 'badge issue'));
     const installed = element('td');
@@ -176,23 +213,448 @@ function showMessage(id, message) {
   $(id).hidden = !message;
 }
 
+function retryCountdownText(retryAt) {
+  const total = Math.ceil((retryAt - Date.now()) / 1000);
+  if (total <= 0) return 'Retry window passed. Check sources again.';
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = total % 60;
+  return `Retry in ${hours ? `${hours}h ` : ''}${minutes || hours ? `${minutes}m ` : ''}${seconds}s`;
+}
+
+function lookupCountdown(issue) {
+  if (!issue.rateLimited) return;
+  if (!issue.retryAt) return element('small', 'The provider did not report a retry time.');
+  const retryAt = issue.retryAt * 1000;
+  const countdown = element('time', retryCountdownText(retryAt), 'lookup-countdown');
+  countdown.dataset.retryAt = retryAt;
+  countdown.dateTime = new Date(retryAt).toISOString();
+  countdown.title = `Provider retry time: ${date.format(retryAt)}`;
+  return countdown;
+}
+
+function refreshLookupCountdowns() {
+  for (const countdown of document.querySelectorAll('[data-retry-at]')) {
+    const text = retryCountdownText(Number(countdown.dataset.retryAt));
+    if (countdown.textContent !== text) countdown.textContent = text;
+  }
+}
+
+function lookupMessage(issue, showProvider = false) {
+  const group = element('div', '', 'lookup-message');
+  const title = showProvider ? `${issue.provider} · ${issue.reason}` : issue.reason;
+  group.append(element('strong', issue.status ? `${title} (HTTP ${issue.status})` : title));
+  const countdown = lookupCountdown(issue);
+  if (countdown) group.append(countdown);
+  group.append(element('p', issue.guidance));
+  if (issue.credential && !readOnly) {
+    const button = element('button', 'Source credentials');
+    button.type = 'button';
+    button.addEventListener('click', () => openCredentialSettings(issue.credential, button));
+    group.append(button);
+  }
+  return group;
+}
+
+function renderSources() {
+  const filters = {
+    review: needsSourceReview,
+    alternatives: (plugin) => plugin.sources?.some((source) => !source.tracked),
+    all: () => true,
+  };
+  const query = $('source-search').value.trim().toLowerCase();
+  const category = $('source-filter').value;
+  const rows = document.createDocumentFragment();
+  const results = state.plugins.filter((plugin) => filters[category](plugin) &&
+    [plugin.name, plugin.filename, ...(plugin.sources || []).flatMap((source) => [source.provider, source.project])]
+      .some((value) => value?.toLowerCase().includes(query)));
+  for (const plugin of results) {
+    const name = plugin.name || plugin.filename;
+    const row = element('tr');
+    const title = element('td');
+    title.append(element('strong', name), element('small', [plugin.version, plugin.filename].filter(Boolean).join(' · ')));
+    const current = element('td');
+    const tracked = plugin.sources?.find((source) => source.tracked);
+    const [label, , style] = sourceStatus(plugin);
+    current.append(element('span', label, `badge ${style}`));
+    if (tracked) current.append(element('small', tracked.provider));
+    if (tracked?.lookupIssue) current.append(element('small', tracked.lookupIssue.reason, 'source-release review'));
+    const alternatives = element('td');
+    const otherSources = (plugin.sources || []).filter((source) => !source.tracked);
+    for (const listing of otherSources) {
+      const evidence = listing.match ? 'Exact match' : listing.confirmed ? 'Confirmed source' : 'Suggested';
+      const issue = listing.lookupIssue ? ` · ${listing.lookupIssue.reason}` : '';
+      alternatives.append(element('small', `${listing.provider} · ${evidence}${issue}`, listing.lookupIssue ? 'source-release review' : ''));
+    }
+    if (!otherSources.length) alternatives.append(element('small', '—'));
+    const actions = element('td');
+    const review = element('button', 'Review sources');
+    review.type = 'button';
+    review.dataset.file = plugin.filename;
+    review.setAttribute('aria-label', `Review sources for ${name}`);
+    review.addEventListener('click', () => openDetails(plugin));
+    actions.append(review);
+    row.append(title, current, alternatives, actions);
+    rows.append(row);
+  }
+  const globalIssues = state.lookupIssues || [];
+  $('lookup-issues').replaceChildren(...globalIssues.map((issue) => {
+    const item = element('li');
+    item.append(lookupMessage(issue, true));
+    return item;
+  }));
+  $('provider-lookups').hidden = !globalIssues.length;
+  $('source-rows').replaceChildren(rows);
+  $('source-table-scroll').hidden = !results.length;
+  $('source-empty').hidden = Boolean(results.length);
+  $('source-empty').textContent = state.scanning && !state.scannedAt ? 'Checking plugin sources…'
+    : query ? 'No plugins match this filter.'
+    : category === 'review' ? 'No plugin sources need review.'
+    : category === 'alternatives' ? 'No alternate sources found.'
+    : 'No plugins found.';
+}
+
 function render() {
   $('directory').textContent = state.directory || '';
   $('server-version').textContent = state.minecraft ? `Paper · Minecraft ${state.minecraft}` : 'Paper server';
-  $('scan').disabled = state.scanning || pendingRequest;
+  scanButton.disabled = state.scanning || pendingRequest;
   const lastScan = state.scannedAt ? `Last scan ${date.format(new Date(state.scannedAt))}` : 'Waiting for the first scan';
-  $('scan-status').textContent = `${state.scanning ? 'Scanning plugins…' : lastScan}${state.offline ? ' · Offline scan' : ''}`;
-  showMessage('scan-error', state.scanError);
-  showMessage('source-error', state.sourceError);
-  for (const [id, filter] of [['all', filters.all], ['exact', filters.exact], ['review', filters.review], ['newer', filters.newer]]) {
+  scanStatus.textContent = `${state.scanning ? 'Checking plugins…' : lastScan}${state.offline ? ' · Offline scan' : ''}`;
+  showMessage(scanError, state.scanError);
+  showMessage(sourceError, state.sourceError);
+  $('dashboard-lookups').hidden = $('updates-lookups').hidden = !state.lookupIssues?.length;
+  for (const [id, filter] of [['all', filters.all], ['exact', filters.exact], ['review', needsSourceReview]]) {
     $(`count-${id}`).textContent = state.scannedAt ? number.format(state.plugins.filter(filter).length) : '—';
   }
-  renderTable();
+  if (page === 'dashboard') renderTable();
+  if (page === 'updates') renderUpdates();
+  if (page === 'sources') renderSources();
   if ($('details').open) {
     const plugin = state.plugins.find((item) => item.filename === selectedFile);
     if (plugin) renderDetails(plugin);
     else $('details').close();
   }
+}
+
+function updateCategory(update) {
+  if (update.skipped) return 'skipped';
+  return update.status === 'newer-release' ? 'available' : 'review';
+}
+
+function releasePageAction(release, notesLabel = 'Release notes') {
+  return actionLink(notesLabel, release.notesUrl) || actionLink('View upstream', release.url);
+}
+
+function updateDownload(update) {
+  return update.status === 'newer-release' && actionLink('Download JAR', update.release.download);
+}
+
+function skipUpdateButton(update, fromReview = false) {
+  const button = element('button', update.skipped ? 'Restore' : 'Skip version');
+  button.type = 'button';
+  button.setAttribute('aria-label', `${button.textContent} for ${update.name || update.filename}`);
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await request(`/api/updates/${update.id}/skip`, { method: update.skipped ? 'DELETE' : 'PUT' });
+      await refreshUpdates();
+      if (fromReview) $('update-review').close();
+      showMessage('updates-feedback', `${update.name || update.filename} ${update.release.version} ${update.skipped ? 'restored' : 'skipped'}.`);
+      $('update-filter').focus();
+    } catch (error) {
+      showMessage(fromReview ? 'review-feedback' : 'updates-feedback', error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+
+function openUpdateReview(update) {
+  const { release, latest, match } = update;
+  const name = update.name || update.filename;
+  $('review-title').textContent = `Review ${name} update`;
+  $('review-file').textContent = update.filename;
+  showMessage('review-feedback', '');
+  const versions = element('div', '', 'review-versions');
+  for (const [label, version] of [['Installed version', update.current || 'Unknown'], ['Proposed release', release.version]]) {
+    const card = element('div', '', 'review-version');
+    card.append(element('span', label), element('strong', version));
+    versions.append(card);
+  }
+  const metadata = element('dl', '', 'metadata review-metadata');
+  metadataField(metadata, 'Compatibility', releaseCompatibility(release)[0]);
+  const published = Date.parse(release.published);
+  if (Number.isFinite(published) && !release.published.startsWith('0001-')) {
+    metadataField(metadata, 'Published', date.format(published));
+  }
+  metadataField(metadata, 'Tracked source', release.provider);
+  metadataField(metadata, 'Upstream artifact', release.artifact, true);
+  metadataField(metadata, 'Published SHA-256', release.sha256, true);
+  metadataField(metadata, 'Published SHA-512', release.sha512, true);
+  metadataField(metadata, 'Published SHA-1', release.sha1, true);
+  metadataField(metadata, 'Published MD5', release.md5, true);
+  metadataField(metadata, 'Paper queue destination', update.destination, true);
+  if (match) metadataField(metadata, 'Installed JAR evidence', `Exact ${match.digest || 'SHA-512'} match · ${match.version}`);
+  if (update.confirmed) metadataField(metadata, 'Source selection', 'Manually confirmed');
+  metadataField(metadata, 'Installed JAR requires', update.required);
+
+  const content = [versions, metadata];
+  if (update.canStage && !update.canDownload) {
+    content.push(element('p', release.downloadNote || 'The provider did not supply a supported direct JAR for this release.', 'notice'));
+  }
+  if (update.status === 'review') {
+    const reason = ({
+      'comparison-unknown': 'The updater could not verify that this release is newer than the installed JAR.',
+      'version-required': 'Set the server’s Minecraft version to check release compatibility.',
+      'no-release': 'The provider did not report a compatible stable release for this Minecraft version.',
+      'current': 'The installed JAR already matches the compatible release.',
+    })[update.reason] || 'The provider did not report compatibility for this release.';
+    content.push(element('p', reason, 'notice'));
+  }
+  if (latest) {
+    const alternative = element('section', '', 'review-alternative');
+    alternative.append(element('h3', 'Newest published release'), releaseEntry(latest, '', false));
+    const notes = releasePageAction(latest, `Notes for ${latest.version}`);
+    if (notes) alternative.append(notes);
+    content.push(alternative);
+  }
+  if (update.canStage && !update.skipped) {
+    content.push(stagingControls(`/api/updates/${update.id}/stage`, update.canDownload, 'update-review', 'review-feedback', release.artifacts));
+  }
+  $('review-body').replaceChildren(...content);
+
+  const actions = [releasePageAction(release), updateDownload(update)].filter(Boolean);
+  const details = element('button', 'Plugin details');
+  details.type = 'button';
+  details.addEventListener('click', () => {
+    const plugin = state.plugins.find((entry) => entry.filename === update.filename);
+    if (!plugin) return;
+    $('update-review').close();
+    openDetails(plugin);
+  });
+  $('review-actions').replaceChildren(...actions, details, ...(readOnly ? [] : [skipUpdateButton(update, true)]));
+  reviewedUpdate = update.id;
+  if (!$('update-review').open) $('update-review').showModal();
+}
+
+function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts) {
+  const section = element('div', '', 'staging-controls');
+  const input = element('input');
+  input.type = 'file';
+  input.accept = '.jar';
+  input.setAttribute('aria-label', 'Select a replacement JAR to stage');
+  const upload = element('button', 'Stage selected JAR');
+  const download = element('button', 'Download and stage');
+  const choose = element('select');
+  if (artifacts?.length) {
+    choose.setAttribute('aria-label', 'Release JAR');
+    const placeholder = element('option', 'Choose release JAR');
+    placeholder.value = '';
+    placeholder.disabled = true;
+    choose.append(placeholder);
+    for (const artifact of artifacts) {
+      const option = element('option', artifact.name);
+      option.value = artifact.id;
+      choose.append(option);
+    }
+    choose.value = '';
+    download.disabled = true;
+    choose.addEventListener('change', () => { download.disabled = !choose.value; });
+    section.append(choose);
+  }
+  upload.disabled = true;
+  input.addEventListener('change', () => { upload.disabled = !input.files.length; });
+  async function stage(file) {
+    input.disabled = upload.disabled = download.disabled = choose.disabled = true;
+    showMessage(feedbackID, 'Verifying the replacement JAR…');
+    try {
+      const options = { method: 'POST' };
+      if (file) {
+        options.body = file;
+        options.headers = { 'Content-Type': 'application/java-archive', 'X-Artifact-Filename': encodeURIComponent(file.name) };
+      }
+      const path = !file && artifacts?.length ? `${endpoint}?artifact=${encodeURIComponent(choose.value)}` : endpoint;
+      const attempt = await request(path, options);
+      if (page !== 'updates') {
+        location.assign('/updates#update-history');
+        return;
+      }
+      $(dialogID).close();
+      showMessage('updates-feedback', `${attempt.plugin} ${attempt.replacementVersion} staged. Review it in Update history before queuing.`);
+      await refreshUpdateHistory();
+      $('update-history-heading').focus();
+    } catch (error) {
+      showMessage($(dialogID).open ? feedbackID : 'updates-feedback', error.message);
+    } finally {
+      choose.disabled = input.disabled = false;
+      download.disabled = Boolean(artifacts?.length && !choose.value);
+      upload.disabled = !input.files.length;
+    }
+  }
+  upload.addEventListener('click', () => stage(input.files[0]));
+  download.addEventListener('click', () => stage());
+  if (canDownload) section.append(download);
+  section.append(input, upload);
+  return section;
+}
+
+async function refreshUpdateHistory() {
+  const next = await request('/api/update-history');
+  if (JSON.stringify(next) === JSON.stringify(updateHistory)) return;
+  updateHistory = next;
+  const expanded = new Set(Array.from($('update-attempts').querySelectorAll('details[open]'), (item) => item.dataset.attempt));
+  $('update-attempts').replaceChildren(...updateHistory.map((attempt) => renderUpdateAttempt(attempt, expanded.has(attempt.id))));
+  $('update-history').hidden = !updateHistory.length;
+  if (location.hash === '#update-history' && next.length) $('update-history').scrollIntoView();
+}
+
+function renderUpdateAttempt(attempt, expanded) {
+  const article = element('article', '', 'update-attempt');
+  const rollback = Boolean(attempt.rollbackOf);
+  article.append(element('h3', `${attempt.plugin} ${attempt.originalVersion} → ${attempt.replacementVersion}${rollback ? ' · Rollback' : ''}`));
+  const status = {
+    staged: 'Staged', publishing: 'Publishing to Paper', queued: 'Queued · Restart Paper to apply',
+    'installed-unconfirmed': 'Installed · Startup unconfirmed', verified: 'Installed and enabled',
+    'startup-failed': 'Installed · Paper reported a startup failure',
+    'publication-interrupted': 'Queue file missing · Original JAR still installed',
+    'installed-changed': 'Installed JAR missing or changed outside this attempt',
+  }[attempt.status];
+  article.append(element('p', `${status} · ${date.format(new Date(attempt.queuedAt || attempt.created))}`, 'directory'));
+  const details = element('details');
+  details.dataset.attempt = attempt.id;
+  details.open = expanded;
+  const metadata = element('dl', '', 'metadata');
+  metadataField(metadata, 'Artifact', attempt.artifact, true);
+  metadataField(metadata, 'Release provider', attempt.release?.provider);
+  metadataField(metadata, 'Compatibility', attempt.release ? releaseCompatibility(attempt.release)[0] : rollback ? 'Previously installed' : 'Compatibility unknown');
+  const publishedHashes = [['SHA-512', attempt.release?.sha512], ['SHA-256', attempt.release?.sha256], ['SHA-1', attempt.release?.sha1], ['MD5', attempt.release?.md5]]
+    .filter(([, value]) => value).map(([algorithm]) => algorithm);
+  metadataField(metadata, 'Artifact verification', attempt.publishedChecksum ? `Published ${publishedHashes.join(', ')} matched` : rollback ? 'Stored backup SHA-256 matched' : 'JAR identity and SHA-256 recorded');
+  metadataField(metadata, 'Original SHA-256', attempt.originalHash, true);
+  metadataField(metadata, 'Replacement SHA-256', attempt.replacementHash, true);
+  metadataField(metadata, 'Paper queue destination', attempt.destination, true);
+  details.append(element('summary', 'Artifact and destination'), metadata);
+  const notes = attempt.release && releasePageAction(attempt.release);
+  if (notes) details.append(notes);
+  article.append(details);
+  if (attempt.evidence?.length) {
+    const log = element('details');
+    log.append(element('summary', 'Startup log evidence'), element('pre', attempt.evidence.join('\n')));
+    article.append(log);
+  }
+  const actions = element('div', '', 'update-actions');
+  if (['staged', 'publication-interrupted'].includes(attempt.status)) {
+    actions.append(deliveryButton(attempt, 'Queue for restart', false));
+  }
+  if (['installed-unconfirmed', 'verified', 'startup-failed'].includes(attempt.status)) {
+    actions.append(deliveryButton(attempt, 'Queue previous JAR', true));
+  }
+  if (actions.childElementCount) article.append(actions);
+  return article;
+}
+
+function deliveryButton(attempt, label, rollback) {
+  const button = element('button', label);
+  button.type = 'button';
+  button.addEventListener('click', async () => {
+    const prompt = rollback
+      ? `Queue ${attempt.plugin} ${attempt.originalVersion} from the backup? This restores the JAR on restart. Plugin data and configuration stay as they are.`
+      : `Queue ${attempt.artifact} (${attempt.plugin} ${attempt.replacementVersion}) at ${attempt.destination}?${attempt.needsReview ? ' Confirm that you accept the release or artifact uncertainty.' : ''}`;
+    if (!window.confirm(prompt)) return;
+    button.disabled = true;
+    try {
+      const action = rollback ? 'rollback' : 'queue';
+      const options = rollback ? { method: 'POST' } : {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approveReview: attempt.needsReview === true }),
+      };
+      await request(`/api/update-history/${attempt.id}/${action}`, options);
+      showMessage('updates-feedback', `${attempt.plugin} ${rollback ? 'rollback' : 'update'} queued. Restart Paper to apply it.`);
+      await refreshUpdateHistory();
+    } catch (error) {
+      showMessage('updates-feedback', error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+
+$('update-review').addEventListener('close', () => {
+  const button = Array.from($('update-rows').querySelectorAll('button[data-update]'))
+    .find((item) => item.dataset.update === reviewedUpdate);
+  reviewedUpdate = undefined;
+  if (!$('details').open) (button || $('update-filter')).focus();
+});
+
+function renderUpdates() {
+  const filter = $('update-filter');
+  const category = filter.value;
+  const rows = document.createDocumentFragment();
+  for (const [index, key] of ['available', 'review', 'skipped'].entries()) {
+    const count = updates.filter((update) => updateCategory(update) === key).length;
+    filter.options[index].textContent = `${['Available updates', 'Needs review', 'Skipped versions'][index]} (${number.format(count)})`;
+  }
+  const visible = updates.filter((update) => updateCategory(update) === category);
+  for (const update of visible) {
+    const { filename, release } = update;
+    const name = update.name || filename;
+    const row = element('tr');
+    const plugin = element('td');
+    plugin.append(element('strong', name), element('small', filename));
+    const installed = element('td', update.current || 'Unknown');
+    const candidate = element('td');
+    candidate.append(releaseEntry(release, '', false), element('small', release.provider));
+    if (update.status === 'review') candidate.append(element('small', 'Review before updating', 'source-release review'));
+    if (update.latest) candidate.append(releaseEntry(update.latest, 'Newest listed', false));
+    const actions = element('td');
+    const controls = element('div', '', 'update-actions');
+    const review = element('button', 'Review update');
+    review.type = 'button';
+    review.dataset.update = update.id;
+    review.dataset.file = filename;
+    review.setAttribute('aria-label', `Review ${name} update`);
+    review.addEventListener('click', () => openUpdateReview(update));
+    controls.append(review);
+    const releasePage = releasePageAction(release);
+    const download = updateDownload(update);
+    if (releasePage) controls.append(releasePage);
+    if (download) controls.append(download);
+    if (!readOnly) controls.append(skipUpdateButton(update));
+    actions.append(controls);
+    row.append(plugin, installed, candidate, actions);
+    rows.append(row);
+  }
+  $('update-rows').replaceChildren(rows);
+  $('update-table-scroll').hidden = !visible.length;
+  $('update-empty').hidden = Boolean(visible.length);
+  $('update-empty').textContent = state.scanning && !state.scannedAt ? 'Checking for plugin releases…'
+    : state.offline ? 'Start the updater with online checks enabled to find releases.'
+    : state.scanError ? 'Updates unavailable.'
+    : ({
+        available: 'No verified updates available. Check Needs review for other releases.',
+        review: 'No releases need review.',
+        skipped: 'No versions have been skipped.',
+      })[category];
+}
+
+async function refreshUpdates() {
+  const next = await request('/api/updates');
+  if (JSON.stringify(next) !== JSON.stringify(updates)) {
+    const previousReview = updates.find((item) => item.id === reviewedUpdate);
+    updates = next;
+    if (page === 'updates') renderUpdates();
+    if ($('update-review').open) {
+      const currentReview = updates.find((item) => item.id === reviewedUpdate);
+      if (!currentReview) {
+        $('update-review').close();
+        showMessage('updates-feedback', 'This release is no longer in the update list.');
+      } else if (JSON.stringify(currentReview) !== JSON.stringify(previousReview)) {
+        openUpdateReview(currentReview);
+      }
+    }
+  }
+  $('count-newer').textContent = state.scannedAt ? number.format(updates.filter((item) => updateCategory(item) === 'available').length) : '—';
 }
 
 async function refresh() {
@@ -201,15 +663,27 @@ async function refresh() {
   try {
     const next = await request('/api/inventory');
     const serialized = JSON.stringify(next);
-    if (serialized !== previousSnapshot || $('scan-error').textContent !== (next.scanError || '')) {
+    if (serialized !== previousSnapshot || $(scanError).textContent !== (next.scanError || '')) {
       previousSnapshot = serialized;
       state = next;
       render();
     }
+    if (page === 'dashboard' || page === 'updates') {
+      try {
+        await refreshUpdates();
+      } catch (error) {
+        showMessage(page === 'updates' ? 'updates-feedback' : sourceError, error.message);
+      }
+    }
+    if (page === 'updates' && !readOnly) {
+      await refreshUpdateHistory().catch((error) => {
+        if (updates.some((update) => update.canStage)) showMessage('updates-feedback', error.message);
+      });
+    }
   } catch (error) {
-    $('scan').disabled = false;
-    $('scan-status').textContent = 'Dashboard connection unavailable';
-    showMessage('scan-error', error.message);
+    scanButton.disabled = false;
+    scanStatus.textContent = 'Dashboard connection unavailable';
+    showMessage(scanError, error.message);
   } finally {
     pollTimer = setTimeout(refresh, state.scanning ? 1000 : 15000);
   }
@@ -255,7 +729,8 @@ function renderSourceListings(plugin) {
     const available = row.insertCell();
     const empty = state.offline ? 'Offline scan' : plugin.choice?.provider === 'Local' ? 'Managed locally' : 'Release unavailable';
     renderReleaseCheck(available, source, true, empty);
-    if (!source.tracked && plugin.key && !plugin.duplicate) {
+    if (source.lookupIssue) available.append(lookupMessage(source.lookupIssue));
+    if (!readOnly && !source.tracked && plugin.key && !plugin.duplicate) {
       const select = element('button', 'Use this source', 'source-select');
       select.type = 'button';
       select.setAttribute('aria-label', `Use ${source.provider} ${source.project}`);
@@ -291,8 +766,15 @@ function renderDetails(plugin) {
   ]) metadataField(fields, label, value, code);
   for (const [field, value] of Object.entries(plugin.manifest || {})) metadataField(fields, field, value);
   if (fields.children.length) details.append(element('h3', 'Installed JAR'), fields);
+  if (state.canStage && plugin.key && !plugin.duplicate && plugin.filename.endsWith('.jar')) {
+    const feedback = element('p', '', 'directory');
+    feedback.id = 'manual-stage-feedback';
+    feedback.role = 'status';
+    feedback.hidden = true;
+    details.append(element('h3', 'Stage a replacement JAR'), stagingControls(`/api/plugins/${plugin.key}/stage`, false, 'details', feedback.id), feedback);
+  }
   $('detail-body').replaceChildren(details);
-  $('source-form').hidden = !plugin.key || Boolean(plugin.duplicate);
+  $('source-form').hidden = readOnly || !plugin.key || Boolean(plugin.duplicate);
 }
 
 function toggleSourceURL() {
@@ -313,8 +795,9 @@ function openDetails(plugin) {
 }
 
 $('details').addEventListener('close', () => {
-  const button = Array.from($('rows').querySelectorAll('button')).find((item) => item.dataset.file === selectedFile);
-  button?.focus();
+  const rows = $(page === 'updates' ? 'update-rows' : page === 'sources' ? 'source-rows' : 'rows');
+  const button = Array.from(rows.querySelectorAll('button')).find((item) => item.dataset.file === selectedFile);
+  (button || $(page === 'updates' ? 'update-filter' : page === 'sources' ? 'source-search' : 'search')).focus();
   selectedFile = undefined;
 });
 
@@ -352,6 +835,13 @@ function credentialRow(provider) {
   feedback.setAttribute('role', 'status');
   feedback.hidden = true;
   heading.append(identity, badge);
+  if (provider.creationUrl) {
+    const label = provider.kind === 'API key' ? 'Get API key' : 'Create access token';
+    const create = link(label, provider.creationUrl);
+    create.classList.add('credential-create');
+    create.setAttribute('aria-label', `${label} for ${provider.name}`);
+    heading.append(create);
+  }
   controls.append(input, save, remove);
   form.append(heading, comparison, controls, feedback);
 
@@ -399,8 +889,54 @@ function credentialRow(provider) {
   return form;
 }
 
+const narrowNavigation = matchMedia('(max-width: 720px)');
+const sidebar = $('sidebar');
+const menuButton = $('open-navigation');
+
+function setNavigationOpen(open, restoreFocus = true) {
+  document.body.classList.toggle('sidebar-open', open);
+  menuButton.setAttribute('aria-expanded', open);
+  $('sidebar-backdrop').hidden = !open;
+  $('mobile-bar').inert = open;
+  for (const main of document.querySelectorAll('main')) main.inert = open;
+  if (open) {
+    sidebar.setAttribute('role', 'dialog');
+    sidebar.setAttribute('aria-modal', 'true');
+    $(`nav-${page}`).focus();
+  } else {
+    sidebar.removeAttribute('role');
+    sidebar.removeAttribute('aria-modal');
+    if (restoreFocus) (narrowNavigation.matches ? menuButton : $(`nav-${page}`)).focus();
+  }
+}
+
+menuButton.addEventListener('click', () => setNavigationOpen(true));
+$('close-navigation').addEventListener('click', () => setNavigationOpen(false));
+$('sidebar-backdrop').addEventListener('click', () => setNavigationOpen(false));
+narrowNavigation.addEventListener('change', () => {
+  if (document.body.classList.contains('sidebar-open')) setNavigationOpen(false);
+});
+sidebar.addEventListener('keydown', (event) => {
+  if (!document.body.classList.contains('sidebar-open')) return;
+  const first = $('close-navigation');
+  const last = $('settings');
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    setNavigationOpen(false);
+  } else if (event.key === 'Tab' && event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (event.key === 'Tab' && !event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+
 let settingsLoad;
-$('settings').addEventListener('click', async () => {
+let settingsOpener;
+async function openCredentialSettings(provider, opener) {
+  settingsOpener = opener;
+  if (document.body.classList.contains('sidebar-open')) setNavigationOpen(false, false);
   const load = new AbortController();
   settingsLoad = load;
   showMessage('credential-loading', 'Loading provider settings…');
@@ -410,31 +946,38 @@ $('settings').addEventListener('click', async () => {
     if (load.signal.aborted) return;
     $('credential-list').replaceChildren(...providers.map(credentialRow));
     showMessage('credential-loading', '');
+    if (provider) $(`credential-${provider}`)?.focus();
   } catch (error) {
     if (!load.signal.aborted) showMessage('credential-loading', error.message);
   }
-});
+}
+
+$('settings').addEventListener('click', () => openCredentialSettings(null, narrowNavigation.matches ? menuButton : $('settings')));
 
 $('credential-settings').addEventListener('close', () => {
   settingsLoad?.abort();
   $('credential-list').replaceChildren();
-  $('settings').focus();
+  settingsOpener?.focus();
+  settingsOpener = undefined;
 });
 
 $('search').addEventListener('input', renderTable);
 $('filter').addEventListener('change', renderTable);
+$('update-filter').addEventListener('change', renderUpdates);
+$('source-filter').addEventListener('change', renderSources);
+$('source-search').addEventListener('input', renderSources);
 $('source-kind').addEventListener('change', toggleSourceURL);
-$('scan').addEventListener('click', async () => {
+scanButton.addEventListener('click', async () => {
   clearTimeout(pollTimer);
   pendingRequest = true;
-  $('scan').disabled = true;
-  $('scan-status').textContent = 'Scanning plugins…';
+  scanButton.disabled = true;
+  scanStatus.textContent = 'Checking plugins…';
   try {
     await request('/api/scan', { method: 'POST' });
     previousSnapshot = '';
   } catch (error) {
-    showMessage('scan-error', error.message);
-    $('scan').disabled = false;
+    showMessage(scanError, error.message);
+    scanButton.disabled = false;
     pollTimer = setTimeout(refresh, 15000);
     return;
   } finally {
@@ -464,4 +1007,86 @@ $('source-form').addEventListener('submit', async (event) => {
   }
 });
 
-refresh();
+let lastConsoleOutput;
+
+async function refreshConsole() {
+  try {
+    const result = await request('/api/console');
+    const output = $('console-output');
+    const status = result.logConfigured
+      ? result.notice || 'Following the Paper log'
+      : 'Set -console-log or PPU_CONSOLE_LOG to display the Paper log.';
+    if ($('console-status').textContent !== status) $('console-status').textContent = status;
+    $('follow-console').hidden = !result.logConfigured;
+    $('console-controls').hidden = !result.commandsEnabled;
+    const wasHidden = output.hidden;
+    const following = $('console-follow').checked;
+    output.hidden = !result.logConfigured;
+    if (lastConsoleOutput !== result.output) {
+      const scrollTop = output.scrollTop;
+      output.replaceChildren(renderConsoleOutput(result.output));
+      lastConsoleOutput = result.output;
+      output.scrollTop = following ? output.scrollHeight : scrollTop;
+    } else if (following && wasHidden && !output.hidden) {
+      output.scrollTop = output.scrollHeight;
+    }
+  } catch (error) {
+    $('console-status').textContent = error.message;
+    $('console-output').hidden = true;
+    $('follow-console').hidden = true;
+    $('console-controls').hidden = true;
+  }
+  setTimeout(refreshConsole, 2000);
+}
+
+$('console-follow').addEventListener('change', () => {
+  const output = $('console-output');
+  if ($('console-follow').checked) output.scrollTop = output.scrollHeight;
+});
+
+$('console-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = $('console-command');
+  const button = $('send-command');
+  const command = input.value.trim();
+  if (!command || button.disabled) return;
+  button.disabled = true;
+  input.readOnly = true;
+  $('command-status').textContent = 'Sending command…';
+  try {
+    const { output } = await request('/api/console/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command }),
+    });
+    const replies = $('command-replies');
+    replies.hidden = false;
+    const reply = element('pre', `> ${command}\n`);
+    reply.append(renderConsoleOutput(output || '(No response text)'));
+    replies.append(reply);
+    if (replies.childElementCount > 20) replies.firstElementChild.remove();
+    replies.scrollTop = replies.scrollHeight;
+    input.value = '';
+    $('command-status').textContent = '';
+  } catch (error) {
+    $('command-status').textContent = error.message;
+  } finally {
+    input.readOnly = false;
+    button.disabled = false;
+  }
+});
+
+$('inventory-view').hidden = page !== 'dashboard';
+$('updates-view').hidden = page !== 'updates';
+$('sources-view').hidden = page !== 'sources';
+$('console-view').hidden = page !== 'console';
+$('files-view').hidden = page !== 'files';
+$(`nav-${page}`).setAttribute('aria-current', 'page');
+if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent} · ${document.title}`;
+if (page === 'console') {
+  setupConsoleCompletions($('console-command'), $('console-suggestions'), () => request('/api/console/completions'));
+  refreshConsole();
+} else if (page === 'files') {
+  setupFileManager();
+} else setInterval(refreshLookupCountdowns, 1000);
+if (page !== 'files') refresh();

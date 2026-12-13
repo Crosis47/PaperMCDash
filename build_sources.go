@@ -44,7 +44,9 @@ func (c *sourceCatalog) mavenRelease(ctx context.Context, source Source) (*Relea
 		strings.HasSuffix(strings.ToUpper(version), "-SNAPSHOT") {
 		return nil, nil
 	}
-	return &Release{Version: version, URL: source.URL + version + "/"}, nil
+	directory := source.URL + version + "/"
+	name := metadata.Artifact + "-" + version + ".jar"
+	return &Release{Version: version, URL: directory, Artifact: name, Download: directory + name}, nil
 }
 
 func (c *sourceCatalog) jenkinsRelease(ctx context.Context, source Source, plugin Plugin) (*Release, string, error) {
@@ -96,6 +98,7 @@ func (c *sourceCatalog) jenkinsRelease(ctx context.Context, source Source, plugi
 	}
 	if len(options) == 1 {
 		release.Download = release.URL + "artifact/" + options[0]
+		release.Artifact, _ = url.PathUnescape(path.Base(options[0]))
 	}
 	return release, "build-channel", nil
 }

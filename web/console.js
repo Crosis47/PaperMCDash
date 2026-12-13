@@ -1,0 +1,242 @@
+const ansiConsoleColors = [
+  '#000000', '#cd3131', '#0dbc79', '#e5a50a', '#2472c8', '#bc3fbc', '#11a8cd', '#e5e5e5',
+  '#767676', '#f14c4c', '#23d18b', '#f5f543', '#3b8eea', '#d670d6', '#29b8db', '#ffffff',
+];
+const minecraftConsoleColors = [
+  '#000000', '#0000aa', '#00aa00', '#00aaaa', '#aa0000', '#aa00aa', '#ffaa00', '#aaaaaa',
+  '#555555', '#5555ff', '#55ff55', '#55ffff', '#ff5555', '#ff55ff', '#ffff55', '#ffffff',
+];
+
+function consoleIndexedColor(index) {
+  if (!Number.isInteger(index) || index < 0 || index > 255) return;
+  if (index < 16) return ansiConsoleColors[index];
+  if (index >= 232) {
+    const gray = 8 + (index - 232) * 10;
+    return `rgb(${gray}, ${gray}, ${gray})`;
+  }
+  const cube = [0, 95, 135, 175, 215, 255];
+  const offset = index - 16;
+  return `rgb(${cube[Math.floor(offset / 36)]}, ${cube[Math.floor(offset / 6) % 6]}, ${cube[offset % 6]})`;
+}
+
+function consoleRGBColor(channels) {
+  if (channels.length === 3 && channels.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) {
+    return `rgb(${channels.join(', ')})`;
+  }
+}
+
+function applyConsoleANSI(style, sequence) {
+  const parameters = sequence.split(';');
+  for (let i = 0; i < parameters.length; i++) {
+    const [code, ...subparameters] = parameters[i].split(':');
+    const value = Number(code);
+    if (value === 0) style = {};
+    else if (value === 1) style.bold = true;
+    else if (value === 2) style.dim = true;
+    else if (value === 3) style.italic = true;
+    else if (value === 4) style.underline = true;
+    else if (value === 7) style.inverse = true;
+    else if (value === 9) style.strike = true;
+    else if (value === 22) style.bold = style.dim = false;
+    else if (value === 23) style.italic = false;
+    else if (value === 24) style.underline = false;
+    else if (value === 27) style.inverse = false;
+    else if (value === 29) style.strike = false;
+    else if (value === 39) delete style.color;
+    else if (value === 49) delete style.background;
+    else if (value >= 30 && value <= 37) style.color = ansiConsoleColors[value - 30];
+    else if (value >= 40 && value <= 47) style.background = ansiConsoleColors[value - 40];
+    else if (value >= 90 && value <= 97) style.color = ansiConsoleColors[value - 82];
+    else if (value >= 100 && value <= 107) style.background = ansiConsoleColors[value - 92];
+    else if (value === 38 || value === 48) {
+      let [mode, ...channels] = subparameters;
+      if (!mode) {
+        mode = parameters[++i];
+        const count = mode === '5' ? 1 : mode === '2' ? 3 : 0;
+        channels = parameters.slice(i + 1, i + 1 + count);
+        i += count;
+      }
+      const color = mode === '5' ? consoleIndexedColor(Number(channels[0]))
+        : mode === '2' ? consoleRGBColor(channels.slice(-3).map(Number))
+          : undefined;
+      if (color) style[value === 38 ? 'color' : 'background'] = color;
+    }
+  }
+  return style;
+}
+
+function applyConsoleMinecraft(style, code) {
+  if (code.length === 14) return { color: `#${code.slice(3).replaceAll('§', '')}` };
+  const value = code[1].toLowerCase();
+  if ('0123456789abcdef'.includes(value)) return { color: minecraftConsoleColors[parseInt(value, 16)] };
+  if (value === 'r') return {};
+  if (value === 'l') style.bold = true;
+  if (value === 'm') style.strike = true;
+  if (value === 'n') style.underline = true;
+  if (value === 'o') style.italic = true;
+  return style;
+}
+
+function appendConsoleRun(fragment, text, style, level) {
+  if (!text) return;
+  const { color, background, bold, dim, italic, inverse, underline, strike } = style;
+  if (!(color || background || bold || dim || italic || inverse || underline || strike || level)) {
+    fragment.append(text);
+    return;
+  }
+  const span = document.createElement('span');
+  span.textContent = text;
+  if (level) span.className = `console-level-${level.toLowerCase()}`;
+  if (inverse) {
+    span.style.color = background || 'var(--console-background)';
+    span.style.backgroundColor = color || 'var(--console-foreground)';
+  } else {
+    if (color) span.style.color = color;
+    if (background) span.style.backgroundColor = background;
+  }
+  if (bold) span.style.fontWeight = 'bold';
+  if (dim) span.style.opacity = '0.7';
+  if (italic) span.style.fontStyle = 'italic';
+  if (underline || strike) span.style.textDecorationLine = [underline && 'underline', strike && 'line-through'].filter(Boolean).join(' ');
+  fragment.append(span);
+}
+
+function renderConsoleOutput(text) {
+  const fragment = document.createDocumentFragment();
+  // Match terminal controls, Minecraft formatting, and plain Paper log headers.
+  const tokens = /\x1b\[([0-?]*)([ -/]*)([@-~])|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|§x(?:§[0-9a-f]){6}|§[0-9a-fklmnor]|^(\[\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:\] \[[^\]\r\n]+\/| ))(WARN|ERROR|FATAL)(?=\]:)/gmi;
+  let style = {};
+  let start = 0;
+  for (const match of text.matchAll(tokens)) {
+    const [token, parameters, intermediate, operation, prefix, level] = match;
+    appendConsoleRun(fragment, text.slice(start, match.index), style);
+    if (level) {
+      appendConsoleRun(fragment, prefix, style);
+      appendConsoleRun(fragment, level, style, style.color || style.inverse ? undefined : level);
+    } else if (token.startsWith('§')) {
+      style = applyConsoleMinecraft(style, token);
+    } else if (operation === 'm' && !intermediate && /^[0-9;:]*$/.test(parameters)) {
+      style = applyConsoleANSI(style, parameters);
+    }
+    start = match.index + token.length;
+  }
+  appendConsoleRun(fragment, text.slice(start), style);
+  return fragment;
+}
+
+function setupConsoleCompletions(input, list, load) {
+  let commands = [];
+  let nextLoad = 0;
+  let loading = false;
+  let dismissed = false;
+  let choices = [];
+  let selected = -1;
+
+  function close() {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    selected = -1;
+  }
+
+  function render() {
+    close();
+    if (dismissed || document.activeElement !== input || input.readOnly ||
+        input.selectionStart !== input.value.length || input.selectionEnd !== input.value.length) return;
+    const match = /^(\s*\/?)([^\s/]*)(?:([ \t]+)([^\s/]*))?$/.exec(input.value);
+    if (!match || !input.value.trim()) return;
+    const [, prefix, name, separator, argument] = match;
+    const normalized = name.toLowerCase();
+    if (separator) {
+      const entry = commands.find(command => command.name.toLowerCase() === normalized);
+      choices = (entry?.subcommands || []).filter(option => option.toLowerCase().startsWith(argument.toLowerCase()))
+        .map(option => `${prefix}${name}${separator}${option}`);
+    } else {
+      const names = commands.filter(command => command.name.toLowerCase().startsWith(normalized)).map(command => command.name);
+      const short = names.filter(option => !option.includes(':'));
+      const qualified = names.filter(option => option.includes(':'));
+      choices = [...short, ...qualified].map(option => prefix + option);
+    }
+    choices = choices.slice(0, 8);
+    if (!choices.length) return;
+    list.replaceChildren(...choices.map((choice, index) => {
+      const option = document.createElement('li');
+      option.id = `console-option-${index}`;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', 'false');
+      option.textContent = choice.trimStart();
+      return option;
+    }));
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+
+  async function update() {
+    dismissed = false;
+    render();
+    if (loading || Date.now() < nextLoad) return;
+    loading = true;
+    try {
+      commands = await load();
+      nextLoad = Date.now() + 60_000;
+      render();
+    } catch {
+      nextLoad = Date.now() + 5_000;
+    } finally {
+      loading = false;
+    }
+  }
+
+  function accept(index) {
+    input.value = choices[index] + ' ';
+    input.setSelectionRange(input.value.length, input.value.length);
+    dismissed = true;
+    close();
+  }
+
+  input.addEventListener('focus', update);
+  input.addEventListener('input', event => {
+    if (!event.isComposing) update();
+  });
+  input.addEventListener('compositionend', update);
+  input.addEventListener('blur', close);
+  input.form.addEventListener('submit', () => {
+    dismissed = true;
+    close();
+  });
+  list.addEventListener('mousedown', event => event.preventDefault());
+  list.addEventListener('click', event => {
+    const index = Array.from(list.children).indexOf(event.target.closest('[role="option"]'));
+    if (index >= 0) accept(index);
+  });
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    const { key } = event;
+    if (key === 'ArrowDown' && list.hidden) {
+      dismissed = false;
+      render();
+    }
+    if (list.hidden) return;
+    if (key === 'Escape') {
+      event.preventDefault();
+      dismissed = true;
+      close();
+    } else if (key === 'ArrowDown' || key === 'ArrowUp') {
+      event.preventDefault();
+      const direction = key === 'ArrowDown' ? 1 : -1;
+      if (selected >= 0) list.children[selected].setAttribute('aria-selected', 'false');
+      const start = selected < 0 && direction < 0 ? 0 : selected;
+      selected = (start + direction + choices.length) % choices.length;
+      const option = list.children[selected];
+      option.setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', option.id);
+      option.scrollIntoView({ block: 'nearest' });
+    } else if ((key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) ||
+               (key === 'Enter' && selected >= 0)) {
+      event.preventDefault();
+      accept(Math.max(0, selected));
+    } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) {
+      close();
+    }
+  });
+}

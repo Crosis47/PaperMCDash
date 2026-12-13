@@ -192,6 +192,7 @@ func (c *sourceCatalog) guizhanRelease(ctx context.Context, source Source, plugi
 			}
 			if file.Primary && file.Size > 0 {
 				candidate.Download = guizhanAPI + metadataPath + "/download/" + file.ID
+				candidate.Artifact, candidate.SHA256, candidate.SHA512 = file.Name, file.Checksum.SHA256, file.Checksum.SHA512
 			}
 		}
 		if candidate == nil {
@@ -236,7 +237,8 @@ func (c *sourceCatalog) blobRelease(ctx context.Context, source Source, plugin P
 		return nil, nil, "", nil
 	}
 	number := strconv.FormatInt(build.Build, 10)
-	release := &Release{Version: build.Channel + " #" + number, URL: source.URL, Download: "https://blob.build/dl/" + source.Project + "/" + number}
+	release := &Release{Version: build.Channel + " #" + number, URL: source.URL, Download: "https://blob.build/dl/" + source.Project + "/" + number,
+		Artifact: project + ".jar", SHA256: build.Checksum}
 	var match *Match
 	if plugin.SHA256 != "" && strings.EqualFold(plugin.SHA256, build.Checksum) {
 		match = &Match{Source: source, Version: release.Version, Asset: project + ".jar", Digest: "SHA-256"}
@@ -261,6 +263,7 @@ func (c *sourceCatalog) luckPermsRelease(ctx context.Context, source Source) (*R
 		if err == nil && file.Scheme == "https" && file.Host == "download.luckperms.net" && file.User == nil &&
 			path.Base(file.Path) == "LuckPerms-Bukkit-"+version.Version+".jar" {
 			release.Download = file.String()
+			release.Artifact = path.Base(file.Path)
 		}
 	}
 	return release, nil

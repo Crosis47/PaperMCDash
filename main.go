@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"database/sql"
@@ -27,22 +28,31 @@ import (
 //go:embed web/*
 var webFiles embed.FS
 
+const appName = "PaperMCDash"
+
 var minecraftVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+(?:\.[0-9]+)?$`)
 
 type snapshot struct {
-	Plugins     []Plugin   `json:"plugins"`
-	Directory   string     `json:"directory"`
-	Minecraft   string     `json:"minecraft,omitempty"`
-	Offline     bool       `json:"offline"`
-	Scanning    bool       `json:"scanning"`
-	ScannedAt   *time.Time `json:"scannedAt,omitempty"`
-	ScanError   string     `json:"scanError,omitempty"`
-	SourceError string     `json:"sourceError,omitempty"`
+	Plugins      []Plugin      `json:"plugins"`
+	Directory    string        `json:"directory"`
+	Minecraft    string        `json:"minecraft,omitempty"`
+	Offline      bool          `json:"offline"`
+	Scanning     bool          `json:"scanning"`
+	ScannedAt    *time.Time    `json:"scannedAt,omitempty"`
+	ScanError    string        `json:"scanError,omitempty"`
+	SourceError  string        `json:"sourceError,omitempty"`
+	LookupIssues []lookupIssue `json:"lookupIssues,omitempty"`
+	CanStage     bool          `json:"canStage,omitempty"`
 }
 
 type dashboard struct {
+	branding    branding
+	oidc        *oidcAuth
 	db          *sql.DB
 	credentials *credentialStore
+	console     *paperConsole
+	files       *fileManager
+	delivery    *updateDelivery
 	provider    *modrinth
 	catalog     *sourceCatalog
 	ctx         context.Context
@@ -65,7 +75,11 @@ func run() error {
 	minecraft := flag.String("minecraft", envOr("PPU_MINECRAFT", ""), "Minecraft version for release checks, e.g. 1.21.11 or 26.3")
 	interval := flag.Duration("interval", 30*time.Minute, "automatic scan interval (0 disables)")
 	offline := flag.Bool("offline", false, "scan JARs without contacting source providers")
+	consoleLog := flag.String("console-log", envOr("PPU_CONSOLE_LOG", ""), "path to Paper's latest.log")
+	updateDir := flag.String("update-dir", envOr("PPU_UPDATE_DIR", ""), "Paper update directory (defaults to the update subdirectory under plugins)")
 	flag.Parse()
+	password := os.Getenv("PPU_PASSWORD")
+	console := &paperConsole{logPath: *consoleLog, address: os.Getenv("PPU_RCON_ADDRESS"), password: os.Getenv("PPU_RCON_PASSWORD")}
 	if *directory == "" {
 		return errors.New("set -plugins or PPU_PLUGINS to the Paper plugins directory")
 	}
@@ -88,19 +102,36 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	auth, err := loadDashboardAuth(ctx)
+	if err != nil {
+		return err
+	}
+	if err := console.validate(password != "" || auth != nil); err != nil {
+		return err
+	}
+	files, err := openFileManager(ctx, os.Getenv("PPU_FILE_ROOTS"), auth)
+	if err != nil {
+		return err
+	}
+	defer files.close()
 	db, err := openStore(ctx, *data)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	delivery, err := newUpdateDelivery(db, pluginsPath, *data, *updateDir, *consoleLog, password != "")
+	if err != nil {
+		return err
+	}
 	app := &dashboard{
-		db: db, credentials: newCredentialStore(db, *data), ctx: ctx,
+		branding: loadBranding(), oidc: auth, db: db, credentials: newCredentialStore(db, *data), console: console, files: files, delivery: delivery, ctx: ctx,
 		state: snapshot{Directory: pluginsPath, Minecraft: *minecraft, Offline: *offline, Plugins: []Plugin{}},
 	}
 	if !*offline {
 		app.provider = newModrinth()
 		app.catalog = newSourceCatalog()
 	}
+	app.worker.Go(func() { delivery.monitor(ctx) })
 	app.startScan()
 	if *interval > 0 {
 		go func() {
@@ -117,7 +148,7 @@ func run() error {
 		}()
 	}
 	server := &http.Server{
-		Addr: *listen, Handler: app.routes(os.Getenv("PPU_PASSWORD")), ReadHeaderTimeout: 5 * time.Second,
+		Addr: *listen, Handler: app.routes(password), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}
 	shutdown := make(chan struct{})
@@ -128,7 +159,7 @@ func run() error {
 		_ = server.Shutdown(deadline)
 		close(shutdown)
 	}()
-	log.Printf("Paper Plugin Updater listening on %s", *listen)
+	log.Printf("%s listening on %s", appName, *listen)
 	err = server.ListenAndServe()
 	stop()
 	<-shutdown
@@ -168,7 +199,7 @@ func (app *dashboard) startScanLocked(queueIfRunning bool) {
 
 func (app *dashboard) scan() {
 	for {
-		plugins, scanError, sourceError := app.collect()
+		plugins, scanError, sourceError, lookupIssues := app.collect()
 		app.mu.Lock()
 		if app.pending && app.ctx.Err() == nil {
 			app.pending = false
@@ -176,6 +207,7 @@ func (app *dashboard) scan() {
 			continue
 		}
 		app.state.ScanError, app.state.SourceError = scanError, sourceError
+		app.state.LookupIssues = lookupIssues
 		if scanError == "" {
 			now := time.Now()
 			app.state.Plugins, app.state.ScannedAt = plugins, &now
@@ -186,16 +218,16 @@ func (app *dashboard) scan() {
 	}
 }
 
-func (app *dashboard) collect() ([]Plugin, string, string) {
+func (app *dashboard) collect() ([]Plugin, string, string, []lookupIssue) {
 	plugins, err := scanPlugins(app.ctx, app.state.Directory)
 	if err != nil {
 		log.Printf("Read plugin directory: %v", err)
-		return nil, "Could not scan the plugins directory. Check that it is still available and readable.", ""
+		return nil, "Could not scan the plugins directory. Check that it is still available and readable.", "", nil
 	}
 	choices, err := sourceChoices(app.ctx, app.db, app.state.Directory)
 	if err != nil {
 		log.Printf("Read source choices: %v", err)
-		return nil, "Could not read saved source choices.", ""
+		return nil, "Could not read saved source choices.", "", nil
 	}
 	for i := range plugins {
 		plugin := &plugins[i]
@@ -208,14 +240,15 @@ func (app *dashboard) collect() ([]Plugin, string, string) {
 		for i := range plugins {
 			plugins[i].Sources = sourceListings(plugins[i], nil, nil)
 		}
-		return plugins, "", ""
+		return plugins, "", "", nil
 	}
-	var notices []string
+	var sourceError string
+	var values credentialValues
 	if app.credentials != nil {
-		values, err := app.credentials.active(app.ctx)
+		values, err = app.credentials.active(app.ctx)
 		if err != nil {
 			log.Printf("Read source credentials: %v", err)
-			notices = append(notices, "Some saved source credentials could not be read.")
+			sourceError = "Some saved source credentials could not be read."
 		}
 		app.provider.configureAuthorization(values.authorization(modrinthAPI))
 		if app.catalog != nil {
@@ -223,36 +256,44 @@ func (app *dashboard) collect() ([]Plugin, string, string) {
 		}
 	}
 	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
-	var failed []string
+	var issues []lookupIssue
 	if err := app.provider.identify(ctx, plugins); err != nil {
 		log.Printf("Modrinth hash lookup: %v", err)
-		failed = append(failed, "Modrinth")
+		issues = append(issues, describeLookupIssue("Modrinth", err, values))
 	}
 	cancel()
 	if app.catalog != nil {
 		ctx, cancel := context.WithTimeout(app.ctx, 2*time.Minute)
-		failed = append(failed, app.catalog.check(ctx, plugins, app.state.Minecraft)...)
+		issues = append(issues, app.catalog.check(ctx, plugins, app.state.Minecraft)...)
 		cancel()
 	}
-	slices.Sort(failed)
-	failed = slices.Compact(failed)
-	if len(failed) > 0 {
-		notices = append(notices, "Source lookups were incomplete for "+strings.Join(failed, ", ")+".")
-	}
-	return plugins, "", strings.Join(notices, " ")
+	slices.SortFunc(issues, func(a, b lookupIssue) int {
+		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Status, b.Status),
+			cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Guidance, b.Guidance), cmp.Compare(b.RetryAt, a.RetryAt))
+	})
+	return plugins, "", sourceError, slices.CompactFunc(issues, func(a, b lookupIssue) bool {
+		return a.withoutRetryTime() == b.withoutRetryTime()
+	})
 }
 
 func (app *dashboard) routes(password string) http.Handler {
+	authenticated := password != "" || app.oidc != nil
 	assets, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(assets)
 	api := http.NewServeMux()
-	for _, route := range []string{"GET /{$}", "GET /styles.css", "GET /app.js"} {
+	for _, route := range []string{"GET /styles.css", "GET /appearance.js", "GET /console.js", "GET /files.js", "GET /app.js", "GET /icon.png"} {
 		api.Handle(route, static)
 	}
+	app.branding.registerRoutes(api, app.oidc)
+	if app.oidc != nil {
+		app.registerAuthRoutes(api)
+	}
+	app.files.registerRoutes(api, authenticated)
 	api.HandleFunc("GET /api/inventory", func(w http.ResponseWriter, r *http.Request) {
 		app.mu.Lock()
 		state := app.state
 		app.mu.Unlock()
+		state.CanStage = app.canDeliver(r)
 		writeJSON(w, http.StatusOK, state)
 	})
 	api.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
@@ -260,8 +301,21 @@ func (app *dashboard) routes(password string) http.Handler {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 	})
 	api.HandleFunc("PUT /api/source", app.updateSource)
+	if app.db != nil {
+		api.HandleFunc("GET /api/updates", app.listUpdates)
+		api.HandleFunc("PUT /api/updates/{id}/skip", app.setUpdateSkipped)
+		api.HandleFunc("DELETE /api/updates/{id}/skip", app.setUpdateSkipped)
+	}
+	if app.delivery != nil {
+		app.registerDeliveryRoutes(api)
+	}
+	if app.console != nil {
+		api.HandleFunc("GET /api/console", app.console.readLog(authenticated))
+		api.HandleFunc("GET /api/console/completions", app.console.commandCompletions(authenticated))
+		api.HandleFunc("POST /api/console/command", app.console.command(authenticated))
+	}
 	if app.credentials != nil {
-		credentials := app.credentials.handler(password != "")
+		credentials := app.credentials.handler(authenticated)
 		api.Handle("GET /api/credentials", credentials)
 		api.Handle("PUT /api/credentials/{provider}", credentials)
 		api.Handle("DELETE /api/credentials/{provider}", credentials)
@@ -272,10 +326,14 @@ func (app *dashboard) routes(password string) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if password != "" {
+		if app.oidc != nil {
+			if !app.oidc.authorize(w, r) {
+				return
+			}
+		} else if password != "" {
 			user, supplied, ok := r.BasicAuth()
 			if !ok || user != "admin" || subtle.ConstantTimeCompare([]byte(supplied), []byte(password)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Basic realm="Paper Plugin Updater", charset="UTF-8"`)
+				w.Header().Set("WWW-Authenticate", `Basic realm="`+appName+`", charset="UTF-8"`)
 				http.Error(w, "Authentication required", http.StatusUnauthorized)
 				return
 			}

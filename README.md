@@ -1,8 +1,8 @@
-# Paper Plugin Updater
+# PaperMCDash
 
 Inspect an existing Paper server's plugin JARs, find matching upstream releases, and track where each plugin comes from. The dashboard runs separately from Paper and can scan the directory while the server is stopped.
 
-This initial build provides inventory and release previews. Update staging, rollback and live plugin status are planned. It reads plugin files and stores source choices and provider credentials in its own SQLite database.
+The dashboard provides plugin inventory, source review, update staging and rollback, and an optional server console. It stores source choices, provider credentials, and update history in its own SQLite database. See the [roadmap](ROADMAP.md) for planned features.
 
 ## Start the dashboard
 
@@ -14,21 +14,128 @@ go run . -plugins "/path/to/paper/plugins" -minecraft 1.21.11
 
 Open `http://127.0.0.1:8080`. The app scans at startup and every 30 minutes. **Scan plugins** refreshes the inventory on demand. Provider results are cached for 15 minutes. Use `-offline` to keep the scan local when you only want JAR metadata and saved choices.
 
-The app also builds into a native executable with `go build -o paper-plugin-updater .` (use `paper-plugin-updater.exe` on Windows).
+Choose **Light**, **Dark**, or **Auto** and a color scheme in the sidebar. Auto follows your device's appearance. The dashboard remembers your choices in your browser. **Deployment default** uses the configured deployment accent when one is set.
+
+The app also builds into a native executable with `go build -o papermcdash .` (use `papermcdash.exe` on Windows).
 
 ## Run with Docker
 
 Mount the Paper plugins directory read-only and give the dashboard its own persistent volume. Paper can run natively on the Docker host or in another container with access to the same directory.
 
 ```sh
-docker build -t paper-plugin-updater .
-docker run --rm --name paper-plugin-updater -p 127.0.0.1:8080:8080 \
+docker build -t papermcdash .
+docker run --rm --name papermcdash -p 127.0.0.1:8080:8080 \
   --mount type=bind,source=/path/to/paper/plugins,target=/plugins,readonly \
-  --mount type=volume,source=paper-plugin-updater-data,target=/data \
-  -e PPU_MINECRAFT=1.21.11 paper-plugin-updater
+  --mount type=volume,source=papermcdash-data,target=/data \
+  -e PPU_MINECRAFT=1.21.11 papermcdash
 ```
 
-The container runs as a non-root user. Give that user read access to the mounted directory and JARs. Keep the dashboard bound to loopback for local use. For remote access, configure an HTTPS reverse proxy and set `PPU_PASSWORD` to enable HTTP Basic authentication with username `admin`.
+The container runs as a non-root user. Give that user read access to the mounted directory and JARs. Keep the dashboard bound to loopback for local use. For remote access, use an HTTPS reverse proxy with [OpenID Connect sign-in](#openid-connect-with-authentik) or set `PPU_PASSWORD` for HTTP Basic authentication with username `admin`.
+
+When upgrading an existing installation, reuse its data directory or Docker volume. If you used the previous Docker example, keep mounting `paper-plugin-updater-data` at `/data` to carry over source choices, credentials, and skipped versions. The app still reads its `PPU_*` environment settings.
+
+## Deployment branding
+
+Set any of these optional environment variables before starting the dashboard. Each deployment can use its own settings with the same image or executable.
+
+| Variable | Value |
+| --- | --- |
+| `PPU_BRAND_NAME` | Display name in the sidebar, mobile header, and browser tab. Defaults to PaperMCDash. |
+| `PPU_BRAND_LOGO` | Path accessible to the dashboard process. Use a PNG or JPEG up to 1 MiB and 1024 × 1024 pixels. This appears next to the name and as the browser icon. |
+| `PPU_BRAND_ACCENT` | Six-digit hex color such as `#79b8ff`. Quote the value in Compose. |
+
+For a custom Docker deployment, build the image as above and put this in `compose.yaml`. Adjust the host paths and give the container user read access to the logo. Omit the branding variables and the logo mount to use the default name, icon, and colors.
+
+```yaml
+services:
+  dashboard:
+    image: papermcdash
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PPU_BRAND_NAME: "Copper Ridge Paper"
+      PPU_BRAND_LOGO: /branding/logo.png
+      PPU_BRAND_ACCENT: "#79b8ff"
+    volumes:
+      - /path/to/paper/plugins:/plugins:ro
+      - ./branding/logo.png:/branding/logo.png:ro
+      - papermcdash-data:/data
+
+volumes:
+  papermcdash-data:
+```
+
+Branding is loaded at startup. Recreate the container after changing its environment, or restart the dashboard after replacing the logo file. An invalid or unreadable logo or an invalid accent uses the corresponding default and identifies the setting in the startup log.
+
+## OpenID Connect with Authentik
+
+1. In Authentik, create an application with an OAuth2/OpenID Provider and choose the **Confidential** client type. Add the dashboard's exact public callback URI, for example `https://paper.example.com/auth/callback`, with strict matching.
+2. Under **Advanced protocol settings**, use the default issuer mode based on the application slug. Select an RSA signing key, keep the `openid` and `profile` scope mappings, and enable **Include claims in id_token** for group-based access. The default Authentik `profile` mapping sends group names in the `groups` claim. See the [Authentik OAuth2/OpenID provider documentation](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/).
+3. Set the following environment variables on the dashboard process or container and restart it. Use the public dashboard URL for the callback. The reverse proxy should preserve the public `Host` header and serve the dashboard at the root of that hostname. The process or container must be able to reach Authentik's discovery, token, and signing-key endpoints.
+
+| Environment | Value |
+| --- | --- |
+| `PPU_OIDC_ISSUER` | Exact issuer, including Authentik's trailing slash. Example `https://sso.example.com/application/o/papermcdash/` for application slug `papermcdash`. |
+| `PPU_OIDC_CLIENT_ID` | Authentik provider client ID |
+| `PPU_OIDC_CLIENT_SECRET` | Authentik provider client secret |
+| `PPU_OIDC_REDIRECT_URL` | Exact registered callback, for example `https://paper.example.com/auth/callback` |
+| `PPU_OIDC_ADMIN_GROUPS` | Comma-separated group names, for example `Paper Admins` |
+| `PPU_OIDC_VIEWER_GROUPS` | Comma-separated group names, for example `Paper Viewers` |
+| `PPU_OIDC_ADMIN_SUBJECTS` | Comma-separated OIDC `sub` values for individual admins |
+| `PPU_OIDC_VIEWER_SUBJECTS` | Comma-separated OIDC `sub` values for individual viewers |
+
+Configure at least one group or subject. Group names and subject IDs are case-sensitive. Admin membership takes priority when both roles match. Viewers can browse inventory, sources, and available updates. Admins can also run scans, change sources and credentials, manage updates, access the console and RCON when configured, and browse or change configured server files.
+
+Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To migrate file admins, register the new callback and map the intended dashboard admins using `PPU_OIDC_ADMIN_GROUPS` or `PPU_OIDC_ADMIN_SUBJECTS`. Membership is evaluated at sign-in. Dashboard sessions expire at ID-token expiry or after eight hours, whichever comes first, and a dashboard restart clears them. **Sign out** ends the dashboard session. Authentik may use its existing SSO session on the next sign-in.
+
+## Server console
+
+Open **Console** to view recent Paper log output and, when RCON is configured, send commands. The updater reads the last 64 KiB of the configured log and refreshes every two seconds while the console is open. It opens the file again on each refresh so it can follow Paper's new `latest.log` after a restart.
+
+```sh
+go run . -plugins "/path/to/paper/plugins" -console-log "/path/to/paper/logs/latest.log"
+```
+
+For Docker, add a read-only mount for the **directory** containing the log and set the path inside the container. Mounting the directory lets the updater see a replacement `latest.log`.
+
+```sh
+--mount type=bind,source=/path/to/paper/logs,target=/paper-logs,readonly \
+-e PPU_CONSOLE_LOG=/paper-logs/latest.log
+```
+
+Logs are available to OIDC admins, or in deployments without dashboard OIDC, on a direct local connection or with a dashboard password.
+
+To enable commands, set `enable-rcon=true` and a strong `rcon.password` in Paper's `server.properties`, then restart Paper. Set `PPU_RCON_ADDRESS` to the host and port reachable from the updater (for example, `127.0.0.1:25575` for a shared host, or `paper:25575` on a private Docker network). Set `PPU_RCON_PASSWORD` to Paper's RCON password and configure dashboard OIDC or set `PPU_PASSWORD`. RCON grants full server-console access and carries credentials and commands without encryption. Keep it on loopback or a private network and use HTTPS for remote dashboard access. RCON replies appear under **Commands** and the log pane continues to show Paper's output independently.
+
+## Server files
+
+Set `PPU_FILE_ROOTS` to a JSON object mapping names in **Files** to absolute paths on the dashboard host. In Docker, use paths inside the container. Mount directories read-only when they only need browsing and downloads.
+
+```yaml
+environment:
+  PPU_FILE_ROOTS: '{"Plugin configs":"/paper-configs","Server logs":"/paper-logs"}'
+volumes:
+  - ./paper/plugins:/paper-configs
+  - ./paper/logs:/paper-logs:ro
+```
+
+Browse directories and see file sizes and modification times. Download any listed file or preview the first 1 MiB of a UTF-8 text file. The file browser skips symlinks and special files. Dashboard OIDC admins can read and change files in configured roots. With dashboard OIDC disabled, reads require the dashboard password, a direct local connection, or a file admin session.
+
+For file-only sign-in on a deployment without dashboard OIDC, register a confidential OpenID Connect web client that supports authorization code flow with S256 PKCE. Register the exact callback URL with the provider and set these environment variables.
+
+| Environment | Value |
+| --- | --- |
+| `PPU_FILE_OIDC_ISSUER` | Provider issuer URL used for discovery |
+| `PPU_FILE_OIDC_CLIENT_ID` | Web client ID |
+| `PPU_FILE_OIDC_CLIENT_SECRET` | Web client secret |
+| `PPU_FILE_OIDC_REDIRECT_URL` | Public callback URL, such as `https://paper.example.com/api/files/callback` |
+| `PPU_FILE_OIDC_ADMIN_SUBJECTS` | Comma-separated `sub` claim values for file admins |
+
+The dashboard discovers the provider at startup. Sign-in applies to the Files page. Sessions expire when the ID token expires or after eight hours, whichever comes first.
+
+Uploads accept up to 64 MiB. The dashboard displays the destination before replacing a file and asks again if its contents or metadata changed while the confirmation was open. Open a `.yml` or `.yaml` file of up to 1 MiB to edit it. The editor validates YAML and saves the submitted text, including comments and indentation. Reload the file if it changed on disk before saving.
+
+Give the dashboard user write access to the containing directory, and make sure the Paper user can read uploaded or replaced files. New uploads use mode `0644` on Unix and require hard-link support on the writable filesystem. A separate process writing to the destination can still race the final filesystem replacement.
 
 ## Source credentials
 
@@ -45,7 +152,7 @@ Open **Settings** in the dashboard to enter, replace, or remove a credential. Ch
 
 GitHub tokens can raise the API rate limit. A CurseForge key enables its current API, including Minecraft Mods lookups. SpigotMC via Spiget, BukkitDev via ServerMods, and GeyserMC use public endpoints. Lookups that support anonymous access can run without credentials.
 
-The dashboard reports where each credential is configured and never returns its value. Saved values are encrypted in SQLite using `provider-credentials.key` in the state directory. Keep both files private and include both when moving that directory. Use settings over a local connection, or set `PPU_PASSWORD` and serve the dashboard over HTTPS for remote use. Docker setups where requests reach the app from a bridge address also require `PPU_PASSWORD` for the settings screen.
+The dashboard reports where each credential is configured and never returns its value. Saved values are encrypted in SQLite using `provider-credentials.key` in the state directory. Keep both files private and include both when moving that directory. For remote access, serve the dashboard over HTTPS and use dashboard OIDC or `PPU_PASSWORD`. Docker setups where requests reach the app from a bridge address also require dashboard authentication for the settings screen.
 
 ## Read the results
 
@@ -57,7 +164,36 @@ The dashboard reports where each credential is configured and never returns its 
 | Unknown | Discovery found no confirmed source. The plugin can still be inventoried. |
 | Locally managed | An admin opted out of release checks for the plugin. |
 
-The inventory lists the providers found for each plugin. Open **Details** to compare each source's versions, review the source evidence, and pick which project to track. The inventory's release status follows the tracked project. Results from a catalog search stay suggestions until you confirm the source or the publisher's checksum verifies the installed JAR. If the newest stable version differs from the latest compatible release, both are shown. Missing compatibility data is labeled **Compatibility unknown**, and a version that lists other Minecraft releases is labeled **Minecraft version not listed**.
+The **Dashboard** lists installed plugins, versions, authors, and sources. Open **Details** to compare each source's versions, review the source evidence, and pick which project to track. The inventory's release status follows the tracked project. Results from a catalog search stay suggestions until you confirm the source or the publisher's checksum verifies the installed JAR. If the newest stable version differs from the latest compatible release, both are shown. Missing compatibility data is labeled **Compatibility unknown**, and a version that lists other Minecraft releases is labeled **Minecraft version not listed**.
+
+Open **Updates** to review verified newer releases from tracked sources. **Needs review** shows other tracked releases with uncertain version or compatibility information. You can open the upstream release or plugin details, download a JAR when an eligible release has a direct link, and skip or restore a specific version. The updater saves skipped versions in SQLite, scoped to the plugins directory and upstream release. The download action opens the publisher's download in your browser for manual installation.
+
+**Review update** shows the installed and proposed versions, the Minecraft compatibility result, and the evidence for the tracked source. **Release notes** opens the version page on Modrinth, Hangar, GitHub, GitLab, or Codeberg. When the updater only has a general upstream link, the action is **View upstream**.
+
+### Stage, queue, and roll back a JAR
+
+1. Open **Updates → Review update** and check the artifact and Paper queue destination. **Download and stage** fetches a JAR supplied by the tracked provider. When a repository release has several eligible JARs, choose one in the review dialog. The dashboard checks the Paper or Bukkit descriptor, the plugin name, and any published checksum for the selected artifact.
+2. In **Update history**, review the staged JAR's declared version and SHA-256, then select **Queue for restart**. Uncertain releases and uploads without a published checksum require explicit approval. The updater saves and verifies the original JAR in its data directory before publishing the replacement. The queue preserves the installed filename, including custom names.
+3. Restart Paper normally. The dashboard checks the installed SHA-256 after Paper consumes the queue. With `PPU_CONSOLE_LOG` configured, it uses Paper's startup log to report whether the expected version enabled or Paper reported a load or enable failure. A matching JAR with insufficient startup evidence is shown as **Installed · Startup unconfirmed**.
+4. Select **Queue previous JAR** in the history and restart Paper again to restore the backed-up JAR. Plugin data and configuration migrations require their own recovery. Keep the updater's data directory to retain staged files, backups, and history.
+
+Direct staging covers Modrinth, free JARs mirrored by Spiget for SpigotMC, GitHub Releases, hosted Hangar JARs, BukkitDev, CurseForge, GitLab.com, Codeberg, GeyserMC, LuckPerms, Guizhan Resources, Blob Builds, and the supported Jenkins and Maven hosts when the release supplies a usable artifact. SpigotMC's published version must match the descriptor version from the mirror. When a provider supplies only a listing, hands off to an unsupported host, or requires a purchase, open the upstream release and use **Stage selected JAR** in release review or plugin details.
+
+The Paper update folder defaults to `plugins/update`. If Paper uses a custom folder, point `PPU_UPDATE_DIR` or `-update-dir` at that same directory as seen by the updater. Paper and the dashboard must both have access to the queue directory. The queue filesystem must support hard links so the updater can publish a complete file without replacing an existing queue entry.
+
+In Docker, keep the inventory and logs read-only. Add a writable mount for only the update folder and configure dashboard authentication for admin access. For example, add the following to the Docker command above after creating the host queue directory.
+
+```sh
+--mount type=bind,source=/path/to/paper/plugins/update,target=/paper-update \
+--mount type=bind,source=/path/to/paper/logs,target=/paper-logs,readonly \
+-e PPU_UPDATE_DIR=/paper-update -e PPU_CONSOLE_LOG=/paper-logs/latest.log -e PPU_PASSWORD
+```
+
+Set `PPU_PASSWORD` in the environment before running the command. The container's updater user needs write access to the queue directory and read access to the other mounts.
+
+Open **Sources** to review unresolved plugins, compare alternate providers, or change the tracked source. The page lists provider failures from the latest scan and explains when a key or token is required, might help, or is already in use. A specific repository failure also appears beside that source in the plugin’s details.
+
+When a rate-limited response includes a retry time, the Sources page and source details count down to it. The countdown uses the provider's `Retry-After` header or a supported GitHub or GitLab reset header. An elapsed countdown means the provider's reported wait has passed. Run another check to see whether requests now succeed.
 
 | Source | Discovery and release previews |
 | --- | --- |
@@ -89,4 +225,8 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 | `-minecraft` | `PPU_MINECRAFT` | Compatibility checks disabled until configured |
 | `-interval` | | `30m`, or `0` to disable periodic scans |
 | `-offline` | | Off |
+| `-console-log` | `PPU_CONSOLE_LOG` | Console log viewing disabled |
+| `-update-dir` | `PPU_UPDATE_DIR` | `update` under the configured plugins directory |
+| | `PPU_RCON_ADDRESS` | RCON commands disabled |
+| | `PPU_RCON_PASSWORD` | Required when configuring RCON |
 | | `PPU_PASSWORD` | HTTP Basic authentication disabled |

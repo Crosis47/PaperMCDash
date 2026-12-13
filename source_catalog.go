@@ -35,7 +35,7 @@ type sourceCatalog struct {
 	responses         map[string]cacheEntry[json.RawMessage]
 	unavailable       map[string]error
 	transientFailures map[string]int
-	failed            map[string]struct{}
+	failed            map[lookupIssue]lookupIssue
 }
 
 func newSourceCatalog() *sourceCatalog {
@@ -64,7 +64,7 @@ func (c *sourceCatalog) authenticateHangar(ctx context.Context) error {
 		// A transport error can include the API key in its request URL.
 		var status providerStatus
 		if errors.As(err, &status) {
-			return fmt.Errorf("API key exchange: %w", status)
+			return fmt.Errorf("API key exchange: %w", err)
 		}
 		return errors.New("Hangar API key exchange failed")
 	}
@@ -79,7 +79,7 @@ func (c *sourceCatalog) authenticateHangar(ctx context.Context) error {
 func (c *sourceCatalog) beginScan() {
 	c.unavailable = make(map[string]error)
 	c.transientFailures = make(map[string]int)
-	c.failed = make(map[string]struct{})
+	c.failed = make(map[lookupIssue]lookupIssue)
 	now := time.Now()
 	for key, cached := range c.responses {
 		if !now.Before(cached.expires) {
@@ -128,7 +128,9 @@ func (c *sourceCatalog) get(ctx context.Context, provider, base, path string, re
 	default:
 		err = requestProvider(ctx, client, http.MethodGet, endpoint, auth, nil, &raw)
 	}
-	if errors.Is(err, providerStatus(http.StatusNotFound)) {
+	requestPath, _, _ := strings.Cut(path, "?")
+	repositoryRelease := (base == githubAPI || base == gitLabAPI || base == codebergAPI) && strings.HasSuffix(requestPath, "/releases")
+	if !repositoryRelease && errors.Is(err, providerStatus(http.StatusNotFound)) {
 		raw, err = json.RawMessage("null"), nil
 	}
 	if err == nil {
@@ -170,13 +172,18 @@ func githubReleaseRedirect(request *http.Request, previous []*http.Request) erro
 }
 
 func (c *sourceCatalog) reportFailure(provider string, err error) {
-	if _, reported := c.failed[provider]; !reported {
+	issue := describeLookupIssue(provider, err, c.credentials)
+	key := issue.withoutRetryTime()
+	previous, reported := c.failed[key]
+	if !reported {
 		log.Printf("%s lookup: %v", provider, err)
-		c.failed[provider] = struct{}{}
+	}
+	if !reported || issue.RetryAt > previous.RetryAt {
+		c.failed[key] = issue
 	}
 }
 
-func (c *sourceCatalog) check(ctx context.Context, plugins []Plugin, minecraft string) []string {
+func (c *sourceCatalog) check(ctx context.Context, plugins []Plugin, minecraft string) []lookupIssue {
 	c.beginScan()
 	if len(plugins) > 0 {
 		if err := c.authenticateHangar(ctx); err != nil {
@@ -194,9 +201,9 @@ func (c *sourceCatalog) check(ctx context.Context, plugins []Plugin, minecraft s
 		})
 	}
 	workers.Wait()
-	failed := make([]string, 0, len(c.failed))
-	for provider := range c.failed {
-		failed = append(failed, provider)
+	failed := make([]lookupIssue, 0, len(c.failed))
+	for _, issue := range c.failed {
+		failed = append(failed, issue)
 	}
 	return failed
 }

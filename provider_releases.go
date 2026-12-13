@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,21 +48,7 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 			state = "current"
 		}
 	case "SpigotMC":
-		var version struct {
-			Name string `json:"name"`
-			Date int64  `json:"releaseDate"`
-		}
-		err = c.get(ctx, "SpigotMC", spigetAPI, "/resources/"+source.Project+"/versions/latest", &version)
-		if version.Date > 0 && version.Name != "" {
-			release = &Release{Version: version.Name, Published: time.Unix(version.Date, 0), URL: source.URL + "/updates"}
-		}
-		if release == nil {
-			var label string
-			err = c.get(ctx, "SpigotMC", spigotVersionAPI, "/update.php?resource="+source.Project, &label)
-			if validSpigotVersion(label) {
-				release = &Release{Version: label, URL: source.URL + "/updates"}
-			}
-		}
+		release, err = c.spigotRelease(ctx, source)
 	case "BukkitDev":
 		release, err = c.bukkitRelease(ctx, source, source.Project)
 	case "CurseForge":
@@ -76,6 +63,10 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 			release, err = c.bukkitRelease(ctx, source, slug)
 		} else {
 			listing.ReleaseState = "api-key-required"
+			listing.LookupIssue = &lookupIssue{
+				Provider: source.Provider, Reason: "This CurseForge listing requires an API key.",
+				Guidance: "Add a CurseForge API key in Settings, then scan again.", Credential: "curseforge",
+			}
 			return
 		}
 	case "GitLab", "Codeberg":
@@ -89,6 +80,10 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 		file := build.Files["spigot"]
 		if build.Project == source.Project && build.Number > 0 && file.Name != "" {
 			release = &Release{Version: numericBuild(build.Version, build.Number), Published: build.Date, URL: source.URL}
+			if sourceSegment.MatchString(build.Version) && isPluginAsset(file.Name, "") {
+				release.Artifact, release.SHA256 = file.Name, file.SHA256
+				release.Download = geyserAPI + "/projects/" + source.Project + "/versions/" + build.Version + "/builds/" + strconv.Itoa(build.Number) + "/downloads/spigot"
+			}
 			if plugin.SHA256 != "" && strings.EqualFold(file.SHA256, plugin.SHA256) {
 				state = "current"
 				listing.Match = &Match{Source: source, Version: release.Version, Asset: file.Name, Digest: "SHA-256", Date: build.Date}
@@ -100,6 +95,8 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 	switch {
 	case err != nil:
 		listing.ReleaseState = "check-failed"
+		issue := describeLookupIssue(source.Provider, err, c.credentials)
+		listing.LookupIssue = &issue
 	case release == nil && state == "no-release":
 		listing.ReleaseState = state
 	case release == nil:
@@ -116,6 +113,51 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 			listing.LatestRelease = latest
 		}
 	}
+}
+
+func (c *sourceCatalog) spigotRelease(ctx context.Context, source Source) (*Release, error) {
+	endpoint := "/resources/" + source.Project
+	var version struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+		Date int64  `json:"releaseDate"`
+	}
+	if err := c.get(ctx, source.Provider, spigetAPI, endpoint+"/versions/latest", &version); err == nil && version.Date > 0 && version.Name != "" {
+		release := &Release{Version: version.Name, Published: time.Unix(version.Date, 0), URL: source.URL + "/updates"}
+		if version.ID <= 0 {
+			return release, nil
+		}
+		var resource struct {
+			ID       int64 `json:"id"`
+			Premium  bool  `json:"premium"`
+			External bool  `json:"external"`
+			Version  struct {
+				ID int64 `json:"id"`
+			} `json:"version"`
+			File struct {
+				Type string `json:"type"`
+			} `json:"file"`
+		}
+		if err := c.get(ctx, source.Provider, spigetAPI, endpoint, &resource); err == nil && strconv.FormatInt(resource.ID, 10) == source.Project {
+			switch {
+			case resource.Premium:
+				release.DownloadNote = "This SpigotMC resource requires a purchase or sign-in."
+			case resource.External:
+				release.DownloadNote = "The publisher hosts this file elsewhere. Choose its repository as the tracked source if available."
+			case resource.Version.ID == version.ID && resource.File.Type == ".jar":
+				release.Artifact, release.Download = source.Project+".jar", spigetAPI+endpoint+"/download"
+			default:
+				release.DownloadNote = "Spiget did not identify a downloadable JAR for this version."
+			}
+		}
+		return release, nil
+	}
+	var label string
+	err := c.get(ctx, source.Provider, spigotVersionAPI, "/update.php?resource="+source.Project, &label)
+	if validSpigotVersion(label) {
+		return &Release{Version: label, URL: source.URL + "/updates", DownloadNote: "SpigotMC reported the version without a verified download location."}, nil
+	}
+	return nil, err
 }
 
 func (c *sourceCatalog) modrinthRelease(ctx context.Context, source Source, match *Match, minecraft string) (*Release, *Release, string, error) {
@@ -175,6 +217,7 @@ func (c *sourceCatalog) hangarRelease(ctx context.Context, source Source, sha256
 					SHA256 string `json:"sha256Hash"`
 				} `json:"fileInfo"`
 				External string `json:"externalUrl"`
+				Download string `json:"downloadUrl"`
 			} `json:"downloads"`
 		} `json:"result"`
 	}
@@ -194,7 +237,13 @@ func (c *sourceCatalog) hangarRelease(ctx context.Context, source Source, sha256
 		if !slices.Contains([]string{"release", "stable", "default"}, strings.ToLower(version.Channel.Name)) {
 			continue
 		}
-		release := &Release{Version: version.Name, Published: version.Published, URL: source.URL + "/versions/" + url.PathEscape(version.Name)}
+		versionURL := source.URL + "/versions/" + url.PathEscape(version.Name)
+		release := &Release{Version: version.Name, Published: version.Published, URL: versionURL, NotesURL: versionURL}
+		if artifact.External == "" && isPluginAsset(artifact.File.Name, "") && artifactURL(source.Provider, artifact.Download) {
+			release.Artifact, release.Download, release.SHA256 = artifact.File.Name, artifact.Download, artifact.File.SHA256
+		} else if artifact.External != "" {
+			release.DownloadNote = "The publisher hosts this file elsewhere. Choose its repository as the tracked source if available."
+		}
 		release.Compatibility = minecraftCompatibility(version.Platforms["PAPER"], minecraft)
 		if latest == nil || release.Published.After(latest.Published) {
 			latest = release
@@ -222,14 +271,11 @@ func (c *sourceCatalog) hangarRelease(ctx context.Context, source Source, sha256
 
 func (c *sourceCatalog) githubRelease(ctx context.Context, source Source, sha256 string) (*Release, *Match, error) {
 	var releases []struct {
-		Tag        string    `json:"tag_name"`
-		Published  time.Time `json:"published_at"`
-		Draft      bool      `json:"draft"`
-		Prerelease bool      `json:"prerelease"`
-		Assets     []struct {
-			Name   string `json:"name"`
-			Digest string `json:"digest"`
-		} `json:"assets"`
+		Tag        string            `json:"tag_name"`
+		Published  time.Time         `json:"published_at"`
+		Draft      bool              `json:"draft"`
+		Prerelease bool              `json:"prerelease"`
+		Assets     []repositoryAsset `json:"assets"`
 	}
 	if err := c.get(ctx, "GitHub", githubAPI, "/repos/"+source.Project+"/releases?per_page=20", &releases); err != nil {
 		return nil, nil, err
@@ -247,9 +293,11 @@ func (c *sourceCatalog) githubRelease(ctx context.Context, source Source, sha256
 			if sha256 != "" && strings.EqualFold(artifact.Digest, "sha256:"+sha256) {
 				match = &Match{Source: source, Version: version.Tag, Asset: artifact.Name, Digest: "SHA-256", Date: version.Published}
 			}
-			if !version.Prerelease && (latest == nil || version.Published.After(latest.Published)) {
-				latest = &Release{Version: version.Tag, Published: version.Published, URL: source.URL + "/releases/tag/" + url.PathEscape(version.Tag)}
-			}
+		}
+		if !version.Prerelease && (latest == nil || version.Published.After(latest.Published)) && slices.ContainsFunc(version.Assets, jarAsset) {
+			versionURL := source.URL + "/releases/tag/" + url.PathEscape(version.Tag)
+			latest = &Release{Version: version.Tag, Published: version.Published, URL: versionURL, NotesURL: versionURL}
+			setRepositoryDownload(latest, source, version.Assets)
 		}
 	}
 	return latest, match, nil
@@ -275,6 +323,8 @@ func (c *sourceCatalog) bukkitRelease(ctx context.Context, source Source, slug s
 		FileName string `json:"fileName"`
 		Date     string `json:"dateReleased"`
 		Channel  string `json:"releaseType"`
+		Download string `json:"downloadUrl"`
+		MD5      string `json:"md5"`
 	}
 	if err := c.get(ctx, "BukkitDev", bukkitAPI, "/files?projectIds="+strconv.FormatInt(id, 10), &files); err != nil {
 		return nil, err
@@ -296,6 +346,12 @@ func (c *sourceCatalog) bukkitRelease(ctx context.Context, source Source, slug s
 		date := time.UnixMilli(milliseconds)
 		if latest == nil || date.After(latest.Published) {
 			latest = &Release{Version: file.Name, Published: date, URL: source.URL + "/files"}
+			if artifactURL(source.Provider, file.Download) {
+				latest.Artifact, latest.Download = file.FileName, file.Download
+				if validArtifactDigest(file.MD5, 16) {
+					latest.MD5 = file.MD5
+				}
+			}
 		}
 	}
 	return latest, nil
@@ -325,6 +381,11 @@ func (c *sourceCatalog) curseRelease(ctx context.Context, source Source, slug, m
 			Channel      int       `json:"releaseType"`
 			Available    bool      `json:"isAvailable"`
 			GameVersions []string  `json:"gameVersions"`
+			Download     string    `json:"downloadUrl"`
+			Hashes       []struct {
+				Value     string `json:"value"`
+				Algorithm int    `json:"algo"`
+			} `json:"hashes"`
 		} `json:"data"`
 	}
 	query := url.Values{"pageSize": {"50"}}
@@ -338,6 +399,17 @@ func (c *sourceCatalog) curseRelease(ctx context.Context, source Source, slug, m
 			continue
 		}
 		release := &Release{Version: file.Name, Published: file.Date, URL: source.URL + "/files/" + strconv.FormatInt(file.ID, 10)}
+		if artifactURL(source.Provider, file.Download) {
+			release.Artifact, release.Download = file.FileName, file.Download
+			for _, hash := range file.Hashes {
+				if hash.Algorithm == 1 && validArtifactDigest(hash.Value, 20) {
+					release.SHA1 = hash.Value
+				}
+				if hash.Algorithm == 2 && validArtifactDigest(hash.Value, 16) {
+					release.MD5 = hash.Value
+				}
+			}
+		}
 		release.Compatibility = "unknown"
 		if strings.HasPrefix(source.Project, "bukkit-plugins/") {
 			release.Compatibility = minecraftCompatibility(file.GameVersions, minecraft)
@@ -356,21 +428,78 @@ func (c *sourceCatalog) curseRelease(ctx context.Context, source Source, slug, m
 }
 
 type repositoryAsset struct {
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	DirectURL string `json:"direct_asset_url"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Digest     string `json:"digest"`
+	URL        string `json:"url"`
+	DirectURL  string `json:"direct_asset_url"`
+	BrowserURL string `json:"browser_download_url"`
 }
 
 func jarAsset(asset repositoryAsset) bool {
 	if isPluginAsset(asset.Name, "") {
 		return true
 	}
-	for _, value := range []string{asset.DirectURL, asset.URL} {
+	for _, value := range []string{asset.DirectURL, asset.BrowserURL, asset.URL} {
 		if link, err := url.Parse(value); err == nil && isPluginAsset(path.Base(link.Path), "") {
 			return true
 		}
 	}
 	return false
+}
+
+var repoNonPaperAsset = regexp.MustCompile(`(?:^|[-_. +])(fabric|neoforge|forge|velocity|bungeecord|standalone|sponge|cli|proxy)(?:[-_. +]|$)`)
+var repoPaperAsset = regexp.MustCompile(`(?:^|[-_. +])(paper|spigot|bukkit)(?:[-_. +]|$)`)
+
+func setRepositoryDownload(release *Release, source Source, assets []repositoryAsset) {
+	var options []repositoryDownload
+	best := 0
+	for _, asset := range assets {
+		for _, candidate := range []string{asset.BrowserURL, asset.DirectURL, asset.URL} {
+			target, err := url.Parse(candidate)
+			if err != nil || !allowedArtifactURL(source.Provider, target) {
+				continue
+			}
+			name := asset.Name
+			if !isPluginAsset(name, "") {
+				name = path.Base(target.Path)
+			}
+			if !isPluginAsset(name, "") || repoNonPaperAsset.MatchString(strings.ToLower(name)) {
+				continue
+			}
+			priority := 1
+			if repoPaperAsset.MatchString(strings.ToLower(name)) {
+				priority++
+			}
+			if priority > best {
+				options, best = nil, priority
+			}
+			if priority == best {
+				var checksum, apiURL string
+				if source.Provider == "GitHub" {
+					if digest, ok := strings.CutPrefix(asset.Digest, "sha256:"); ok && validArtifactDigest(digest, 32) {
+						checksum = digest
+					}
+					if asset.ID > 0 {
+						apiURL = githubAPI + "/repos/" + source.Project + "/releases/assets/" + strconv.FormatInt(asset.ID, 10)
+					}
+				}
+				option := newRepositoryDownload(name, candidate, checksum, apiURL)
+				if !slices.ContainsFunc(options, func(existing repositoryDownload) bool { return existing.ID == option.ID }) {
+					options = append(options, option)
+				}
+			}
+			break
+		}
+	}
+	switch len(options) {
+	case 0:
+		release.DownloadNote = "This release did not supply a Paper JAR at a supported download location."
+	case 1:
+		options[0].apply(release)
+	default:
+		release.Artifacts = options
+	}
 }
 
 func (c *sourceCatalog) repositoryRelease(ctx context.Context, source Source) (*Release, error) {
@@ -390,7 +519,9 @@ func (c *sourceCatalog) repositoryRelease(ctx context.Context, source Source) (*
 		for _, version := range releases {
 			if version.Tag != "" && !version.Date.IsZero() && !version.Date.After(time.Now()) &&
 				(latest == nil || version.Date.After(latest.Published)) && slices.ContainsFunc(version.Assets.Links, jarAsset) {
-				latest = &Release{Version: version.Tag, Published: version.Date, URL: source.URL + "/-/releases/" + url.PathEscape(version.Tag)}
+				versionURL := source.URL + "/-/releases/" + url.PathEscape(version.Tag)
+				latest = &Release{Version: version.Tag, Published: version.Date, URL: versionURL, NotesURL: versionURL}
+				setRepositoryDownload(latest, source, version.Assets.Links)
 			}
 		}
 	} else {
@@ -407,7 +538,9 @@ func (c *sourceCatalog) repositoryRelease(ctx context.Context, source Source) (*
 		for _, version := range releases {
 			if version.Tag != "" && !version.Date.IsZero() && !version.Draft && !version.Prerelease &&
 				(latest == nil || version.Date.After(latest.Published)) && slices.ContainsFunc(version.Assets, jarAsset) {
-				latest = &Release{Version: version.Tag, Published: version.Date, URL: source.URL + "/releases/tag/" + url.PathEscape(version.Tag)}
+				versionURL := source.URL + "/releases/tag/" + url.PathEscape(version.Tag)
+				latest = &Release{Version: version.Tag, Published: version.Date, URL: versionURL, NotesURL: versionURL}
+				setRepositoryDownload(latest, source, version.Assets)
 			}
 		}
 	}

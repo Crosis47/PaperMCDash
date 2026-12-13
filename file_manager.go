@@ -1,0 +1,457 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const (
+	filePreviewLimit = 1 << 20
+	fileUploadLimit  = 64 << 20
+	fileTempPrefix   = ".papermcdash-upload-"
+)
+
+var errUnsupportedFile = errors.New("unsupported file type")
+
+type fileManager struct {
+	roots         map[string]*os.Root
+	names         []string
+	auth          *oidcAuth
+	dashboardOIDC bool
+	write         sync.Mutex
+}
+
+type fileEntry struct {
+	Name     string    `json:"name"`
+	Dir      bool      `json:"directory"`
+	Size     int64     `json:"size"`
+	Modified time.Time `json:"modified"`
+}
+
+func openFileManager(ctx context.Context, configured string, dashboardAuth *oidcAuth) (*fileManager, error) {
+	manager := &fileManager{roots: make(map[string]*os.Root), names: []string{}, auth: dashboardAuth, dashboardOIDC: dashboardAuth != nil}
+	if configured == "" {
+		return manager, nil
+	}
+	var roots map[string]string
+	if err := json.Unmarshal([]byte(configured), &roots); err != nil || roots == nil {
+		return nil, errors.New("PPU_FILE_ROOTS must be a JSON object mapping directory names to paths")
+	}
+	for name, folder := range roots {
+		if !validFileName(name) || !filepath.IsAbs(folder) {
+			manager.close()
+			return nil, errors.New("PPU_FILE_ROOTS requires a name and an absolute path for each directory")
+		}
+		root, err := os.OpenRoot(folder)
+		if err != nil {
+			manager.close()
+			return nil, fmt.Errorf("open file root %q: %w", name, err)
+		}
+		manager.roots[name] = root
+		manager.names = append(manager.names, name)
+	}
+	slices.Sort(manager.names)
+	if len(roots) != 0 && dashboardAuth == nil {
+		var err error
+		manager.auth, err = loadFileAuth(ctx)
+		if err != nil {
+			manager.close()
+			return nil, err
+		}
+	}
+	return manager, nil
+}
+
+func (m *fileManager) close() {
+	for _, root := range m.roots {
+		_ = root.Close()
+	}
+}
+
+func (m *fileManager) canWrite(r *http.Request) bool {
+	return m.auth.sessionRole(r) == oidcAdmin
+}
+
+func (m *fileManager) registerRoutes(mux *http.ServeMux, passwordProtected bool) {
+	if m == nil {
+		m = &fileManager{}
+	}
+	canRead := func(r *http.Request) bool {
+		return passwordProtected || localCredentialRequest(r) || m.canWrite(r)
+	}
+	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) {
+		roots := m.names
+		if !canRead(r) || roots == nil {
+			roots = []string{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"roots": roots, "configured": len(m.roots) > 0, "loginEnabled": m.auth != nil && !m.dashboardOIDC, "canWrite": m.canWrite(r),
+		})
+	})
+	browse := func(handler func(http.ResponseWriter, *http.Request, *os.Root, string), allowed func(*http.Request) bool, message string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !allowed(r) {
+				writeError(w, http.StatusForbidden, message)
+				return
+			}
+			root, relative := m.roots[r.URL.Query().Get("root")], r.URL.Query().Get("path")
+			if root == nil {
+				writeError(w, http.StatusNotFound, "File root not found")
+				return
+			}
+			if relative == "" {
+				relative = "."
+			}
+			if _, err := filepath.Localize(relative); err != nil || (relative != "." && slices.ContainsFunc(strings.Split(relative, "/"), func(name string) bool {
+				return !validFileName(name)
+			})) {
+				writeError(w, http.StatusBadRequest, "Invalid file path")
+				return
+			}
+			handler(w, r, root, relative)
+		}
+	}
+	readMessage := "Files require a local connection, dashboard password, or file admin sign-in"
+	writeMessage := "Sign in as a file admin to make changes"
+	mux.HandleFunc("GET /api/files/list", browse(listFiles, canRead, readMessage))
+	mux.HandleFunc("GET /api/files/preview", browse(previewFile, canRead, readMessage))
+	mux.HandleFunc("GET /api/files/download", browse(downloadFile, canRead, readMessage))
+	mux.HandleFunc("PUT /api/files/upload", browse(m.uploadFile, m.canWrite, writeMessage))
+	mux.HandleFunc("PUT /api/files/yaml", browse(m.saveYAML, m.canWrite, writeMessage))
+	if m.auth != nil && !m.dashboardOIDC {
+		mux.HandleFunc("GET /api/files/login", func(w http.ResponseWriter, r *http.Request) {
+			m.auth.login(w, r, "/files")
+		})
+		mux.HandleFunc("GET "+fileCallbackPath, func(w http.ResponseWriter, r *http.Request) {
+			destination := m.auth.createSession(w, r)
+			if destination == "" {
+				destination = "/files?auth=denied"
+			}
+			http.Redirect(w, r, destination, http.StatusSeeOther)
+		})
+		mux.HandleFunc("POST /api/files/logout", func(w http.ResponseWriter, r *http.Request) {
+			m.auth.clearSession(w, r)
+			writeJSON(w, http.StatusOK, map[string]bool{"signedOut": true})
+		})
+	}
+}
+
+func validFileName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\:") &&
+		!strings.HasPrefix(strings.ToLower(name), fileTempPrefix) && utf8.ValidString(name) &&
+		strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+func fileInfo(root *os.Root, relative string) (os.FileInfo, error) {
+	name := "."
+	parts := strings.Split(relative, "/")
+	for i, part := range parts {
+		name = filepath.Join(name, part)
+		info, err := root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, errUnsupportedFile
+		}
+		if i == len(parts)-1 {
+			return info, nil
+		}
+		if !info.IsDir() {
+			return nil, errUnsupportedFile
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
+func fileError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errUnsupportedFile):
+		writeError(w, http.StatusBadRequest, "This file type or path is unavailable")
+	case errors.Is(err, fs.ErrNotExist):
+		writeError(w, http.StatusNotFound, "The file or directory no longer exists")
+	case errors.Is(err, fs.ErrPermission):
+		writeError(w, http.StatusForbidden, "The server denied access to this file or directory")
+	default:
+		writeError(w, http.StatusInternalServerError, "The file operation failed. Check the root's permissions and mount settings.")
+	}
+}
+
+func listFiles(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+	info, err := fileInfo(root, relative)
+	if err != nil || !info.IsDir() {
+		fileError(w, cmp.Or(err, errUnsupportedFile))
+		return
+	}
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(relative))
+	if err != nil {
+		fileError(w, err)
+		return
+	}
+	result := make([]fileEntry, 0, len(entries))
+	for _, entry := range entries {
+		if !validFileName(entry.Name()) {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil && (info.Mode().IsRegular() || info.IsDir()) {
+			result = append(result, fileEntry{entry.Name(), info.IsDir(), info.Size(), info.ModTime()})
+		}
+	}
+	slices.SortStableFunc(result, func(a, b fileEntry) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	writeJSON(w, http.StatusOK, result)
+}
+
+func openRegularFile(root *os.Root, relative string) (*os.File, os.FileInfo, error) {
+	info, err := fileInfo(root, relative)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, nil, cmp.Or(err, errUnsupportedFile)
+	}
+	local, _ := filepath.Localize(relative)
+	file, err := root.Open(local)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		_ = file.Close()
+		return nil, nil, cmp.Or(err, errUnsupportedFile)
+	}
+	return file, opened, nil
+}
+
+func fileVersion(root *os.Root, relative string, info os.FileInfo, digest []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%q %q %d %d %d %x",
+		root.Name(), relative, info.ModTime().UnixNano(), info.Mode(), info.Size(), digest)))
+}
+
+func yamlFile(name string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	return ext == ".yml" || ext == ".yaml"
+}
+
+func previewFile(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+	file, info, err := openRegularFile(root, relative)
+	if err != nil {
+		fileError(w, err)
+		return
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, filePreviewLimit+utf8.UTFMax))
+	if err != nil {
+		fileError(w, err)
+		return
+	}
+	truncated := len(content) > filePreviewLimit
+	if truncated {
+		end := filePreviewLimit
+		for end > filePreviewLimit-utf8.UTFMax && !utf8.RuneStart(content[end]) {
+			end--
+		}
+		content = content[:end]
+	}
+	if !utf8.Valid(content) || strings.IndexByte(string(content), 0) >= 0 {
+		writeError(w, http.StatusUnsupportedMediaType, "Preview is available for UTF-8 text files")
+		return
+	}
+	editable := !truncated && yamlFile(relative)
+	var version string
+	if editable {
+		digest := sha256.Sum256(content)
+		version = fileVersion(root, relative, info, digest[:])
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"text": string(content), "truncated": truncated, "editable": editable, "version": version,
+	})
+}
+
+func downloadFile(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+	file, info, err := openRegularFile(root, relative)
+	if err != nil {
+		fileError(w, err)
+		return
+	}
+	defer file.Close()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(relative)}))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeContent(w, r, path.Base(relative), info.ModTime(), file)
+}
+
+func (m *fileManager) uploadFile(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+	if r.Header.Get("Content-Type") != "application/octet-stream" {
+		writeError(w, http.StatusUnsupportedMediaType, "Expected a file upload")
+		return
+	}
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	_ = controller.SetWriteDeadline(time.Now().Add(2 * time.Minute))
+	m.replaceFile(w, r, root, relative, http.MaxBytesReader(w, r.Body, fileUploadLimit), false)
+}
+
+func (m *fileManager) saveYAML(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+	if !yamlFile(relative) {
+		writeError(w, http.StatusBadRequest, "Choose a .yml or .yaml file")
+		return
+	}
+	if r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		writeError(w, http.StatusUnsupportedMediaType, "Expected UTF-8 YAML text")
+		return
+	}
+	if r.Header.Get("If-Match") == "" {
+		writeError(w, http.StatusPreconditionRequired, "Open the YAML file before saving it")
+		return
+	}
+	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, filePreviewLimit))
+	if err != nil {
+		writeFileBodyError(w, err)
+		return
+	}
+	if !utf8.Valid(content) {
+		writeError(w, http.StatusBadRequest, "YAML must use UTF-8 text")
+		return
+	}
+	decoder := yaml.NewDecoder(strings.NewReader(string(content)))
+	for {
+		var document yaml.Node
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	m.replaceFile(w, r, root, relative, strings.NewReader(string(content)), true)
+}
+
+func writeFileBodyError(w http.ResponseWriter, err error) {
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		writeError(w, http.StatusRequestEntityTooLarge, "The file exceeds the size limit")
+		return
+	}
+	fileError(w, err)
+}
+
+func (m *fileManager) replaceFile(w http.ResponseWriter, r *http.Request, root *os.Root, relative string, content io.Reader, editing bool) {
+	local, _ := filepath.Localize(relative)
+	parent, err := fileInfo(root, path.Dir(relative))
+	if err != nil || !parent.IsDir() || relative == "." {
+		fileError(w, cmp.Or(err, errUnsupportedFile))
+		return
+	}
+	temporary := filepath.Join(filepath.Dir(local), fileTempPrefix+rand.Text())
+	staged, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		fileError(w, err)
+		return
+	}
+	defer root.Remove(temporary)
+	defer staged.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(staged, digest), content); err != nil {
+		writeFileBodyError(w, err)
+		return
+	}
+	if err := staged.Sync(); err != nil {
+		fileError(w, err)
+		return
+	}
+
+	m.write.Lock()
+	defer m.write.Unlock()
+	if !m.canWrite(r) {
+		writeError(w, http.StatusForbidden, "The file admin session expired. Sign in again.")
+		return
+	}
+	current, info, err := openRegularFile(root, relative)
+	expected := r.Header.Get("If-Match")
+	var stagedInfo os.FileInfo
+	prepare := func(mode os.FileMode) error {
+		if err := staged.Chmod(mode); err != nil {
+			return err
+		}
+		var err error
+		stagedInfo, err = staged.Stat()
+		return cmp.Or(err, staged.Close())
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		if expected != "" || editing {
+			writeError(w, http.StatusConflict, "The destination was removed. Reopen the folder before trying again.")
+			return
+		}
+		err = prepare(0644)
+		if err == nil {
+			// A hard link publishes a complete new file only if the destination is still vacant.
+			err = root.Link(temporary, local)
+			if errors.Is(err, fs.ErrExist) {
+				writeError(w, http.StatusConflict, "The destination was created during the upload. Try again to review it.")
+				return
+			}
+		}
+	} else if err == nil {
+		hash := sha256.New()
+		_, err = io.Copy(hash, current)
+		_ = current.Close()
+		if err != nil {
+			fileError(w, err)
+			return
+		}
+		version := fileVersion(root, relative, info, hash.Sum(nil))
+		latest, statErr := fileInfo(root, relative)
+		if statErr != nil || !os.SameFile(info, latest) || info.ModTime() != latest.ModTime() || info.Size() != latest.Size() || info.Mode() != latest.Mode() {
+			writeError(w, http.StatusConflict, "The destination changed during the operation. Reopen it before trying again.")
+			return
+		}
+		if expected != "\""+version+"\"" {
+			if editing {
+				writeError(w, http.StatusConflict, "The file changed on disk. Reopen it before saving.")
+			} else {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error":    "A file already exists at this destination.",
+					"conflict": fileEntry{path.Base(relative), false, info.Size(), info.ModTime()},
+					"version":  version,
+				})
+			}
+			return
+		}
+		err = prepare(info.Mode().Perm())
+		if err == nil {
+			err = root.Rename(temporary, local)
+		}
+	}
+	if err != nil {
+		fileError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"version": fileVersion(root, relative, stagedInfo, digest.Sum(nil))})
+}

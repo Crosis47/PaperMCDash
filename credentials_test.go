@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -64,6 +65,10 @@ func TestCredentialSettings(t *testing.T) {
 		for _, status := range statuses {
 			if status.WithoutCredential == "" || status.WithCredential == "" {
 				t.Errorf("%s is missing its credential comparison", status.ID)
+			}
+			creation, err := url.Parse(status.CreationURL)
+			if err != nil || creation.Scheme != "https" || creation.Host == "" || creation.User != nil {
+				t.Errorf("%s is missing an HTTPS credential creation link", status.ID)
 			}
 		}
 		for _, status := range statuses {

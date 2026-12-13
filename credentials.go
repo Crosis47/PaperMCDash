@@ -20,6 +20,7 @@ const maxCredentialLength = 4096
 type credentialProvider struct {
 	id, name, kind, environment string
 	base, header, prefix        string
+	creationURL                 string
 	withoutCredential           string
 	withCredential              string
 }
@@ -27,31 +28,37 @@ type credentialProvider struct {
 var credentialProviders = []credentialProvider{
 	{
 		id: "modrinth", name: "Modrinth", kind: "Access token", environment: "PPU_MODRINTH_TOKEN", base: modrinthAPI, header: "Authorization",
+		creationURL:       "https://modrinth.com/settings/pats",
 		withoutCredential: "Search public projects, match JARs by hash, and check for compatible releases.",
 		withCredential:    "Check versions for private projects the token can read.",
 	},
 	{
 		id: "hangar", name: "Hangar", kind: "API key", environment: "PPU_HANGAR_API_KEY", base: hangarAPI,
+		creationURL:       "https://hangar.papermc.io/auth/settings/api-keys",
 		withoutCredential: "Find public Paper projects, match published JAR checksums, and check for compatible releases.",
 		withCredential:    "Check Paper versions the key has permission to see, including nonpublic versions.",
 	},
 	{
 		id: "github", name: "GitHub", kind: "Access token", environment: "PPU_GITHUB_TOKEN", base: githubAPI, header: "Authorization", prefix: "Bearer ",
+		creationURL:       "https://github.com/settings/tokens",
 		withoutCredential: "Check releases on linked public repositories and match JAR digests when GitHub provides them.",
 		withCredential:    "Raise the standard REST limit from 60 to 5,000 requests per hour and check linked private repositories the token can read.",
 	},
 	{
 		id: "gitlab", name: "GitLab.com", kind: "Access token", environment: "PPU_GITLAB_TOKEN", base: gitLabAPI, header: "PRIVATE-TOKEN",
+		creationURL:       "https://gitlab.com/-/user_settings/personal_access_tokens",
 		withoutCredential: "Suggest public repositories and preview releases with JARs.",
 		withCredential:    "Check linked private repositories with a read_api token and use authenticated rate limits for public lookups.",
 	},
 	{
 		id: "codeberg", name: "Codeberg", kind: "Access token", environment: "PPU_CODEBERG_TOKEN", base: codebergAPI, header: "Authorization", prefix: "token ",
+		creationURL:       "https://codeberg.org/user/settings/applications",
 		withoutCredential: "Match public repositories by plugin name and author and preview their releases with JARs.",
 		withCredential:    "Match repositories and check releases the token can read, including private repositories.",
 	},
 	{
 		id: "curseforge", name: "CurseForge", kind: "API key", environment: "PPU_CURSEFORGE_API_KEY", base: curseForgeAPI, header: "x-api-key",
+		creationURL:       "https://console.curseforge.com/#/api-keys",
 		withoutCredential: "Find Bukkit projects and preview their releases through the legacy BukkitDev API.",
 		withCredential:    "Search the current CurseForge catalog for Bukkit plugins, check their Minecraft version metadata, and preview releases for linked Minecraft Mods listings.",
 	},
@@ -106,6 +113,7 @@ type credentialStatus struct {
 	Name              string `json:"name"`
 	Kind              string `json:"kind"`
 	Environment       string `json:"environment"`
+	CreationURL       string `json:"creationUrl"`
 	State             string `json:"state"`
 	WithoutCredential string `json:"withoutCredential"`
 	WithCredential    string `json:"withCredential"`
@@ -144,7 +152,7 @@ func (store *credentialStore) statuses(ctx context.Context) ([]credentialStatus,
 		}
 		statuses = append(statuses, credentialStatus{
 			ID: provider.id, Name: provider.name, Kind: provider.kind, Environment: provider.environment, State: state,
-			WithoutCredential: provider.withoutCredential, WithCredential: provider.withCredential,
+			CreationURL: provider.creationURL, WithoutCredential: provider.withoutCredential, WithCredential: provider.withCredential,
 		})
 	}
 	return statuses, nil

@@ -1,0 +1,162 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFileManagerRoutes(t *testing.T) {
+	folder := t.TempDir()
+	target := filepath.Join(folder, "paper.yml")
+	original := "# Keep this comment\r\nfeature: true\r\n"
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(content), 0640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(target, original)
+	write(filepath.Join(folder, "html.txt"), "<script>alert(1)</script>")
+	write(filepath.Join(folder, "binary.dat"), "binary\x00data")
+	if err := os.Mkdir(filepath.Join(folder, "world"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	external := t.TempDir()
+	outside := filepath.Join(external, "outside.yml")
+	write(outside, "outside: true\n")
+	symlinkErr := os.Symlink(external, filepath.Join(folder, "linked"))
+	config, err := json.Marshal(map[string]string{"Server": folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := openFileManager(t.Context(), string(config), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(manager.close)
+	manager.auth = &oidcAuth{config: oidcConfig{sessionCookie: fileSessionCookie}, sessions: map[string]oidcSession{
+		"admin":   {role: oidcAdmin, expires: time.Now().Add(time.Hour)},
+		"expired": {role: oidcAdmin, expires: time.Now().Add(-time.Hour)},
+	}}
+	handler := (&dashboard{files: manager}).routes("")
+	send := func(method, action, name, session, body, contentType, version string, remote bool) *httptest.ResponseRecorder {
+		t.Helper()
+		query := url.Values{"root": {"Server"}, "path": {name}}
+		req := httptest.NewRequest(method, "http://localhost/api/files/"+action+"?"+query.Encode(), strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:4321"
+		if remote {
+			req.RemoteAddr = "198.51.100.10:4321"
+		}
+		if session != "" {
+			req.AddCookie(&http.Cookie{Name: fileSessionCookie, Value: session})
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if version != "" {
+			req.Header.Set("If-Match", `"`+version+`"`)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+	check := func(response *httptest.ResponseRecorder, expected int, fragment string) {
+		t.Helper()
+		if response.Code != expected || !strings.Contains(response.Body.String(), fragment) {
+			t.Fatalf("HTTP %d, body %s; wanted %d containing %q", response.Code, response.Body, expected, fragment)
+		}
+	}
+	version := func(response *httptest.ResponseRecorder) string {
+		t.Helper()
+		var result struct{ Version string }
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Version == "" {
+			t.Fatalf("expected file version in %s: %v", response.Body, err)
+		}
+		return result.Version
+	}
+	contents := func(name, expected string) {
+		t.Helper()
+		content, err := os.ReadFile(filepath.Join(folder, name))
+		if err != nil || string(content) != expected {
+			t.Fatalf("%s = %q, %v; want %q", name, content, err, expected)
+		}
+	}
+	const binary = "application/octet-stream"
+	const yaml = "text/plain; charset=utf-8"
+	list := send("GET", "list", "", "", "", "", "", false)
+	check(list, 200, `"name":"paper.yml"`)
+	if !strings.HasPrefix(list.Body.String(), `[{"name":"world","directory":true`) {
+		t.Fatalf("expected directories first: %s", list.Body)
+	}
+	check(send("GET", "list", "world", "", "", "", "", false), 200, "[]")
+	check(send("GET", "list", "", "", "", "", "", true), 403, "")
+	check(send("GET", "list", "", "admin", "", "", "", true), 200, "world")
+	check(send("GET", "preview", "../outside.yml", "admin", "", "", "", false), 400, "Invalid file path")
+	check(send("GET", "preview", "binary.dat", "", "", "", "", false), 415, "UTF-8")
+	attachment := send("GET", "download", "html.txt", "", "", "", "", false)
+	check(attachment, 200, "<script>alert(1)</script>")
+	if attachment.Header().Get("Content-Disposition") != "attachment; filename=html.txt" {
+		t.Fatal("download was not presented as an attachment")
+	}
+	if symlinkErr == nil {
+		if strings.Contains(list.Body.String(), "linked") {
+			t.Fatal("directory symlink appeared in listing")
+		}
+		for _, action := range []string{"preview", "download"} {
+			check(send("GET", action, "linked/outside.yml", "admin", "", "", "", false), 400, "")
+		}
+		check(send("PUT", "upload", "linked/outside.yml", "admin", "updated", binary, "", false), 400, "")
+	} else {
+		t.Logf("Could not create a symlink on this host: %v", symlinkErr)
+	}
+
+	for _, session := range []string{"", "expired", "not-an-admin"} {
+		check(send("PUT", "upload", "new.txt", session, "new", binary, "", false), 403, "Sign in")
+		check(send("PUT", "yaml", "paper.yml", session, original, yaml, "version", false), 403, "Sign in")
+	}
+	check(send("PUT", "upload", "world/new.txt", "admin", "fresh contents", binary, "", false), 200, "")
+	contents("world/new.txt", "fresh contents")
+
+	firstConflict := send("PUT", "upload", "paper.yml", "admin", "replacement", binary, "", false)
+	check(firstConflict, 409, `"name":"paper.yml"`)
+	contents("paper.yml", original) // Canceling requires no request and leaves the file in place.
+	changed := "feature: external\n"
+	write(target, changed)
+	secondConflict := send("PUT", "upload", "paper.yml", "admin", "replacement", binary, version(firstConflict), false)
+	check(secondConflict, 409, `"name":"paper.yml"`)
+	contents("paper.yml", changed)
+	check(send("PUT", "upload", "paper.yml", "admin", original, binary, version(secondConflict), false), 200, "")
+
+	opened := send("GET", "preview", "paper.yml", "admin", "", "", "", false)
+	check(opened, 200, `"editable":true`)
+	check(send("PUT", "yaml", "paper.yml", "admin", "root:\n  first: 1\n x: 2", yaml, version(opened), false), 422, "line ")
+	contents("paper.yml", original)
+	revised := strings.Replace(original, "true", "false", 1)
+	saved := send("PUT", "yaml", "paper.yml", "admin", revised, yaml, version(opened), false)
+	check(saved, 200, "")
+	contents("paper.yml", revised)
+	check(send("PUT", "yaml", "paper.yml", "admin", original, yaml, version(saved), false), 200, "")
+	contents("paper.yml", original)
+	write(target, changed)
+	check(send("PUT", "yaml", "paper.yml", "admin", revised, yaml, version(saved), false), 409, "changed on disk")
+	contents("paper.yml", changed)
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm()&0007 != 0 && os.PathSeparator != '\\' {
+		t.Fatalf("replacement did not preserve mode: %v, %v", info, err)
+	}
+	if entries, err := os.ReadDir(folder); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), fileTempPrefix) {
+				t.Fatalf("temporary upload left on disk: %s", entry.Name())
+			}
+		}
+	}
+}

@@ -1,40 +1,88 @@
-<!doctype html>
+{{define "brand"}}<span class="brand">
+  {{if .CustomLogo}}<img class="brand-logo" src="/branding-logo" width="31" height="31" alt="">
+  {{else}}<span class="brand-icon" aria-hidden="true">▤</span>{{end}}
+  <span class="brand-name">{{.Name}}</span>
+</span>{{end}}<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>Paper Plugin Updater</title>
+  <meta name="color-scheme" content="light dark">
+  <title>{{.Name}}</title>
+  <script src="/appearance.js"></script>
   <link rel="stylesheet" href="/styles.css">
+  {{if .CustomAccent}}<link rel="stylesheet" href="/branding.css">{{end}}
+  <link rel="icon" href="{{if .CustomLogo}}/branding-logo{{else}}/icon.png{{end}}">
+  <script src="/console.js" defer></script>
+  <script src="/files.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="layout topbar-content">
-      <span class="brand"><span class="brand-icon" aria-hidden="true">▤</span> Paper Plugin Updater</span>
-      <div class="topbar-actions">
-        <span id="server-version" class="server-version">Paper server</span>
-        <button id="settings" type="button" aria-haspopup="dialog">Settings</button>
-      </div>
-    </div>
+<body{{if .OIDC}} data-oidc{{end}}{{if .ReadOnly}} data-read-only{{end}}>
+  <header id="mobile-bar" class="mobile-bar">
+    <button id="open-navigation" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">☰</button>
+    {{template "brand" .}}
   </header>
-  <main class="layout">
+  <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+  <aside id="sidebar" class="sidebar" aria-label="{{.Name}}">
+    <div class="sidebar-header">
+      {{template "brand" .}}
+      <button id="close-navigation" class="close" type="button" aria-label="Close navigation">×</button>
+    </div>
+    <nav class="sidebar-nav" aria-label="Main navigation">
+      <a class="nav-link" id="nav-dashboard" href="/">Dashboard</a>
+      <a class="nav-link" id="nav-updates" href="/updates">Updates</a>
+      <a class="nav-link" id="nav-sources" href="/sources">Sources</a>
+      <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}>Console</a>
+      <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}>Files</a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="appearance">
+        <fieldset class="mode-toggle">
+          <legend class="sr-only">Appearance mode</legend>
+          <label title="Light mode"><input class="sr-only" type="radio" name="appearance-mode" value="light" aria-label="Light"><span aria-hidden="true">☀</span></label>
+          <label title="Dark mode"><input class="sr-only" type="radio" name="appearance-mode" value="dark" aria-label="Dark"><span aria-hidden="true">☾</span></label>
+          <label title="Follow system appearance"><input class="sr-only" type="radio" name="appearance-mode" value="auto" aria-label="Auto" checked><span aria-hidden="true">Auto</span></label>
+        </fieldset>
+        <label class="scheme-label" for="color-scheme">Color scheme</label>
+        <div class="scheme-select">
+          <select id="color-scheme">
+            <option value="default">Deployment default</option>
+            <option value="graphite">Graphite</option>
+            <option value="ocean">Ocean</option>
+            <option value="lagoon">Lagoon</option>
+            <option value="forest">Forest</option>
+            <option value="amber">Amber</option>
+            <option value="copper">Copper</option>
+            <option value="rose">Rose</option>
+            <option value="berry">Berry</option>
+            <option value="lavender">Lavender</option>
+            <option value="indigo">Indigo</option>
+          </select>
+        </div>
+      </div>
+      <button class="nav-link" id="settings" type="button" aria-haspopup="dialog"{{if .ReadOnly}} hidden{{end}}>Settings</button>
+      {{if .OIDC}}<form method="post" action="/auth/logout"><button class="nav-link" type="submit">Sign out</button></form>{{end}}
+      <span id="server-version" class="server-version">Paper server</span>
+    </div>
+  </aside>
+  <main id="inventory-view" class="layout">
     <div class="page-heading">
       <div>
-        <h1>Plugin inventory</h1>
+        <h1>Plugin dashboard</h1>
         <p id="directory" class="directory"></p>
       </div>
-      <button id="scan" class="primary" type="button"><span aria-hidden="true">↻</span> Scan plugins</button>
+      <button id="scan" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Scan plugins</button>
     </div>
     <div class="overview" aria-label="Inventory summary">
       <div><span>JARs found</span><strong id="count-all">—</strong></div>
       <div><span>Exact file matches</span><strong id="count-exact">—</strong></div>
-      <div><span>Sources to review</span><strong id="count-review">—</strong></div>
-      <div><span>Newer releases</span><strong id="count-newer">—</strong></div>
+      <div><a href="/sources">Sources to review <span aria-hidden="true">↗</span></a><strong id="count-review">—</strong></div>
+      <div><a href="/updates">Available updates <span aria-hidden="true">↗</span></a><strong id="count-newer">—</strong></div>
     </div>
     <p id="scan-status" class="scan-status" role="status">Loading inventory…</p>
     <p id="scan-error" class="notice error" role="alert" hidden></p>
     <p id="source-error" class="notice" role="status" hidden></p>
+    <p id="dashboard-lookups" class="notice" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
     <section class="inventory" aria-labelledby="table-heading">
       <div class="inventory-toolbar">
         <h2 id="table-heading">Plugins</h2>
@@ -60,6 +108,169 @@
       <p id="empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
+  <main id="updates-view" class="layout" hidden>
+    <div class="page-heading">
+      <div>
+        <h1>Plugin updates</h1>
+        <p id="updates-status" class="directory" role="status">Loading release checks…</p>
+      </div>
+      <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
+    </div>
+    <p id="updates-scan-error" class="notice error" role="alert" hidden></p>
+    <p id="updates-source-error" class="notice" role="status" hidden></p>
+    <p id="updates-lookups" class="notice" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
+    <p id="updates-feedback" class="notice" role="status" hidden></p>
+    <section class="inventory" aria-labelledby="update-table-heading">
+      <div class="inventory-toolbar">
+        <h2 id="update-table-heading">Releases</h2>
+        <label class="sr-only" for="update-filter">Filter releases</label>
+        <select id="update-filter">
+          <option value="available">Available updates</option>
+          <option value="review">Needs review</option>
+          <option value="skipped">Skipped versions</option>
+        </select>
+      </div>
+      <div id="update-table-scroll" class="table-scroll" tabindex="0" aria-label="Updates table" hidden>
+        <table class="update-table">
+          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed</th><th scope="col">Release</th><th scope="col">Actions</th></tr></thead>
+          <tbody id="update-rows"></tbody>
+        </table>
+      </div>
+      <p id="update-empty" class="empty">Waiting for the first scan.</p>
+    </section>
+    <section id="update-history" class="inventory" aria-labelledby="update-history-heading" hidden>
+      <div class="inventory-toolbar"><h2 id="update-history-heading" tabindex="-1">Update history</h2></div>
+      <div id="update-attempts"></div>
+    </section>
+  </main>
+  <main id="sources-view" class="layout" hidden>
+    <div class="page-heading">
+      <div>
+        <h1>Plugin sources</h1>
+        <p id="sources-status" class="directory" role="status">Loading source checks…</p>
+      </div>
+      <button id="scan-sources" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check sources</button>
+    </div>
+    <p id="sources-scan-error" class="notice error" role="alert" hidden></p>
+    <p id="sources-error" class="notice" role="status" hidden></p>
+    <section id="provider-lookups" class="inventory lookup-panel" aria-labelledby="lookup-heading" hidden>
+      <h2 id="lookup-heading">Incomplete provider lookups</h2>
+      <ul id="lookup-issues" class="lookup-issues"></ul>
+    </section>
+    <section class="inventory" aria-labelledby="sources-table-heading">
+      <div class="inventory-toolbar">
+        <h2 id="sources-table-heading">Plugin sources</h2>
+        <label class="sr-only" for="source-search">Search by plugin or provider</label>
+        <input type="search" id="source-search" placeholder="Filter plugins or providers…">
+        <label class="sr-only" for="source-filter">Filter source status</label>
+        <select id="source-filter">
+          <option value="review">Needs review</option>
+          <option value="alternatives">Alternate sources</option>
+          <option value="all">All plugins</option>
+        </select>
+      </div>
+      <div id="source-table-scroll" class="table-scroll" tabindex="0" aria-label="Plugin source table" hidden>
+        <table>
+          <thead><tr><th scope="col">Plugin</th><th scope="col">Tracked source</th><th scope="col">Other sources</th><th scope="col">Actions</th></tr></thead>
+          <tbody id="source-rows"></tbody>
+        </table>
+      </div>
+      <p id="source-empty" class="empty">Waiting for the first scan.</p>
+    </section>
+  </main>
+  <main id="console-view" class="layout" hidden>
+    <div class="page-heading">
+      <h1 id="console-heading" tabindex="-1">Server console</h1>
+    </div>
+    <section class="console-panel" aria-label="Server log">
+      <div class="console-toolbar">
+        <p id="console-status" class="directory" role="status">Connecting…</p>
+        <label id="follow-console" hidden><input id="console-follow" type="checkbox" checked> Follow output</label>
+      </div>
+      <pre id="console-output" aria-label="Recent Paper log output" tabindex="0" hidden></pre>
+    </section>
+    <section id="console-controls" class="console-panel" aria-labelledby="command-heading" hidden>
+      <h2 id="command-heading">Commands</h2>
+      <form id="console-form">
+        <label class="sr-only" for="console-command">Server command</label>
+        <div class="console-command-field">
+          <input type="text" id="console-command" placeholder="Enter a server command" maxlength="1400" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="console-suggestions" required>
+          <ul id="console-suggestions" role="listbox" aria-label="Command suggestions" hidden></ul>
+        </div>
+        <button id="send-command" class="primary" type="submit">Send</button>
+      </form>
+      <p id="command-status" class="directory" role="status"></p>
+      <div id="command-replies" role="log" aria-label="Command replies" hidden></div>
+    </section>
+  </main>
+  <main id="files-view" class="layout" hidden>
+    <header class="page-heading">
+      <h1 id="files-heading" tabindex="-1">Server files</h1>
+      <div class="files-actions">
+        <a id="files-login" class="table-action" href="/api/files/login" hidden>Admin sign-in</a>
+        <button id="files-logout" type="button" hidden>Sign out</button>
+      </div>
+    </header>
+    <p id="files-status" class="directory" role="status">Loading file roots…</p>
+    <section id="files-panel" class="inventory" aria-label="File browser" hidden>
+      <div class="inventory-toolbar files-toolbar">
+        <label for="file-root" class="sr-only">File root</label>
+        <select id="file-root"></select>
+        <nav id="file-path" aria-label="Folder path"></nav>
+        <button id="files-refresh" type="button">Refresh</button>
+        <label id="file-upload-label" class="table-action file-upload" hidden>
+          <input type="file" id="file-upload">
+          Upload file
+        </label>
+      </div>
+      <p id="files-empty" class="directory files-empty" hidden></p>
+      <div id="files-table" class="table-scroll" tabindex="0" aria-label="Files and folders" hidden>
+        <table class="files-table">
+          <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th><th scope="col">Actions</th></tr></thead>
+          <tbody id="file-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="file-preview" class="file-preview" aria-labelledby="file-preview-title">
+    <div class="dialog-heading">
+      <div><h2 id="file-preview-title"></h2><p id="file-preview-path" class="directory"></p></div>
+      <form method="dialog"><button id="file-preview-close" class="close" type="submit" aria-label="Close file preview" autofocus>×</button></form>
+    </div>
+    <pre id="file-text" class="file-content" tabindex="0" aria-label="File contents" hidden></pre>
+    <label class="sr-only" for="file-yaml">YAML contents</label>
+    <textarea id="file-yaml" class="file-content" aria-describedby="file-preview-status" spellcheck="false" wrap="off" hidden></textarea>
+    <p id="file-preview-status" class="directory" role="status"></p>
+    <div class="files-actions">
+      <a id="file-download" class="table-action">Download</a>
+      <button id="file-reload" type="button" hidden>Reload from disk</button>
+      <button id="file-save" class="primary" type="button" hidden>Save YAML</button>
+    </div>
+  </dialog>
+
+  <dialog id="file-replace" aria-labelledby="file-replace-title">
+    <div class="dialog-heading">
+      <h2 id="file-replace-title">Replace existing file?</h2>
+    </div>
+    <p id="file-replace-path" class="directory"></p>
+    <p id="file-replace-change" class="notice" hidden>The destination changed after your last review.</p>
+    <p id="file-replace-details"></p>
+    <form class="files-actions" method="dialog">
+      <button value="cancel" type="submit" autofocus>Cancel</button>
+      <button value="replace" class="primary" type="submit">Replace file</button>
+    </form>
+  </dialog>
+
+  <dialog id="update-review" aria-labelledby="review-title">
+    <div class="dialog-heading">
+      <div><h2 id="review-title"></h2><p id="review-file" class="directory"></p></div>
+      <form method="dialog"><button aria-label="Close update review" class="close" type="submit" autofocus>×</button></form>
+    </div>
+    <div id="review-body"></div>
+    <div id="review-actions" class="update-actions review-actions"></div>
+    <p id="review-feedback" class="directory" role="status" hidden></p>
+  </dialog>
   <dialog id="details" aria-labelledby="detail-name">
     <div class="dialog-heading">
       <div><h2 id="detail-name"></h2><p id="detail-file" class="directory"></p></div>

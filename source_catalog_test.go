@@ -312,12 +312,12 @@ func TestCatalogShowsNewestReleaseAlongsideCompatibleRelease(t *testing.T) {
 	})
 	catalog.beginScan()
 	for _, test := range []struct {
-		url, compatibility string
+		url, compatibility, notes string
 	}{
-		{"https://modrinth.com/plugin/example", "unknown"},
-		{"https://hangar.papermc.io/publisher/Example", "not-listed"},
-		{"https://curseforge.com/minecraft/bukkit-plugins/example", "unknown"},
-		{"https://resources.guizhanss.com/plugin/example", "unknown"},
+		{"https://modrinth.com/plugin/example", "unknown", "/version/old"},
+		{"https://hangar.papermc.io/publisher/Example", "not-listed", "/versions/2.0"},
+		{"https://curseforge.com/minecraft/bukkit-plugins/example", "unknown", ""},
+		{"https://resources.guizhanss.com/plugin/example", "unknown", ""},
 	} {
 		source, ok := projectSource(test.url)
 		if !ok {
@@ -328,6 +328,10 @@ func TestCatalogShowsNewestReleaseAlongsideCompatibleRelease(t *testing.T) {
 			catalog.checkRelease(t.Context(), Plugin{}, &listing, "26.3")
 			if listing.Release == nil || listing.Release.Version != "2.0" || listing.Release.Compatibility != "compatible" {
 				t.Fatalf("latest compatible release missing: %+v", listing.Release)
+			}
+			notesURL := listing.Release.NotesURL
+			if test.notes == "" && notesURL != "" || test.notes != "" && (notesURL != listing.Release.URL || !strings.HasSuffix(notesURL, test.notes)) {
+				t.Fatalf("unexpected release notes link: %q", notesURL)
 			}
 			if listing.LatestRelease == nil || listing.LatestRelease.Version != "3.0" || listing.LatestRelease.Compatibility != test.compatibility {
 				t.Fatalf("newest release missing or mislabeled: %+v", listing.LatestRelease)
@@ -363,7 +367,7 @@ func TestGitHubFollowsRenamedRepositoryReleaseEndpoint(t *testing.T) {
 			})
 			source, _ := projectSource("https://github.com/old/plugin")
 			release, _, err := catalog.githubRelease(context.Background(), source, "")
-			if test.allowed && (err != nil || release == nil || release.Version != "v2.0" || requests != 2) {
+			if test.allowed && (err != nil || release == nil || release.Version != "v2.0" || release.NotesURL != "https://github.com/old/plugin/releases/tag/v2.0" || requests != 2) {
 				t.Fatalf("renamed repository release not found: %+v, %v, %d requests", release, err, requests)
 			}
 			if !test.allowed && (!errors.Is(err, providerStatus(301)) || requests != 1) {

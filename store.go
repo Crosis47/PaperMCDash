@@ -29,7 +29,23 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 	CREATE TABLE IF NOT EXISTS provider_credentials (
 		provider TEXT PRIMARY KEY,
 		secret BLOB NOT NULL
-	)`)
+	);
+	CREATE TABLE IF NOT EXISTS skipped_updates (
+		server_path TEXT NOT NULL,
+		update_id TEXT NOT NULL,
+		PRIMARY KEY (server_path, update_id)
+	);
+	CREATE TABLE IF NOT EXISTS update_attempts (
+		server_path TEXT NOT NULL,
+		id TEXT NOT NULL,
+		plugin TEXT NOT NULL,
+		status TEXT NOT NULL,
+		created INTEGER NOT NULL,
+		record BLOB NOT NULL,
+		PRIMARY KEY (server_path, id)
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS active_update_per_plugin ON update_attempts (server_path, plugin)
+		WHERE status IN ('publishing', 'queued')`)
 	if err != nil {
 		db.Close()
 		return nil, err

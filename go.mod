@@ -1,14 +1,17 @@
-module github.com/Crosis47/PaperPluginUpdater
+module github.com/Crosis47/PaperMCDash
 
 go 1.26.0
 
 require (
+	github.com/coreos/go-oidc/v3 v3.22.0
 	go.yaml.in/yaml/v3 v3.0.4
+	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.53.0
 )
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect

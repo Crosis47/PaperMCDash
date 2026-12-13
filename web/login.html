@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Sign in · {{.Name}}</title>
+  <script src="/appearance.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+  {{if .CustomAccent}}<link rel="stylesheet" href="/branding.css">{{end}}
+  <link rel="icon" href="{{if .CustomLogo}}/branding-logo{{else}}/icon.png{{end}}">
+</head>
+<body class="sign-in-page">
+  <main class="sign-in-card inventory">
+    <h1>{{if .CustomLogo}}<img class="brand-logo" src="/branding-logo" width="31" height="31" alt="">{{end}}{{.Name}}</h1>
+    {{if .Denied}}<p class="notice error" role="alert">Sign-in failed or this account does not have dashboard access.</p>{{end}}
+    <a class="primary sign-in-action" href="/auth/login?next={{.Next}}">Sign in with single sign-on</a>
+  </main>
+</body>
+</html>

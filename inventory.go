@@ -154,7 +154,36 @@ func inspectJar(ctx context.Context, root *os.Root, plugin *Plugin) error {
 	if info.Size() > maxJarBytes {
 		return errors.New("JAR exceeds the 512 MiB scan limit")
 	}
-	jar, err := zip.NewReader(file, info.Size())
+	if err := inspectJarMetadata(file, info.Size(), plugin); err != nil {
+		return err
+	}
+	hash256, hash512 := sha256.New(), sha512.New()
+	output := io.MultiWriter(hash256, hash512)
+	buffer := make([]byte, 128<<10)
+	for remaining := info.Size(); remaining > 0; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		size := min(remaining, int64(len(buffer)))
+		if _, err := io.ReadFull(file, buffer[:size]); err != nil {
+			return errors.New("JAR changed or could not be read during the scan")
+		}
+		_, _ = output.Write(buffer[:size])
+		remaining -= size
+	}
+	after, err := file.Stat()
+	if err != nil || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+		return errors.New("JAR changed during the scan")
+	}
+	identity := sha256.Sum256([]byte(strings.ToLower(plugin.Name) + "\x00" + plugin.Main))
+	plugin.Key = hex.EncodeToString(identity[:])
+	plugin.SHA256 = hex.EncodeToString(hash256.Sum(nil))
+	plugin.SHA512 = hex.EncodeToString(hash512.Sum(nil))
+	return nil
+}
+
+func inspectJarMetadata(file io.ReaderAt, size int64, plugin *Plugin) error {
+	jar, err := zip.NewReader(file, size)
 	if err != nil {
 		return errors.New("JAR is not a readable ZIP archive")
 	}
@@ -197,28 +226,6 @@ func inspectJar(ctx context.Context, root *os.Root, plugin *Plugin) error {
 		return errors.New("Plugin descriptor is missing its name, version, or main class")
 	}
 
-	hash256, hash512 := sha256.New(), sha512.New()
-	output := io.MultiWriter(hash256, hash512)
-	buffer := make([]byte, 128<<10)
-	for remaining := info.Size(); remaining > 0; {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		size := min(remaining, int64(len(buffer)))
-		if _, err := io.ReadFull(file, buffer[:size]); err != nil {
-			return errors.New("JAR changed or could not be read during the scan")
-		}
-		_, _ = output.Write(buffer[:size])
-		remaining -= size
-	}
-	after, err := file.Stat()
-	if err != nil || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
-		return errors.New("JAR changed during the scan")
-	}
-	identity := sha256.Sum256([]byte(strings.ToLower(plugin.Name) + "\x00" + plugin.Main))
-	plugin.Key = hex.EncodeToString(identity[:])
-	plugin.SHA256 = hex.EncodeToString(hash256.Sum(nil))
-	plugin.SHA512 = hex.EncodeToString(hash512.Sum(nil))
 	return nil
 }
 
