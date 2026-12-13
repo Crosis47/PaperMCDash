@@ -204,7 +204,9 @@ For file-only sign-in on a deployment without dashboard OIDC, register a confide
 
 The dashboard discovers the provider at startup. File-only sessions use the same cookie lifetime as dashboard sessions. Use **Sign out** on the Files page to end the session.
 
-Uploads accept up to 64 MiB. The dashboard displays the destination before replacing a file and asks again if its contents or metadata changed while the confirmation was open.
+Admins can drop one or more local files into the file list to upload to the current folder, or onto a folder in the list or sidebar to upload there. **Upload** also accepts multiple files. Each file can be up to 64 MiB. Uploading whole directories is unsupported. The dashboard confirms each replacement and asks again if the destination changes. Canceling skips that file and continues the batch.
+
+Drag a file row onto **Download** to save it, or select the file and click **Download**. Browsers that support dragging downloads to the desktop can also save a file directly into a local folder. Downloading leaves the server copy in place.
 
 ### Editing and restoring files
 

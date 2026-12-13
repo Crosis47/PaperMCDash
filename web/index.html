@@ -238,11 +238,11 @@
       <div class="file-command-bar" aria-label="File actions" role="group">
         <button id="files-folders-toggle" type="button" aria-expanded="false" aria-controls="file-folders">Folders</button>
         <button id="files-new" type="button" hidden><span aria-hidden="true">＋</span>New folder</button>
-        <label id="file-upload-label" class="file-upload" hidden>
-          <span aria-hidden="true">↑</span><input type="file" id="file-upload">Upload
+        <label id="file-upload-label" class="file-upload" title="Choose files or drop them into a folder" hidden>
+          <span aria-hidden="true">↑</span><input type="file" id="file-upload" multiple>Upload
         </label>
         <button id="files-open" type="button" disabled>Preview</button>
-        <a id="files-download" role="link" aria-disabled="true">Download</a>
+        <a id="files-download" role="link" aria-disabled="true" title="Select a file or drag it here to download">Download</a>
       </div>
       <div class="file-explorer-body">
         <nav id="file-folders" aria-label="Folders">

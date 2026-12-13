@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Drop multiple files into the file manager or onto a specific folder to upload them. Drag a file onto **Download** or out to the desktop in supported browsers.
+
 ## [0.2.0-beta.1] - 2026-12-13
 
 ### Added

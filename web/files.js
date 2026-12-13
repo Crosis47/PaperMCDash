@@ -37,6 +37,9 @@ function setupFileManager() {
   let syntaxTimer;
   let syntaxRequest;
   let uploading = false;
+  const dropFolders = new WeakMap();
+  let highlighted;
+  let dragged;
 
   function api(action, target) {
     return `/api/files/${action}?${new URLSearchParams(target)}`;
@@ -148,6 +151,7 @@ function setupFileManager() {
       const key = label({ root, path });
       const current = root === target.root && path === target.path;
       const line = element('div', '', 'folder-line');
+      dropFolders.set(line, { root, path });
       const toggle = button(pendingFolders.has(key) ? '…' : '›', () => toggleBranch({ root, path }), 'folder-toggle');
       toggle.dataset.branch = key;
       toggle.setAttribute('aria-expanded', String(expanded.has(key)));
@@ -272,6 +276,22 @@ function setupFileManager() {
       const heading = element('td');
       heading.append(name);
       const row = element('tr');
+      const target = { root: location.root, path: childPath(location.path, entry.name) };
+      if (entry.directory) {
+        dropFolders.set(row, target);
+      } else {
+        row.draggable = true;
+        name.title = 'Drag to Download or to your desktop in supported browsers';
+        row.addEventListener('dragstart', (event) => {
+          select(entry);
+          dragged = new URL(api('download', target), window.location.origin).href;
+          event.dataTransfer.effectAllowed = 'copy';
+          // Chromium hands the authenticated download URL to its desktop drag handler.
+          event.dataTransfer.setData('DownloadURL', `application/octet-stream:${entry.name.replaceAll(':', '_')}:${dragged}`);
+          event.dataTransfer.setData('application/x-papermcdash-file', 'download');
+        });
+        row.addEventListener('dragend', finishDrag);
+      }
       row.addEventListener('click', (event) => {
         if (!name.contains(event.target)) {
           select(entry);
@@ -289,7 +309,8 @@ function setupFileManager() {
     const count = number.format(ordered.length);
     $('files-count').textContent = query ? `${count} of ${number.format(entries.length)}` :
       `${count} ${entries.length === 1 ? 'item' : 'items'}`;
-    $('files-empty').textContent = query ? 'No matching files or folders.' : 'This folder is empty.';
+    $('files-empty').textContent = query ? 'No matching files or folders.' :
+      canWrite ? 'This folder is empty. Drop files here to upload.' : 'This folder is empty.';
     $('files-empty').hidden = !!ordered.length;
   }
 
@@ -671,44 +692,107 @@ function setupFileManager() {
     });
   }
 
-  upload.addEventListener('change', async () => {
-    const [file] = upload.files;
-    upload.value = '';
-    if (!file || uploading) return;
-    if (file.size > 64 * 1024 * 1024) {
-      status.textContent = 'Uploads are limited to 64 MiB.';
+  function highlight(control) {
+    if (highlighted === control) return;
+    highlighted?.classList.remove('file-drop-target');
+    highlighted = control;
+    highlighted?.classList.add('file-drop-target');
+  }
+
+  function finishDrag() {
+    highlight(null);
+    dragged = null;
+  }
+
+  function uploadDestination(event) {
+    if (!canWrite || uploading || search.disabled || panel.hidden) return;
+    const control = event.target.closest('.folder-line, #file-rows tr');
+    if (dropFolders.has(control)) return control;
+    return event.target.closest('#file-details, #file-upload-label');
+  }
+
+  document.addEventListener('dragover', (event) => {
+    if (!dragged && !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    const control = dragged ? event.target.closest('#files-download') : uploadDestination(event);
+    highlight(control);
+    event.dataTransfer.dropEffect = control ? 'copy' : 'none';
+  });
+
+  document.addEventListener('dragleave', (event) => {
+    if (!panel.contains(event.relatedTarget)) highlight(null);
+  });
+
+  document.addEventListener('drop', (event) => {
+    if (!dragged && !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    const url = dragged;
+    finishDrag();
+    if (url) {
+      if (download.contains(event.target)) {
+        download.href = url;
+        download.click();
+        select(selected);
+      }
       return;
     }
-    const folder = location;
-    const target = { root: folder.root, path: [folder.path, file.name].filter(Boolean).join('/') };
+    const control = uploadDestination(event);
+    if (!control) return;
+    const transfer = event.dataTransfer;
+    if ([...transfer.items].some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+      status.textContent = 'Drop individual files instead of folders. Nothing was uploaded.';
+      return;
+    }
+    uploadFiles([...transfer.files], dropFolders.get(control) || location);
+  });
+
+  upload.addEventListener('change', () => {
+    const files = [...upload.files];
+    upload.value = '';
+    uploadFiles(files, location);
+  });
+
+  async function uploadFile(file, folder) {
+    if (file.size > 64 * 1024 * 1024) throw new Error('Uploads are limited to 64 MiB per file.');
+    const target = { root: folder.root, path: childPath(folder.path, file.name) };
+    const headers = { 'Content-Type': 'application/octet-stream' };
+    for (;;) {
+      const response = await dashboardFetch(api('upload', target), { method: 'PUT', headers, body: file });
+      const result = await response.json();
+      if (response.ok) return true;
+      if (response.status !== 409 || !result.conflict) throw new Error(result.error);
+      if (!await confirmReplacement(target, result.conflict, Boolean(headers['If-Match']))) return false;
+      headers['If-Match'] = `"${result.version}"`;
+    }
+  }
+
+  async function uploadFiles(files, folder) {
+    if (!files.length || uploading || !canWrite || search.disabled) return;
     uploading = true;
     upload.disabled = true;
+    let uploaded = 0;
+    const skipped = [];
     try {
-      const headers = { 'Content-Type': 'application/octet-stream' };
-      for (;;) {
-        status.textContent = `Uploading ${label(target)}…`;
-        const response = await dashboardFetch(api('upload', target), { method: 'PUT', headers, body: file });
-        const result = await response.json();
-        if (response.ok) {
-          const message = `Uploaded ${label(target)}.`;
-          if (folder === location) await browse(folder, false, message);
-          else status.textContent = message;
-          break;
+      for (const [index, file] of files.entries()) {
+        status.textContent = `Uploading ${index + 1} of ${files.length} · ${file.name} → ${label(folder)}`;
+        try {
+          if (await uploadFile(file, folder)) uploaded++;
+          else skipped.push(`${file.name} (canceled)`);
+        } catch (error) {
+          skipped.push(`${file.name} (${error.message})`);
         }
-        if (response.status !== 409 || !result.conflict) throw new Error(result.error);
-        if (!await confirmReplacement(target, result.conflict, Boolean(headers['If-Match']))) {
-          status.textContent = 'Upload canceled.';
-          break;
-        }
-        headers['If-Match'] = `"${result.version}"`;
       }
-    } catch (error) {
-      status.textContent = error.message;
+      let message = files.length === 1 && uploaded ? `Uploaded ${label(folder)}/${files[0].name}.` :
+        `Uploaded ${uploaded} of ${files.length} to ${label(folder)}.`;
+      if (skipped.length) message += ` Skipped ${skipped.join(', ')}.`;
+      if (uploaded && location.root === folder.root && location.path === folder.path) {
+        await browse(location, false, message);
+      } else status.textContent = message;
     } finally {
       uploading = false;
       upload.disabled = false;
     }
-  });
+  }
 
   search.addEventListener('input', () => {
     $('files-table').scrollTop = 0;
