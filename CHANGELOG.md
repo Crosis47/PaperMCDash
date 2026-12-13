@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Open **Console → Log history** to browse dated Paper logs, including compressed `.log.gz` archives, even while the server is stopped. Filter by date or filename and page through large logs with console colors and warning highlights.
+- Log history uses the directory containing `PPU_CONSOLE_LOG`. Existing deployments that mount the full logs directory need no Compose changes.
+
 ## [0.2.0-beta.4] - 2026-12-13
 
 ### Added

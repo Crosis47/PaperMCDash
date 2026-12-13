@@ -124,6 +124,108 @@ function renderConsoleOutput(text) {
   return fragment;
 }
 
+function setupLogHistory() {
+  const dialog = $('log-history');
+  const filter = $('history-filter');
+  const files = $('history-files');
+  const status = $('history-status');
+  const output = $('history-output');
+  let archives = [];
+  let selected = '';
+  let positions = [];
+  let pageIndex = 0;
+  let pending;
+
+  function resetViewer() {
+    pending?.abort();
+    output.replaceChildren();
+    output.hidden = true;
+    $('history-pages').hidden = true;
+    status.textContent = '';
+  }
+
+  async function loadPage(index) {
+    resetViewer();
+    const controller = new AbortController();
+    pending = controller;
+    status.textContent = 'Loading log…';
+    try {
+      const url = '/api/console/logs/' + encodeURIComponent(selected) + '?offset=' + positions[index];
+      const result = await request(url, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      pageIndex = index;
+      positions.length = index + 1;
+      if (result.more) positions.push(result.next);
+      $('history-prev').disabled = index === 0;
+      $('history-next').disabled = !result.more;
+      $('history-page').textContent = 'Page ' + (index + 1);
+      $('history-pages').hidden = !result.more && index === 0;
+      output.replaceChildren(renderConsoleOutput(result.output));
+      output.hidden = !result.output;
+      output.scrollTop = 0;
+      status.textContent = result.output ? '' : 'This log is empty.';
+    } catch (error) {
+      if (!controller.signal.aborted) status.textContent = error.message;
+    }
+  }
+
+  function selectFile(name) {
+    selected = name;
+    $('history-file').textContent = name;
+    for (const button of files.children) {
+      button.setAttribute('aria-current', String(button.textContent === name));
+    }
+    positions = [0];
+    loadPage(0);
+  }
+
+  function showFiles() {
+    const query = filter.value.trim().toLowerCase();
+    const matches = archives.filter(name => name.includes(query));
+    files.replaceChildren(...matches.map(name => {
+      const button = element('button', name);
+      button.type = 'button';
+      button.setAttribute('aria-current', String(name === selected));
+      button.addEventListener('click', () => selectFile(name));
+      return button;
+    }));
+    if (!matches.length) {
+      resetViewer();
+      selected = '';
+      $('history-file').textContent = '';
+      status.textContent = archives.length ? 'No logs match this filter.' : 'No archived Paper logs found.';
+    } else if (!matches.includes(selected)) {
+      selectFile(matches[0]);
+    }
+  }
+
+  $('open-history').addEventListener('click', async () => {
+    resetViewer();
+    selected = '';
+    files.replaceChildren();
+    $('history-file').textContent = '';
+    filter.value = '';
+    filter.readOnly = true;
+    dialog.showModal();
+    status.textContent = 'Loading log history…';
+    const controller = new AbortController();
+    pending = controller;
+    try {
+      const names = await request('/api/console/logs', { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      archives = names;
+      filter.readOnly = false;
+      showFiles();
+    } catch (error) {
+      if (!controller.signal.aborted) status.textContent = error.message;
+    }
+  });
+  filter.addEventListener('input', showFiles);
+  $('history-prev').addEventListener('click', () => loadPage(pageIndex - 1));
+  $('history-next').addEventListener('click', () => loadPage(pageIndex + 1));
+  dialog.addEventListener('close', resetViewer);
+}
+
 function setupConsoleCompletions(input, list, load) {
   let commands = [];
   let nextLoad = 0;

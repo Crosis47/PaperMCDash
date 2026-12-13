@@ -1156,6 +1156,7 @@ async function refreshConsole() {
   consoleLoading = true;
   try {
     const result = await request('/api/console');
+    $('open-history').hidden = !result.logConfigured;
     if (result.terminalEnabled && $('native-terminal').hidden) {
       setupServerControls();
       $('native-terminal').hidden = false;
@@ -1264,6 +1265,7 @@ $('files-view').hidden = page !== 'files';
 $(`nav-${page}`).setAttribute('aria-current', 'page');
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent} · ${document.title}`;
 if (page === 'console') {
+  setupLogHistory();
   setupConsoleCompletions($('console-command'), $('console-suggestions'), () => request('/api/console/completions'));
   refreshConsole();
 } else if (page === 'files') {

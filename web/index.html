@@ -182,8 +182,35 @@
   <main id="console-view" class="layout" hidden>
     <div class="page-heading">
       <h1 id="console-heading" tabindex="-1">Server console</h1>
-      <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
+      <div class="log-actions">
+        <button id="open-history" type="button" aria-haspopup="dialog" hidden>Log history</button>
+        <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
+      </div>
     </div>
+    <dialog id="log-history" aria-labelledby="history-title">
+      <div class="dialog-heading">
+        <h2 id="history-title">Log history</h2>
+        <form method="dialog"><button type="submit" class="close" aria-label="Close log history">×</button></form>
+      </div>
+      <div class="history-body">
+        <aside aria-label="Archived logs">
+          <input id="history-filter" type="search" placeholder="Filter by date or filename" aria-label="Filter by date or filename" autofocus>
+          <div id="history-files"></div>
+        </aside>
+        <section aria-label="Log viewer">
+          <div class="history-header">
+            <strong id="history-file"></strong>
+            <div class="log-actions" id="history-pages" hidden>
+              <button type="button" id="history-prev">Previous</button>
+              <span id="history-page"></span>
+              <button type="button" id="history-next">Next</button>
+            </div>
+          </div>
+          <p class="directory" id="history-status" role="status"></p>
+          <pre id="history-output" tabindex="0" aria-label="Archived Paper log" hidden></pre>
+        </section>
+      </div>
+    </dialog>
     <section class="console-panel" id="server-banner" aria-label="Paper server controls" hidden>
       <div class="console-toolbar">
         <div>

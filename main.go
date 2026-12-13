@@ -321,6 +321,8 @@ func (app *dashboard) routes(password string) http.Handler {
 			api.Handle(route, static)
 		}
 		api.HandleFunc("GET /api/console", app.console.readLog(authenticated))
+		api.HandleFunc("GET /api/console/logs", app.console.logHistory(authenticated))
+		api.HandleFunc("GET /api/console/logs/{archive}", app.console.logHistory(authenticated))
 		api.HandleFunc("GET /api/console/completions", app.console.commandCompletions(authenticated))
 		api.HandleFunc("POST /api/console/command", app.console.command(authenticated))
 	}

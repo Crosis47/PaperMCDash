@@ -393,14 +393,31 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 #console-follow { min-height: 0; accent-color: var(--accent); }
 #console-output { margin: 0; padding: 16px 18px; height: clamp(220px, 55vh, 640px); overflow: auto; border-top: 1px solid var(--border); background: var(--page-bg); }
 #console-output:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-#console-output, #command-replies pre {
+.log-actions, .history-header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#log-history { width: min(1280px, calc(100% - 28px)); }
+.history-body { display: grid; grid-template-columns: 225px minmax(0, 1fr); gap: 18px; height: 70vh; }
+.history-body > * { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+.history-header { justify-content: space-between; min-height: 38px; }
+#history-status { margin: 0; }
+#history-status:empty { display: none; }
+#history-filter { width: 100%; font-size: 14px; }
+#history-files { overflow: auto; padding: 3px; }
+#history-files button { display: block; width: 100%; text-align: left; background: transparent; border-color: transparent; font-size: 14px; }
+#history-files button:hover { background: var(--control-hover); }
+#history-files [aria-current="true"] { background: var(--highlight-bg); border-color: var(--highlight-border); color: var(--accent); }
+#history-output { flex: 1; overflow: auto; margin: 0; padding: 14px; border-radius: 8px; background: var(--page-bg); border: 1px solid var(--border); }
+@media (max-width: 760px) {
+  .history-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 25% minmax(0, 1fr); gap: 10px; }
+  #log-history { padding: 14px; }
+}
+#console-output, #history-output, #command-replies pre {
   --console-foreground: light-dark(#192720, #eef4f1);
   --console-background: var(--panel);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: .85rem/1.55 ui-monospace, Consolas, monospace;
 }
-#console-output { --console-background: var(--page-bg); }
+#console-output, #history-output { --console-background: var(--page-bg); }
 .console-level-warn { color: var(--review-text); background: var(--review-bg); font-weight: 700; }
 .console-level-error, .console-level-fatal { color: var(--error-text); background: var(--error-bg); font-weight: 700; }
 #console-controls { padding: 16px 18px; overflow: visible; }

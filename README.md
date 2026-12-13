@@ -199,6 +199,8 @@ The interval accepts positive seconds or `HH:MM`. The optional reason accepts a 
 
 ### Log viewer and RCON
 
+Open **Console → Log history** to browse dated Paper rotations such as `2026-12-13-2.log.gz` and `2026-12-13-1.log` beside the configured live log. Filter by date or filename, then use **Previous** and **Next** to read large archives. Reopen the dialog to refresh the list. History works while Paper is stopped.
+
 Open **Console** to view recent Paper log output and, when RCON is configured, send commands. The updater reads the last 64 KiB of the configured log and refreshes every two seconds while the console is open. It opens the file again on each refresh so it can follow Paper's new `latest.log` after a restart.
 
 ```sh
