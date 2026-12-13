@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.3] - 2026-12-13
+
 ### Added
 
 - The Console now shows Paper's process status and provides Start, Restart and Stop controls even when the browser terminal is disconnected.
@@ -47,7 +49,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.2...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.3...HEAD
+[0.2.0-beta.3]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.2...v0.2.0-beta.3
 [0.2.0-beta.2]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.1...v0.2.0-beta.2
 [0.2.0-beta.1]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta...v0.2.0-beta.1
 [0.2.0-beta]: https://github.com/Crosis47/PaperMCDash/compare/v0.1.0-beta...v0.2.0-beta
