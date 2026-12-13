@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to PaperMCDash will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Inspect Paper plugin JARs, flag duplicates, and match installed files to upstream releases.
+- Review source suggestions, save provider credentials, and compare available versions with the configured Minecraft version.
+- Stage updates, queue replacements for the next restart, verify startup results, and roll back to a saved JAR.
+- Follow Paper logs and run commands through RCON.
+- Browse configured server directories, upload files, and edit YAML with conflict detection.
+- Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
+- Customize the dashboard name, logo, accent, and browser appearance.
+
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/commits/main

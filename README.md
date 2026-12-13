@@ -4,6 +4,8 @@ Inspect an existing Paper server's plugin JARs, find matching upstream releases,
 
 The dashboard provides plugin inventory, source review, update staging and rollback, and an optional server console. It stores source choices, provider credentials, and update history in its own SQLite database. See the [roadmap](ROADMAP.md) for planned features.
 
+Download binaries and SHA-256 checksums from [GitHub Releases](https://github.com/Crosis47/PaperMCDash/releases). See the [changelog](CHANGELOG.md) for release notes and upcoming changes.
+
 ## Start the dashboard
 
 With Go 1.26 installed, run this from the repository. Use your actual Minecraft version to enable Modrinth release checks.
@@ -230,3 +232,11 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 | | `PPU_RCON_ADDRESS` | RCON commands disabled |
 | | `PPU_RCON_PASSWORD` | Required when configuring RCON |
 | | `PPU_PASSWORD` | HTTP Basic authentication disabled |
+
+## Publishing a release
+
+1. Add user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Use one line per Markdown bullet under `### Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. Omit empty categories.
+2. Open [Actions → Release](https://github.com/Crosis47/PaperMCDash/actions/workflows/release.yml) and select **Run workflow** on `main`. Enter a version such as `0.1.0-beta.1`, `0.1.0-rc.1`, or `0.1.0`. Leave publishing unchecked to preview the notes in the run summary and download the proposed changelog, binaries, and checksums from the run artifact.
+3. Run the same version on the reviewed revision of `main` with publishing checked. After tests and builds pass, the workflow commits the dated changelog, creates the matching `v` tag, and publishes the binaries and checksums to GitHub Releases. If publication fails after tagging, rerun the failed job on the same run.
+
+Versions increase in Semantic Versioning order. The `-alpha.N`, `-beta.N`, and `-rc.N` suffixes create GitHub prereleases and leave the latest stable release in place. A stable version combines Unreleased changes with the entries from its own prerelease series. Each published version keeps its own changelog section and comparison link.
