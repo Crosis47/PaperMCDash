@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- The source checkout includes `tools/setup-console.py` to preview and apply console setup on a Linux Docker host.
+
+### Fixed
+
+- Resizing the live console on smaller screens keeps the prompt visible without adding a second scrollbar around the terminal.
+
 ## [0.2.0-beta.8] - 2026-12-13
 
 ### Fixed
