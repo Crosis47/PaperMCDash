@@ -9,7 +9,9 @@ RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 UMask=0007
 ExecStart=/usr/local/bin/paper-terminal -target =paper:0.0 -socket /run/paper-terminal/console.sock
-ExecStopPost=/usr/bin/rm -f /run/paper-terminal/console.sock
+# Environment=PAPER_START_SCRIPT=/absolute/path/to/start.sh
+KillMode=process
+ExecStopPost=/usr/bin/rm -f /run/paper-terminal/console.sock /run/paper-terminal/console.sock.control
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true

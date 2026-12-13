@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- The Console now shows Paper's process status and provides Start, Restart and Stop controls even when the browser terminal is disconnected.
+- Restart sends an UltimateAutoRestart command with an editable interval and reason. Set defaults with `PPU_RESTART_INTERVAL` and `PPU_RESTART_REASON`.
+- Linux release assets now include the host bridge for amd64 and arm64. Install the matching `papermcdash-terminal` binary as `/usr/local/bin/paper-terminal` and update the service to enable controls. Set `PAPER_START_SCRIPT` to your detached tmux launcher for Start. [Server setup](https://github.com/Crosis47/PaperMCDash/blob/v0.2.0-beta.3/README.md#server-controls-and-ultimateautorestart)
+
 ## [0.2.0-beta.2] - 2026-12-13
 
 ### Added

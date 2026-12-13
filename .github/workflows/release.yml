@@ -54,6 +54,9 @@ jobs:
             name="papermcdash-v$VERSION-$GOOS-$GOARCH"
             if [[ "$GOOS" == windows ]]; then name="$name.exe"; fi
             go build -trimpath -o "dist/$name" .
+            if [[ "$GOOS" == linux ]]; then
+              go build -trimpath -o "dist/papermcdash-terminal-v$VERSION-linux-$GOARCH" ./cmd/paper-terminal
+            fi
           done
           cd dist
           sha256sum papermcdash-* > SHA256SUMS

@@ -22,6 +22,8 @@ services:
       PPU_OIDC_VIEWER_SUBJECTS: "${PPU_OIDC_VIEWER_SUBJECTS:-}"
       PPU_RCON_ADDRESS: "${PPU_RCON_ADDRESS:-}"
       PPU_RCON_PASSWORD: "${PPU_RCON_PASSWORD:-}"
+      PPU_RESTART_INTERVAL: "${PPU_RESTART_INTERVAL:-60}"
+      PPU_RESTART_REASON: "${PPU_RESTART_REASON:-}"
       # Enable these together with their corresponding mounts below.
       # PPU_CONSOLE_LOG: /paper-logs/latest.log
       # PPU_TERMINAL_SOCKET: /paper-terminal/console.sock

@@ -369,6 +369,18 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 #file-replace-change { margin-block: 8px 0; }
 #file-replace-details { margin-top: 8px; }
 .console-panel + .console-panel { margin-top: 16px; }
+#server-banner { margin-bottom: 16px; }
+#server-banner .console-toolbar, #server-actions { flex-wrap: wrap; }
+#server-state { display: flex; align-items: center; gap: 9px; }
+#server-state::before { content: ""; height: 10px; width: 10px; border-radius: 50%; background: var(--muted); }
+#server-state[data-state="running"]::before { background: light-dark(#16814e, #58da96); }
+#server-state:is([data-state="starting"], [data-state="stopping"])::before { background: #e2a337; }
+#server-actions { display: flex; gap: 8px; }
+#server-stop:enabled { color: var(--error-text); border-color: var(--error-border); }
+#server-start:enabled { color: var(--success-text); background: var(--success-bg); }
+#server-confirm { width: min(460px, calc(100% - 24px)); }
+#restart-fields { display: grid; gap: 8px; margin-top: 14px; }
+#restart-preview { background: var(--page-bg); padding: 10px; overflow-wrap: anywhere; border-radius: 6px; }
 .console-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
 .console-toolbar .directory { margin: 0; }
 #terminal-screen { overflow: auto; background: #101418; max-height: 75vh; }

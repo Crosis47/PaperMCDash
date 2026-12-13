@@ -1,6 +1,7 @@
 FROM golang:1.26-alpine AS bridge-build
 WORKDIR /src
 COPY go.mod ./
+COPY internal/control/ ./internal/control/
 COPY cmd/paper-terminal/ ./cmd/paper-terminal/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/paper-terminal ./cmd/paper-terminal
 
@@ -12,6 +13,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
+COPY internal/control/ ./internal/control/
 COPY web/ ./web/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/papermcdash .
 

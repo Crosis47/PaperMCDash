@@ -1,0 +1,58 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/Crosis47/PaperMCDash/internal/control"
+)
+
+func (console *paperConsole) serverControl(authenticated bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !authenticated || console.terminalSocket == "" {
+			writeError(w, http.StatusForbidden, "Server controls require an authenticated native terminal")
+			return
+		}
+		req := control.Request{Action: "status"}
+		if r.Method == http.MethodPost {
+			contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if contentType != "application/json" {
+				writeError(w, http.StatusUnsupportedMediaType, "Expected JSON")
+				return
+			}
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+				writeError(w, 400, "Invalid server action")
+				return
+			}
+			if err := req.Validate(); err != nil {
+				writeError(w, 400, err.Error())
+				return
+			}
+		}
+		dialer := net.Dialer{Timeout: 2 * time.Second}
+		conn, err := dialer.DialContext(r.Context(), "unix", console.terminalSocket+".control")
+		if err != nil {
+			writeError(w, 503, "Control bridge unavailable. Check the paper-terminal service and bridge version.")
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(7 * time.Second))
+		var status control.Status
+		if json.NewEncoder(conn).Encode(req) != nil || json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&status) != nil {
+			writeError(w, 502, "No response from the bridge. Verify server state before retrying.")
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			control.Status
+			Interval string `json:"interval"`
+			Reason   string `json:"reason"`
+		}{status, envOr("PPU_RESTART_INTERVAL", "60"), os.Getenv("PPU_RESTART_REASON")})
+	}
+}

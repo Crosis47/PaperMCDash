@@ -157,6 +157,34 @@ Use this mode when Paper runs in tmux on the dashboard's Linux host. The dashboa
 
 Only the bridge directory needs to be shared with Docker. Access to its socket grants interactive console control. The log viewer and RCON are optional and available separately when configured. Update verification still uses `PPU_CONSOLE_LOG`.
 
+### Server controls and UltimateAutoRestart
+
+The Console banner checks the Java process in the configured tmux pane every three seconds. **Running** means Java owns the pane. Paper may still be loading plugins. The controls use a separate socket beside the terminal socket and work while the browser terminal is disconnected. If the host bridge is unreachable, the banner shows an unknown state and disables the buttons.
+
+Install the updated dashboard and host bridge together. Reuse your existing socket directory mount and group. For an existing systemd installation, run `sudo systemctl edit paper-terminal` and add the following under the service section, substituting the path to **your detached tmux launcher**.
+
+```ini
+[Service]
+Environment=PAPER_START_SCRIPT=/srv/minecraft/start.sh
+KillMode=process
+ExecStopPost=/usr/bin/rm -f /run/paper-terminal/console.sock.control
+```
+
+Use the actual socket path with `.control` appended. Run `sudo systemctl daemon-reload` and `sudo systemctl restart paper-terminal`. The service must be able to execute the launcher as the tmux account. Keep the launcher outside directories that the dashboard can edit.
+
+- **Start** runs that fixed executable in its own directory. It must create or resume the configured detached tmux pane, launch Java and return. A script that directly runs Java in the foreground needs a wrapper. For example, a launcher for `=paper:0.0` can run `exec tmux new-session -d -s paper -c /srv/minecraft 'exec ./run-paper.sh'` where `run-paper.sh` ends in `exec java …`. Start is disabled until a launcher is configured.
+- **Restart** sends `uar now <interval> [reason]` to the shared Paper prompt, replacing any unfinished line. Confirm the preview in the dialog. UltimateAutoRestart owns the countdown and calls its configured restart commands. Verify the plugin reply and configure Paper's restart script to bring back the same tmux target. The dashboard reports delivery separately from the actual restart. [UltimateAutoRestart commands](https://norska.dev/docs/free/uar/cmds/)
+- **Stop** sends SIGTERM to the verified Java process after confirmation. Paper runs its shutdown hooks and saves the worlds.
+
+The restart dialog defaults to 60 seconds and an empty reason. Override either value per request or set these defaults in the dashboard service's Compose `environment` and recreate the container.
+
+```yaml
+PPU_RESTART_INTERVAL: "300"
+PPU_RESTART_REASON: "Plugin updates"
+```
+
+The interval accepts positive seconds or `HH:MM`. The optional reason accepts a single line up to 256 UTF-8 bytes.
+
 ### Log viewer and RCON
 
 Open **Console** to view recent Paper log output and, when RCON is configured, send commands. The updater reads the last 64 KiB of the configured log and refreshes every two seconds while the console is open. It opens the file again on each refresh so it can follow Paper's new `latest.log` after a restart.

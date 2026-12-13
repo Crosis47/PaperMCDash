@@ -29,7 +29,11 @@ type pane struct {
 func main() {
 	target := flag.String("target", "", "Paper tmux pane, e.g. paper:0.0")
 	socket := flag.String("socket", "", "Unix socket in a private shared directory")
+	launcher := flag.String("start-script", os.Getenv("PAPER_START_SCRIPT"), "absolute path to an executable that starts Paper in detached tmux")
 	flag.Parse()
+	if *launcher != "" && !filepath.IsAbs(*launcher) {
+		log.Fatal("Use an absolute path for the Paper startup script")
+	}
 	if *target == "" || !filepath.IsAbs(*socket) {
 		log.Fatal("Specify -target and an absolute -socket path")
 	}
@@ -46,6 +50,17 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	controls := &serverControls{target: *target, launcher: *launcher}
+	controlSocket := *socket + ".control"
+	controlListener, err := net.Listen("unix", controlSocket)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer controlListener.Close()
+	if err = os.Chmod(controlSocket, 0660); err != nil {
+		log.Fatal(err)
+	}
+	go controls.listen(ctx, controlListener)
 	go func() { <-ctx.Done(); listener.Close() }()
 	log.Printf("Serving pane %s on %s", *target, *socket)
 	for {

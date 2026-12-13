@@ -1011,12 +1011,98 @@ let lastConsoleOutput;
 let consoleRefreshTimer;
 let consoleLoading = false;
 
+function setupServerControls() {
+  const banner = $('server-banner');
+  const dialog = $('server-confirm');
+  const interval = $('restart-interval');
+  const reason = $('restart-reason');
+  const labels = { running: 'Paper running', stopped: 'Paper stopped', starting: 'Starting Paper…', stopping: 'Stopping Paper…', unknown: 'Paper status unknown' };
+  let current;
+  let timer;
+  let revision = 0;
+  let message = '';
+  let action;
+  banner.hidden = false;
+
+  function render(status, busy = false) {
+    current = status;
+    $('server-state').textContent = labels[status.state] || labels.unknown;
+    $('server-state').dataset.state = status.state;
+    $('server-start').disabled = busy || !status.canStart;
+    $('server-stop').disabled = busy || status.state !== 'running';
+    $('server-restart').disabled = busy || !status.canRestart;
+    const hint = status.state === 'stopped' && !status.canStart ? 'Set PAPER_START_SCRIPT on the host bridge to enable Start.' : '';
+    $('server-feedback').textContent = status.message || message || hint;
+    if (dialog.open) $('server-accept').disabled = $('server-' + action).disabled;
+  }
+
+  async function update(payload) {
+    const version = ++revision;
+    clearTimeout(timer);
+    if (payload) {
+      message = '';
+      render(current, true);
+    }
+    try {
+      const status = await request('/api/console/server', payload && {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      if (version !== revision) return;
+      if (payload) message = status.message || '';
+      if (current && current.state !== status.state && !payload) message = '';
+      render(status);
+    } catch (error) {
+      if (version !== revision) return;
+      if (payload) message = error.message;
+      render({ state: 'unknown', message: error.message });
+    } finally {
+      if (version === revision) timer = setTimeout(update, 3000);
+    }
+  }
+
+  function preview() {
+    $('restart-preview').textContent = ('uar now ' + interval.value + ' ' + reason.value.trim()).trim();
+  }
+
+  function confirmAction(next) {
+    action = next;
+    const restart = action === 'restart';
+    $('server-confirm-title').textContent = restart ? 'Restart with UltimateAutoRestart' : 'Stop Paper?';
+    $('server-action-info').textContent = restart
+      ? 'This replaces any unfinished command in the shared tmux prompt. UltimateAutoRestart handles the countdown.'
+      : 'Paper will shut down and disconnect all players.';
+    $('restart-fields').hidden = !restart;
+    interval.disabled = !restart;
+    interval.value = current.interval;
+    reason.value = current.reason;
+    preview();
+    $('server-accept').textContent = restart ? 'Request restart' : 'Stop server';
+    $('server-accept').disabled = false;
+    dialog.showModal();
+    if (restart) interval.select();
+  }
+
+  $('server-start').addEventListener('click', () => update({ action: 'start' }));
+  $('server-stop').addEventListener('click', () => confirmAction('stop'));
+  $('server-restart').addEventListener('click', () => confirmAction('restart'));
+  $('server-cancel').addEventListener('click', () => dialog.close());
+  $('restart-fields').addEventListener('input', preview);
+  $('server-action-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if ($('server-accept').disabled) return;
+    dialog.close();
+    update(action === 'restart' ? { action, interval: interval.value, reason: reason.value.trim() } : { action });
+  });
+  update();
+}
+
 async function refreshConsole() {
   if (consoleLoading) return;
   consoleLoading = true;
   try {
     const result = await request('/api/console');
     if (result.terminalEnabled && $('native-terminal').hidden) {
+      setupServerControls();
       $('native-terminal').hidden = false;
       $('show-console-tools').hidden = !result.logConfigured && !result.commandsEnabled;
       $('show-console-tools').textContent = [result.logConfigured && 'Server log', result.commandsEnabled && 'RCON'].filter(Boolean).join(' & ');
