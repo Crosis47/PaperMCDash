@@ -1,20 +1,41 @@
 function setupFileManager() {
   const panel = $('files-panel');
   const status = $('files-status');
-  const rootSelect = $('file-root');
+  const folderList = $('file-root');
+  const search = $('files-search');
+  const folderDialog = $('folder-dialog');
+  const folderName = $('folder-name');
+  const rows = $('file-rows');
+  const open = $('files-open');
+  const download = $('files-download');
   const preview = $('file-preview');
-  const editor = $('file-yaml');
+  const editorHost = $('file-yaml');
+  const syntaxStatus = $('file-yaml-syntax');
   const previewStatus = $('file-preview-status');
   const save = $('file-save');
   const upload = $('file-upload');
   const replace = $('file-replace');
   const size = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+  const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const folders = new Map();
+  const expanded = new Set();
+  const pendingFolders = new Map();
+  const navigationID = crypto.randomUUID?.() || String(Date.now());
+  let navigationIndex = 0;
+  let navigationEnd = 0;
   let roots = [];
   let canWrite = false;
   let location = { root: '', path: '' };
+  let entries = [];
+  let selected;
+  let sortBy = 'name';
+  let sortDirection = 1;
   let listLoad;
   let previewLoad;
   let activeFile;
+  let editor;
+  let syntaxTimer;
+  let syntaxRequest;
   let uploading = false;
 
   function api(action, target) {
@@ -25,8 +46,9 @@ function setupFileManager() {
     return target.path ? `${target.root}/${target.path}` : target.root;
   }
 
-  // A textarea normalizes line endings. Reuse the original separators around edits.
-  function yamlText(file, value) {
+  // CodeMirror normalizes line endings. Reuse the original separators around edits.
+  function editorText(file, value) {
+    if (file.restoreText !== undefined) return file.restoreText;
     const lines = value.split('\n');
     const oldLines = file.initial.split('\n');
     let first = 0;
@@ -62,11 +84,112 @@ function setupFileManager() {
     return control;
   }
 
-  function downloadLink(target) {
-    const download = element('a', 'Download', 'table-action');
-    download.href = api('download', target);
-    download.setAttribute('aria-label', `Download ${target.path.split('/').at(-1)}`);
-    return download;
+  function address(target) {
+    return `/files?${new URLSearchParams(target)}`;
+  }
+
+  function parentPath(path) {
+    return path.slice(0, Math.max(0, path.lastIndexOf('/')));
+  }
+
+  function childPath(path, name) {
+    return path ? `${path}/${name}` : name;
+  }
+
+  function fileIcon(directory) {
+    const icon = element('span', '', `explorer-icon ${directory ? 'folder-icon' : 'document-icon'}`);
+    icon.setAttribute('aria-hidden', 'true');
+    return icon;
+  }
+
+  function renderNavigation(target) {
+    $('files-back').disabled = navigationIndex === 0;
+    $('files-forward').disabled = navigationIndex === navigationEnd;
+    $('files-up').disabled = !target.path;
+  }
+
+  function rememberFolders(target, items) {
+    const key = label(target);
+    pendingFolders.get(key)?.abort();
+    pendingFolders.delete(key);
+    folders.set(key, items.filter((entry) => entry.directory).map((entry) => entry.name));
+  }
+
+  async function toggleBranch(target) {
+    const key = label(target);
+    if (expanded.has(key)) {
+      expanded.delete(key);
+      pendingFolders.get(key)?.abort();
+      pendingFolders.delete(key);
+      renderFolders(location);
+      return;
+    }
+    expanded.add(key);
+    const load = new AbortController();
+    pendingFolders.set(key, load);
+    renderFolders(location);
+    try {
+      const items = await request(api('list', target), { signal: load.signal });
+      if (load.signal.aborted) return;
+      rememberFolders(target, items);
+    } catch (error) {
+      if (load.signal.aborted) return;
+      pendingFolders.delete(key);
+      expanded.delete(key);
+      status.textContent = `${key} · ${error.message}`;
+    }
+    renderFolders(location);
+  }
+
+  function renderFolders(target) {
+    const trail = target.path ? target.path.split('/') : [];
+    function branch(root, path, name, depth) {
+      const item = element('li');
+      const key = label({ root, path });
+      const current = root === target.root && path === target.path;
+      const line = element('div', '', 'folder-line');
+      const toggle = button(pendingFolders.has(key) ? '…' : '›', () => toggleBranch({ root, path }), 'folder-toggle');
+      toggle.dataset.branch = key;
+      toggle.setAttribute('aria-expanded', String(expanded.has(key)));
+      toggle.setAttribute('aria-label', `${expanded.has(key) ? 'Collapse' : 'Expand'} ${name}`);
+      const folder = element('a', '', 'file-folder');
+      folder.href = address({ root, path });
+      folder.append(fileIcon(true), element('span', name));
+      if (current) folder.setAttribute('aria-current', 'location');
+      folder.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        $('files-folders-toggle').setAttribute('aria-expanded', 'false');
+        if (!current) browse({ root, path }, true);
+        if ($('files-folders-toggle').getClientRects().length) $('files-folders-toggle').focus();
+        else folderList.querySelector('[aria-current="location"]')?.focus();
+      });
+      line.append(toggle, folder);
+      item.append(line);
+      if (!expanded.has(key)) return item;
+      const children = new Set(folders.get(key) || []);
+      const ancestor = root === target.root && (!path || target.path.startsWith(path + '/'));
+      if (ancestor && trail[depth]) children.add(trail[depth]);
+      if (!children.size && folders.has(key) && !pendingFolders.has(key)) {
+        toggle.setAttribute('aria-label', `No subfolders in ${name}`);
+        toggle.textContent = '·';
+      }
+      if (children.size) {
+        const list = element('ul');
+        for (const child of [...children].sort(names.compare)) {
+          list.append(branch(root, childPath(path, child), child, depth + 1));
+        }
+        item.append(list);
+      }
+      return item;
+    }
+    const focused = folderList.contains(document.activeElement) && document.activeElement;
+    folderList.replaceChildren(...roots.map((root) => branch(root, '', root, 0)));
+    if (focused) {
+      const controls = folderList.querySelectorAll('a, button');
+      [...controls].find((control) => focused.href ? control.href === focused.href :
+        control.dataset.branch === focused.dataset.branch)?.focus({ preventScroll: true });
+    }
   }
 
   function renderPath(target) {
@@ -74,58 +197,154 @@ function setupFileManager() {
     pathname.replaceChildren();
     const segments = target.path ? target.path.split('/') : [];
     [target.root, ...segments].forEach((name, index) => {
-      if (index) pathname.append(element('span', '/', 'file-path-separator'));
+      if (index) {
+        const separator = element('span', '›', 'file-path-separator');
+        separator.setAttribute('aria-hidden', 'true');
+        pathname.append(separator);
+      }
       if (index === segments.length) {
         const current = element('span', name);
         current.setAttribute('aria-current', 'location');
+        current.tabIndex = -1;
         pathname.append(current);
       } else {
-        pathname.append(button(name, () => browse({ root: target.root, path: segments.slice(0, index).join('/') }, true), 'file-name'));
+        pathname.append(button(name, () => {
+          browse({ root: target.root, path: segments.slice(0, index).join('/') }, true);
+          pathname.querySelector('[aria-current]').focus();
+        }, 'file-crumb'));
       }
     });
+    pathname.scrollLeft = pathname.scrollWidth;
   }
 
-  function renderEntries(entries, target) {
-    const rows = entries.map((entry) => {
-      const item = { root: target.root, path: [target.path, entry.name].filter(Boolean).join('/') };
-      const open = entry.directory ? () => browse(item, true) : () => openPreview(item);
-      const name = button(entry.name, open, 'file-name');
-      if (entry.directory) name.setAttribute('aria-label', `Open folder ${entry.name}`);
+  function fileType(entry) {
+    if (entry.directory) return 'File folder';
+    const dot = entry.name.lastIndexOf('.');
+    return dot > 0 && dot < entry.name.length - 1 ? `${entry.name.slice(dot + 1).toUpperCase()} file` : 'File';
+  }
+
+  function select(entry) {
+    selected = entry;
+    for (const row of rows.rows) {
+      const control = row.querySelector('button');
+      const current = control.dataset.name === selected?.name;
+      control.setAttribute('aria-pressed', String(current));
+      control.tabIndex = current || (!selected && row.rowIndex === 1) ? 0 : -1;
+    }
+    open.disabled = !selected;
+    open.textContent = selected?.directory ? 'Open folder' : 'Preview';
+    const downloadable = selected && !selected.directory;
+    if (downloadable) download.href = api('download', { root: location.root, path: childPath(location.path, selected.name) });
+    else download.removeAttribute('href');
+    download.setAttribute('aria-disabled', String(!downloadable));
+    $('files-selection').textContent = selected ? `1 selected${downloadable ? ` · ${readableSize(selected.size)}` : ''}` : '';
+  }
+
+  function openSelected() {
+    if (!selected) return;
+    const target = { root: location.root, path: childPath(location.path, selected.name) };
+    if (selected.directory) {
+      browse(target, true);
+      $('file-path').querySelector('[aria-current]').focus();
+    } else openPreview(target);
+  }
+
+  function renderEntries() {
+    const comparisons = {
+      name: (a, b) => names.compare(a.name, b.name),
+      type: (a, b) => names.compare(fileType(a), fileType(b)),
+      modified: (a, b) => new Date(a.modified) - new Date(b.modified),
+      size: (a, b) => a.size - b.size,
+    };
+    const query = search.value.trim().toLowerCase();
+    const ordered = entries.filter((entry) => entry.name.toLowerCase().includes(query)).sort((a, b) => {
+      if (a.directory !== b.directory) return a.directory ? -1 : 1;
+      return sortDirection * comparisons[sortBy](a, b) || comparisons.name(a, b);
+    });
+    const fragment = document.createDocumentFragment();
+    for (const entry of ordered) {
+      const name = button('', (event) => {
+        select(entry);
+        if (event.detail === 0) openSelected();
+      }, 'file-name');
+      name.dataset.name = entry.name;
+      name.append(fileIcon(entry.directory), element('span', entry.name));
       const heading = element('td');
       heading.append(name);
-      const actions = element('td');
-      if (!entry.directory) actions.append(downloadLink(item));
       const row = element('tr');
-      row.append(heading, element('td', entry.directory ? '—' : readableSize(entry.size)),
-        element('td', date.format(new Date(entry.modified))), actions);
-      return row;
-    });
-    $('file-rows').replaceChildren(...rows);
-    $('files-table').hidden = !rows.length;
-    $('files-empty').textContent = 'This folder is empty.';
-    $('files-empty').hidden = !!rows.length;
+      row.addEventListener('click', (event) => {
+        if (!name.contains(event.target)) {
+          select(entry);
+          name.focus();
+        }
+      });
+      row.addEventListener('dblclick', () => { select(entry); openSelected(); });
+      row.append(heading, element('td', date.format(new Date(entry.modified))),
+        element('td', fileType(entry)), element('td', entry.directory ? '' : readableSize(entry.size)));
+      fragment.append(row);
+    }
+    rows.replaceChildren(fragment);
+    select(ordered.includes(selected) ? selected : undefined);
+    if (search.disabled) return;
+    const count = number.format(ordered.length);
+    $('files-count').textContent = query ? `${count} of ${number.format(entries.length)}` :
+      `${count} ${entries.length === 1 ? 'item' : 'items'}`;
+    $('files-empty').textContent = query ? 'No matching files or folders.' : 'This folder is empty.';
+    $('files-empty').hidden = !!ordered.length;
   }
 
   async function browse(target, navigate = false, message = '') {
+    const sameFolder = target.root === location.root && target.path === location.path;
+    if (navigate && sameFolder) return;
     listLoad?.abort();
     const load = new AbortController();
     listLoad = load;
     location = target;
-    rootSelect.value = target.root;
-    if (navigate) history.pushState(null, '', `/files?${new URLSearchParams(target)}`);
+    search.disabled = true;
+    if (!sameFolder) {
+      search.value = '';
+      $('files-table').scrollTop = 0;
+    }
+    const previous = sameFolder ? selected?.name : undefined;
+    if (navigate) {
+      navigationIndex++;
+      navigationEnd = navigationIndex;
+      history.pushState({ navigationID, navigationIndex }, '', address(target));
+    }
+    renderNavigation(target);
     renderPath(target);
-    $('files-table').hidden = true;
-    $('files-empty').hidden = true;
+    renderFolders(target);
+    entries = [];
+    selected = undefined;
+    renderEntries();
+    $('files-count').textContent = '';
+    $('files-empty').textContent = 'Loading folder…';
+    $('files-empty').hidden = false;
     $('file-upload-label').hidden = true;
-    status.textContent = 'Loading folder…';
+    $('files-new').hidden = true;
+    status.textContent = '';
     try {
-      const entries = await request(api('list', target), { signal: load.signal });
+      const result = await request(api('list', target), { signal: load.signal });
       if (load.signal.aborted) return;
-      renderEntries(entries, target);
+      entries = result;
+      selected = entries.find((entry) => entry.name === previous);
+      if (!sameFolder) {
+        expanded.add(target.root);
+        let path = target.path;
+        while (path) {
+          expanded.add(label({ root: target.root, path }));
+          path = parentPath(path);
+        }
+      }
+      rememberFolders(target, entries);
+      renderFolders(target);
+      search.disabled = false;
+      renderEntries();
       $('file-upload-label').hidden = !canWrite;
+      $('files-new').hidden = !canWrite;
       status.textContent = message;
     } catch (error) {
-      if (!load.signal.aborted) status.textContent = error.message;
+      if (!load.signal.aborted) $('files-empty').textContent = error.message;
     }
   }
 
@@ -136,6 +355,186 @@ function setupFileManager() {
     if (root) browse({ root, path: root === selected ? query.get('path') || '' : '' });
   }
 
+  function stopSyntaxCheck() {
+    clearTimeout(syntaxTimer);
+    syntaxRequest?.abort();
+  }
+
+  function showSyntax(message, state) {
+    syntaxStatus.textContent = message;
+    syntaxStatus.dataset.state = state;
+  }
+
+  const format = $('file-format');
+  const versions = $('file-versions');
+  const compare = $('file-compare');
+  const nonce = $('yaml-editor-script').nonce;
+  let diff;
+
+  function dirty() {
+    return activeFile && (editor.text() !== activeFile.initial || activeFile.restoreText !== undefined);
+  }
+
+  function updateSaveButton() {
+    const changed = dirty();
+    save.disabled = !changed || activeFile.saving || activeFile.invalid;
+    compare.disabled = !changed || activeFile.saving;
+    format.disabled = !activeFile || activeFile.saving || !!diff;
+    versions.disabled = !activeFile || activeFile.saving || !!diff || versions.options.length < 2;
+    $('file-preview-close').disabled = !!activeFile?.saving;
+    $('file-preview-title').textContent = (changed ? '• ' : '') + activeFile.target.path.split('/').at(-1);
+  }
+
+  function checkSyntax(file, value) {
+    stopSyntaxCheck();
+    file.invalid = false;
+    previewStatus.textContent = '';
+    const checked = !['text', 'markdown'].includes(format.value);
+    syntaxStatus.hidden = !checked;
+    updateSaveButton();
+    if (!checked) return;
+    const language = format.selectedOptions[0].textContent;
+    showSyntax('Checking syntax…', 'checking');
+    syntaxTimer = setTimeout(async () => {
+      const controller = new AbortController();
+      syntaxRequest = controller;
+      try {
+        const result = await request(api('validate', { ...file.target, format: format.value }), {
+          method: 'POST', signal: controller.signal,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          body: editorText(file, value),
+        });
+        if (controller.signal.aborted) return;
+        file.invalid = !result.valid;
+        const line = Number(/\bline (\d+)\b/.exec(result.error)?.[1]);
+        editor.setError(result.error || '', line);
+        if (result.valid) showSyntax(`${language} syntax is valid.`, 'valid');
+        else showSyntax(result.error, 'invalid');
+      } catch (error) {
+        if (!controller.signal.aborted) showSyntax(error.message, 'unavailable');
+      } finally {
+        if (!controller.signal.aborted) updateSaveButton();
+      }
+    }, 380);
+  }
+
+  function endReview() {
+    diff?.destroy();
+    diff = undefined;
+    $('file-review').hidden = true;
+    editorHost.hidden = false;
+    $('file-find').disabled = false;
+    compare.textContent = 'Review changes';
+  }
+
+  function showReview() {
+    editorHost.hidden = true;
+    $('file-review').hidden = false;
+    $('file-find').disabled = true;
+    compare.textContent = 'Back to editor';
+    diff = dashboardYAML.compare({
+      parent: $('file-diff'), original: activeFile.initial, draft: editor.text(), nonce, format: format.value,
+    });
+    updateSaveButton();
+  }
+
+  compare.addEventListener('click', () => {
+    if (!diff) return showReview();
+    endReview();
+    updateSaveButton();
+  });
+
+  function closeEditor() {
+    stopSyntaxCheck();
+    endReview();
+    editor?.destroy();
+    editor = undefined;
+    activeFile = null;
+  }
+
+  function discardAllowed() {
+    return !activeFile?.saving && (!dirty() || window.confirm('Discard unsaved changes?'));
+  }
+
+  function expandPreview(expand) {
+    preview.classList.toggle('expanded', expand);
+    $('file-fullscreen').textContent = expand ? 'Exit full screen' : 'Full screen';
+    $('file-fullscreen').setAttribute('aria-pressed', String(expand));
+  }
+
+  $('file-fullscreen').addEventListener('click', () => expandPreview(!preview.classList.contains('expanded')));
+  $('file-find').addEventListener('click', () => editor.find());
+  $('file-preview-close').addEventListener('click', () => {
+    if (discardAllowed()) preview.close();
+  });
+  preview.addEventListener('cancel', (event) => {
+    if (!discardAllowed()) event.preventDefault();
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (!dirty()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+  preview.addEventListener('keydown', (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    if (event.key.toLowerCase() === 's' && activeFile) {
+      event.preventDefault();
+      save.click();
+    }
+    if (event.key.toLowerCase() === 'f' && editor && !diff) {
+      event.preventDefault();
+      editor.find();
+    }
+  }, true);
+
+  format.addEventListener('change', () => {
+    editor.setFormat(format.value);
+    editor.setError('');
+    checkSyntax(activeFile, editor.text());
+  });
+
+  async function loadVersions(file) {
+    versions.replaceChildren(new Option('No backups yet', ''));
+    versions.disabled = true;
+    try {
+      const history = await request(api('versions', file.target), { signal: previewLoad.signal });
+      if (activeFile !== file || !history.length) return;
+      versions.options[0].text = 'Restore backup…';
+      for (const backup of history) {
+        const when = new Date(backup.saved).toLocaleString();
+        versions.add(new Option(`#${backup.id} · ${when} · ${readableSize(backup.size)}`, backup.id));
+      }
+      updateSaveButton();
+    } catch (error) {
+      if (activeFile === file) versions.options[0].text = 'Backups unavailable';
+    }
+  }
+
+  versions.addEventListener('change', async () => {
+    const file = activeFile;
+    const id = versions.value;
+    versions.value = '';
+    if (!id) return;
+    versions.disabled = true;
+    try {
+      const backup = await request(api('versions', { ...file.target, id }), { signal: previewLoad.signal });
+      if (file !== activeFile || file.saving || diff || !discardAllowed()) return;
+      if (backup.text === file.original) {
+        previewStatus.textContent = 'This backup matches the open file.';
+        return;
+      }
+      editor.replace(backup.text);
+      file.restoreText = backup.text;
+      checkSyntax(file, editor.text());
+      showReview();
+      previewStatus.textContent = `Reviewing backup #${id}. Save to restore it.`;
+    } catch (error) {
+      if (file === activeFile) previewStatus.textContent = error.message;
+    } finally {
+      if (file === activeFile) updateSaveButton();
+    }
+  });
+
   async function loadAccess() {
     try {
       const access = await request('/api/files');
@@ -144,11 +543,6 @@ function setupFileManager() {
       $('files-login').hidden = !access.loginEnabled || canWrite;
       $('files-logout').hidden = !access.loginEnabled || !canWrite;
       panel.hidden = !roots.length;
-      rootSelect.replaceChildren(...roots.map((root) => {
-        const option = element('option', root);
-        option.value = root;
-        return option;
-      }));
       if (roots.length) browseFromURL();
       else if (!access.configured) status.textContent = 'Set PPU_FILE_ROOTS to choose which folders appear here.';
       else status.textContent = 'File access requires a local connection, dashboard password, or admin sign-in.';
@@ -156,7 +550,7 @@ function setupFileManager() {
         const message = element('p', 'Admin sign-in failed or this account has no file access.', 'notice');
         message.setAttribute('role', 'alert');
         status.before(message);
-        history.replaceState(null, '', '/files');
+        history.replaceState(history.state, '', '/files');
       }
     } catch (error) {
       status.textContent = error.message;
@@ -167,13 +561,14 @@ function setupFileManager() {
     previewLoad?.abort();
     const load = new AbortController();
     previewLoad = load;
-    activeFile = null;
+    closeEditor();
     $('file-preview-title').textContent = target.path.split('/').at(-1);
     $('file-preview-path').textContent = label(target);
     $('file-download').href = api('download', target);
     $('file-text').hidden = true;
-    editor.hidden = true;
-    editor.readOnly = false;
+    editorHost.hidden = true;
+    $('editor-tools').hidden = true;
+    syntaxStatus.hidden = true;
     save.hidden = true;
     $('file-reload').hidden = true;
     previewStatus.textContent = 'Loading preview…';
@@ -181,12 +576,27 @@ function setupFileManager() {
     try {
       const data = await request(api('preview', target), { signal: load.signal });
       if (load.signal.aborted) return;
-      if (data.editable && canWrite) {
-        editor.value = data.text;
-        editor.hidden = false;
-        activeFile = { target, version: data.version, initial: editor.value, endings: data.text.match(/\r\n|\r|\n/g) || [] };
-        save.disabled = true;
-        save.hidden = false;
+      if (data.format && window.dashboardYAML) {
+        const editable = data.editable && canWrite;
+        editorHost.hidden = false;
+        $('editor-tools').hidden = false;
+        format.value = data.format;
+        format.disabled = !editable;
+        versions.hidden = compare.hidden = save.hidden = !editable;
+        $('file-find').textContent = editable ? 'Find and replace' : 'Find';
+        editor = dashboardYAML.createEditor({
+          parent: editorHost, text: data.text, nonce, editable, format: data.format,
+          onChange(value) {
+            activeFile.restoreText = undefined;
+            checkSyntax(activeFile, value);
+          },
+        });
+        if (editable) {
+          activeFile = { target, version: data.version, original: data.text, initial: editor.text(),
+            endings: data.text.match(/\r\n|\r|\n/g) || [] };
+          loadVersions(activeFile);
+          checkSyntax(activeFile, activeFile.initial);
+        }
       } else {
         $('file-text').textContent = data.text;
         $('file-text').hidden = false;
@@ -197,21 +607,28 @@ function setupFileManager() {
     }
   }
 
-  editor.addEventListener('input', () => {
-    save.disabled = !activeFile || editor.value === activeFile.initial;
+  preview.addEventListener('close', () => {
+    previewLoad?.abort();
+    closeEditor();
+    expandPreview(false);
+    if (document.activeElement === document.body && selected) {
+      rows.querySelector('[aria-pressed="true"]')?.focus();
+    }
   });
-  preview.addEventListener('close', () => previewLoad?.abort());
-  $('file-reload').addEventListener('click', () => openPreview(activeFile.target));
+  $('file-reload').addEventListener('click', () => {
+    if (discardAllowed()) openPreview(activeFile.target);
+  });
   save.addEventListener('click', async () => {
     const file = activeFile;
     if (!file || save.disabled) return;
-    save.disabled = true;
-    editor.readOnly = true;
+    file.saving = true;
+    updateSaveButton();
+    editor.setReadOnly(true);
     const signal = previewLoad.signal;
-    const text = yamlText(file, editor.value);
-    previewStatus.textContent = 'Saving YAML…';
+    const text = editorText(file, editor.text());
+    previewStatus.textContent = 'Saving…';
     try {
-      const response = await dashboardFetch(api('yaml', file.target), {
+      const response = await dashboardFetch(api('edit', { ...file.target, format: format.value }), {
         method: 'PUT', signal,
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'If-Match': `"${file.version}"` },
         body: text,
@@ -223,17 +640,22 @@ function setupFileManager() {
         throw new Error(result.error);
       }
       file.version = result.version;
-      file.initial = editor.value;
+      file.initial = editor.text();
+      file.original = text;
+      file.restoreText = undefined;
       file.endings = text.match(/\r\n|\r|\n/g) || [];
+      endReview();
+      loadVersions(file);
       $('file-reload').hidden = true;
-      previewStatus.textContent = 'YAML saved.';
+      previewStatus.textContent = 'File saved.';
       browse(location);
     } catch (error) {
       if (!signal.aborted) previewStatus.textContent = error.message;
     } finally {
       if (!signal.aborted) {
-        editor.readOnly = false;
-        save.disabled = editor.value === file.initial;
+        file.saving = false;
+        editor.setReadOnly(false);
+        updateSaveButton();
       }
     }
   });
@@ -288,7 +710,92 @@ function setupFileManager() {
     }
   });
 
-  rootSelect.addEventListener('change', () => browse({ root: rootSelect.value, path: '' }, true));
+  search.addEventListener('input', () => {
+    $('files-table').scrollTop = 0;
+    renderEntries();
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'Enter') {
+      event.preventDefault();
+      rows.querySelector('button[tabindex="0"]')?.focus();
+    }
+  });
+
+  let parentFolder;
+  $('files-new').addEventListener('click', () => {
+    parentFolder = location;
+    $('folder-parent').textContent = label(parentFolder);
+    $('folder-error').hidden = true;
+    folderName.value = '';
+    folderDialog.showModal();
+  });
+  $('folder-cancel').addEventListener('click', () => folderDialog.close());
+  folderDialog.addEventListener('cancel', (event) => {
+    if ($('folder-create').disabled) event.preventDefault();
+  });
+  $('folder-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if ($('folder-create').disabled) return;
+    const name = folderName.value.trim();
+    const errorBox = $('folder-error');
+    if (!name || name === '.' || name === '..' || /[\\/:]/.test(name)) {
+      errorBox.textContent = 'Enter a single folder name without slashes or colons.';
+      errorBox.hidden = false;
+      folderName.focus();
+      return;
+    }
+    const target = { root: parentFolder.root, path: childPath(parentFolder.path, name) };
+    const controls = [folderName, $('folder-create'), $('folder-cancel')];
+    for (const control of controls) control.disabled = true;
+    try {
+      await request(api('folder', target), { method: 'POST' });
+      folderDialog.close();
+      if (location === parentFolder) {
+        search.value = '';
+        await browse(parentFolder, false, `Created ${label(target)}.`);
+        if (location === parentFolder) {
+          select(entries.find((entry) => entry.directory && entry.name === name));
+          rows.querySelector('[aria-pressed="true"]')?.focus();
+        }
+      }
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
+    } finally {
+      for (const control of controls) control.disabled = false;
+      if (folderDialog.open) folderName.focus();
+    }
+  });
+
+  rows.addEventListener('keydown', (event) => {
+    const index = event.target.closest('tr')?.sectionRowIndex;
+    if (index === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+    const end = rows.rows.length - 1;
+    const next = { ArrowUp: Math.max(0, index - 1), ArrowDown: Math.min(end, index + 1), Home: 0, End: end }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const control = rows.rows[next].querySelector('button');
+    select(entries.find((entry) => entry.name === control.dataset.name));
+    control.focus();
+  });
+  for (const control of document.querySelectorAll('[data-file-sort]')) {
+    control.addEventListener('click', () => {
+      const column = control.dataset.fileSort;
+      sortDirection = column === sortBy ? -sortDirection : 1;
+      sortBy = column;
+      $('files-table').querySelector('[aria-sort]').removeAttribute('aria-sort');
+      control.closest('th').setAttribute('aria-sort', sortDirection === 1 ? 'ascending' : 'descending');
+      renderEntries();
+    });
+  }
+  open.addEventListener('click', openSelected);
+  $('files-back').addEventListener('click', () => history.back());
+  $('files-forward').addEventListener('click', () => history.forward());
+  $('files-up').addEventListener('click', () => browse({ root: location.root, path: parentPath(location.path) }, true));
+  $('files-folders-toggle').addEventListener('click', (event) => {
+    const control = event.currentTarget;
+    control.setAttribute('aria-expanded', String(control.getAttribute('aria-expanded') === 'false'));
+  });
   $('files-refresh').addEventListener('click', () => browse(location));
   $('files-logout').addEventListener('click', async () => {
     try {
@@ -298,6 +805,15 @@ function setupFileManager() {
       status.textContent = error.message;
     }
   });
-  window.addEventListener('popstate', browseFromURL);
+  history.replaceState({ navigationID, navigationIndex }, '', window.location.href);
+  window.addEventListener('popstate', (event) => {
+    if (event.state?.navigationID === navigationID) navigationIndex = event.state.navigationIndex;
+    else {
+      navigationIndex = 0;
+      navigationEnd = 0;
+      history.replaceState({ navigationID, navigationIndex }, '', window.location.href);
+    }
+    browseFromURL();
+  });
   loadAccess();
 }

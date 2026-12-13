@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"html/template"
@@ -137,6 +138,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth) {
 		CustomLogo   bool
 		OIDC         bool
 		ReadOnly     bool
+		EditorNonce  string
 	}{
 		Name: brand.displayName(), CustomAccent: brand.stylesheet != "", CustomLogo: len(brand.logo) > 0, OIDC: auth != nil,
 	}
@@ -150,7 +152,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth) {
 			panic(err)
 		}
 	}
-	for _, route := range []string{"GET /{$}", "GET /updates", "GET /sources", "GET /console", "GET /files"} {
+	for _, route := range []string{"GET /{$}", "GET /updates", "GET /sources", "GET /console"} {
 		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			page := &adminPage
@@ -160,6 +162,21 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth) {
 			_, _ = w.Write(page.Bytes())
 		})
 	}
+	mux.HandleFunc("GET /files", func(w http.ResponseWriter, r *http.Request) {
+		filesData := data
+		filesData.ReadOnly = auth != nil && auth.sessionRole(r) != oidcAdmin
+		filesData.EditorNonce = rand.Text()
+		var page bytes.Buffer
+		if err := dashboardPage.ExecuteTemplate(&page, "index.html", filesData); err != nil {
+			log.Printf("Render Files page: %v", err)
+			http.Error(w, "Could not load Files", http.StatusInternalServerError)
+			return
+		}
+		policy := w.Header().Get("Content-Security-Policy")
+		w.Header().Set("Content-Security-Policy", policy+"; style-src 'self' 'nonce-"+filesData.EditorNonce+"'")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(page.Bytes())
+	})
 	if data.CustomAccent {
 		mux.HandleFunc("GET /branding.css", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")

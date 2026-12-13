@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +36,7 @@ const (
 var errUnsupportedFile = errors.New("unsupported file type")
 
 type fileManager struct {
+	db            *sql.DB
 	roots         map[string]*os.Root
 	names         []string
 	auth          *oidcAuth
@@ -100,12 +103,13 @@ func (m *fileManager) registerRoutes(mux *http.ServeMux, passwordProtected bool)
 		return passwordProtected || localCredentialRequest(r) || m.canWrite(r)
 	}
 	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) {
+		canWrite := m.auth.lookupSession(w, r) == oidcAdmin
 		roots := m.names
 		if !canRead(r) || roots == nil {
 			roots = []string{}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"roots": roots, "configured": len(m.roots) > 0, "loginEnabled": m.auth != nil && !m.dashboardOIDC, "canWrite": m.canWrite(r),
+			"roots": roots, "configured": len(m.roots) > 0, "loginEnabled": m.auth != nil && !m.dashboardOIDC, "canWrite": canWrite,
 		})
 	})
 	browse := func(handler func(http.ResponseWriter, *http.Request, *os.Root, string), allowed func(*http.Request) bool, message string) http.HandlerFunc {
@@ -137,7 +141,12 @@ func (m *fileManager) registerRoutes(mux *http.ServeMux, passwordProtected bool)
 	mux.HandleFunc("GET /api/files/preview", browse(previewFile, canRead, readMessage))
 	mux.HandleFunc("GET /api/files/download", browse(downloadFile, canRead, readMessage))
 	mux.HandleFunc("PUT /api/files/upload", browse(m.uploadFile, m.canWrite, writeMessage))
-	mux.HandleFunc("PUT /api/files/yaml", browse(m.saveYAML, m.canWrite, writeMessage))
+	mux.HandleFunc("POST /api/files/folder", browse(createFolder, m.canWrite, writeMessage))
+	mux.HandleFunc("PUT /api/files/yaml", browse(m.saveText, m.canWrite, writeMessage))
+	mux.HandleFunc("POST /api/files/yaml/validate", browse(validateText, m.canWrite, writeMessage))
+	mux.HandleFunc("PUT /api/files/edit", browse(m.saveText, m.canWrite, writeMessage))
+	mux.HandleFunc("POST /api/files/validate", browse(validateText, m.canWrite, writeMessage))
+	mux.HandleFunc("GET /api/files/versions", browse(m.fileVersions, m.canWrite, writeMessage))
 	if m.auth != nil && !m.dashboardOIDC {
 		mux.HandleFunc("GET /api/files/login", func(w http.ResponseWriter, r *http.Request) {
 			m.auth.login(w, r, "/files")
@@ -197,6 +206,27 @@ func fileError(w http.ResponseWriter, err error) {
 	}
 }
 
+func createFolder(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
+	if relative == "." || strings.TrimSpace(path.Base(relative)) == "" {
+		writeError(w, http.StatusBadRequest, "Enter a folder name")
+		return
+	}
+	parent, err := fileInfo(root, path.Dir(relative))
+	if err != nil || !parent.IsDir() {
+		fileError(w, cmp.Or(err, errUnsupportedFile))
+		return
+	}
+	if err := root.Mkdir(filepath.FromSlash(relative), 0755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			writeError(w, http.StatusConflict, "A file or folder already has this name")
+			return
+		}
+		fileError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]bool{"created": true})
+}
+
 func listFiles(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
 	info, err := fileInfo(root, relative)
 	if err != nil || !info.IsDir() {
@@ -253,11 +283,6 @@ func fileVersion(root *os.Root, relative string, info os.FileInfo, digest []byte
 		root.Name(), relative, info.ModTime().UnixNano(), info.Mode(), info.Size(), digest)))
 }
 
-func yamlFile(name string) bool {
-	ext := strings.ToLower(path.Ext(name))
-	return ext == ".yml" || ext == ".yaml"
-}
-
 func previewFile(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
 	file, info, err := openRegularFile(root, relative)
 	if err != nil {
@@ -282,14 +307,15 @@ func previewFile(w http.ResponseWriter, r *http.Request, root *os.Root, relative
 		writeError(w, http.StatusUnsupportedMediaType, "Preview is available for UTF-8 text files")
 		return
 	}
-	editable := !truncated && yamlFile(relative)
+	format := editorFormat(relative)
+	editable := !truncated && format != "" && format != "log"
 	var version string
 	if editable {
 		digest := sha256.Sum256(content)
 		version = fileVersion(root, relative, info, digest[:])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"text": string(content), "truncated": truncated, "editable": editable, "version": version,
+		"text": string(content), "truncated": truncated, "editable": editable, "version": version, "format": format,
 	})
 }
 
@@ -317,41 +343,18 @@ func (m *fileManager) uploadFile(w http.ResponseWriter, r *http.Request, root *o
 	m.replaceFile(w, r, root, relative, http.MaxBytesReader(w, r.Body, fileUploadLimit), false)
 }
 
-func (m *fileManager) saveYAML(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
-	if !yamlFile(relative) {
-		writeError(w, http.StatusBadRequest, "Choose a .yml or .yaml file")
-		return
-	}
-	if r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
-		writeError(w, http.StatusUnsupportedMediaType, "Expected UTF-8 YAML text")
-		return
-	}
-	if r.Header.Get("If-Match") == "" {
-		writeError(w, http.StatusPreconditionRequired, "Open the YAML file before saving it")
-		return
-	}
-	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, filePreviewLimit))
-	if err != nil {
-		writeFileBodyError(w, err)
-		return
-	}
-	if !utf8.Valid(content) {
-		writeError(w, http.StatusBadRequest, "YAML must use UTF-8 text")
-		return
-	}
-	decoder := yaml.NewDecoder(strings.NewReader(string(content)))
+func yamlSyntaxError(text string) error {
+	decoder := yaml.NewDecoder(strings.NewReader(text))
 	for {
 		var document yaml.Node
 		err := decoder.Decode(&document)
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
+			return err
 		}
 	}
-	m.replaceFile(w, r, root, relative, strings.NewReader(string(content)), true)
 }
 
 func writeFileBodyError(w http.ResponseWriter, err error) {
@@ -420,7 +423,12 @@ func (m *fileManager) replaceFile(w http.ResponseWriter, r *http.Request, root *
 		}
 	} else if err == nil {
 		hash := sha256.New()
-		_, err = io.Copy(hash, current)
+		var original bytes.Buffer
+		if editing {
+			_, err = io.Copy(io.MultiWriter(hash, &original), io.LimitReader(current, filePreviewLimit+1))
+		} else {
+			_, err = io.Copy(hash, current)
+		}
 		_ = current.Close()
 		if err != nil {
 			fileError(w, err)
@@ -432,7 +440,7 @@ func (m *fileManager) replaceFile(w http.ResponseWriter, r *http.Request, root *
 			writeError(w, http.StatusConflict, "The destination changed during the operation. Reopen it before trying again.")
 			return
 		}
-		if expected != "\""+version+"\"" {
+		if expected != "\""+version+"\"" || original.Len() > filePreviewLimit {
 			if editing {
 				writeError(w, http.StatusConflict, "The file changed on disk. Reopen it before saving.")
 			} else {
@@ -445,6 +453,18 @@ func (m *fileManager) replaceFile(w http.ResponseWriter, r *http.Request, root *
 			return
 		}
 		err = prepare(info.Mode().Perm())
+		if err == nil && editing {
+			err = m.backupText(r.Context(), root.Name(), relative, original.Bytes())
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "Could not back up this file. Save canceled.")
+				return
+			}
+			latest, err = fileInfo(root, relative)
+			if err != nil || !os.SameFile(info, latest) || info.ModTime() != latest.ModTime() || info.Size() != latest.Size() || info.Mode() != latest.Mode() {
+				writeError(w, http.StatusConflict, "The file changed during backup. Reload it before saving.")
+				return
+			}
+		}
 		if err == nil {
 			err = root.Rename(temporary, local)
 		}

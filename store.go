@@ -26,6 +26,14 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		url TEXT NOT NULL,
 		PRIMARY KEY (server_path, plugin_key)
 	);
+	CREATE TABLE IF NOT EXISTS file_versions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		root TEXT NOT NULL,
+		path TEXT NOT NULL,
+		saved TEXT NOT NULL,
+		content BLOB NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS versions_by_file ON file_versions(root, path, id);
 	CREATE TABLE IF NOT EXISTS provider_credentials (
 		provider TEXT PRIMARY KEY,
 		secret BLOB NOT NULL

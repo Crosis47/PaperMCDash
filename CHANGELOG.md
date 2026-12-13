@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Keep dashboard and file admin sessions active across OIDC token expiry and browser restarts. Use **Sign out** to end a session.
+
 ## [0.1.0-beta] - 2026-12-13
 
 ### Added

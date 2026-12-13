@@ -20,6 +20,7 @@ import (
 const consoleTailBytes = 64 << 10
 
 type paperConsole struct {
+	terminalSocket    string
 	logPath           string
 	address           string
 	password          string
@@ -92,6 +93,9 @@ func (console *paperConsole) commandCompletions(authenticated bool) http.Handler
 }
 
 func (console *paperConsole) validate(authenticated bool) error {
+	if console.terminalSocket != "" && !authenticated {
+		return errors.New("configure dashboard OIDC or set PPU_PASSWORD to enable the native terminal")
+	}
 	if console.address == "" && console.password == "" {
 		return nil
 	}
@@ -113,10 +117,12 @@ func (console *paperConsole) readLog(authenticated bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		result := struct {
 			LogConfigured   bool   `json:"logConfigured"`
+			TerminalEnabled bool   `json:"terminalEnabled,omitempty"`
 			CommandsEnabled bool   `json:"commandsEnabled"`
 			Output          string `json:"output"`
 			Notice          string `json:"notice,omitempty"`
 		}{LogConfigured: console.logPath != "", CommandsEnabled: authenticated && console.address != ""}
+		result.TerminalEnabled = authenticated && console.terminalSocket != ""
 		if result.LogConfigured {
 			if !authenticated && !localCredentialRequest(r) {
 				writeError(w, http.StatusForbidden, "Console logs require a local connection or a dashboard password")

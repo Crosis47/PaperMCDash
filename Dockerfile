@@ -1,3 +1,12 @@
+FROM golang:1.26-alpine AS bridge-build
+WORKDIR /src
+COPY go.mod ./
+COPY cmd/paper-terminal/ ./cmd/paper-terminal/
+RUN CGO_ENABLED=0 go build -trimpath -o /out/paper-terminal ./cmd/paper-terminal
+
+FROM scratch AS terminal-bridge
+COPY --from=bridge-build /out/paper-terminal /paper-terminal
+
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./

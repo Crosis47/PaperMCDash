@@ -3,7 +3,11 @@ module github.com/Crosis47/PaperMCDash
 go 1.26.0
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/coreos/go-oidc/v3 v3.22.0
+	github.com/gurkankaymak/hocon v1.5.0
+	github.com/pelletier/go-toml/v2 v2.4.3
+	github.com/tidwall/jsonc v0.3.4
 	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.53.0

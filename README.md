@@ -101,9 +101,54 @@ Branding is loaded at startup. Recreate the container after changing its environ
 
 Configure at least one group or subject. Group names and subject IDs are case-sensitive. Admin membership takes priority when both roles match. Viewers can browse inventory, sources, and available updates. Admins can also run scans, change sources and credentials, manage updates, access the console and RCON when configured, and browse or change configured server files.
 
-Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To migrate file admins, register the new callback and map the intended dashboard admins using `PPU_OIDC_ADMIN_GROUPS` or `PPU_OIDC_ADMIN_SUBJECTS`. Membership is evaluated at sign-in. Dashboard sessions expire at ID-token expiry or after eight hours, whichever comes first, and a dashboard restart clears them. **Sign out** ends the dashboard session. Authentik may use its existing SSO session on the next sign-in.
+Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To migrate file admins, register the new callback and map the intended dashboard admins using `PPU_OIDC_ADMIN_GROUPS` or `PPU_OIDC_ADMIN_SUBJECTS`. PaperMCDash checks the ID token and group membership at sign-in. Your role stays active until you sign out or the dashboard restarts. The browser keeps a cookie for one year and PaperMCDash renews it during use. Clearing cookies requires a fresh sign-in. Authentik may use its existing SSO session on the next sign-in.
 
 ## Server console
+
+### Native terminal with tmux on Linux
+
+Use this mode when Paper runs in tmux on the dashboard's Linux host. The dashboard streams the actual pane through a local bridge and xterm.js 6.0.0. Tab, arrow keys and line editing go to Paper. The browser shares the input line with SSH users. Closing the page detaches its control client. Reopening restores the visible screen and up to 1,000 lines of history. A pane resize or connection loss triggers a fresh snapshot on reconnect.
+
+1. In your Paper startup script, use `exec java` in place of `java` on the final launch line, keeping your JVM options and JAR name. If you start from a shell in tmux, run the script with `exec ./start.sh` too. Apply this at the next scheduled server restart. The pane's original PID must belong to Java so the pane closes when Paper stops. Leave tmux's `destroy-unattached`, `exit-unattached` and `synchronize-panes` off. Exit copy mode before connecting.
+
+2. As the account that owns tmux, identify the session, window and pane. The bridge uses the default tmux socket. The example service targets `=paper:0.0` (exact session name, window 0, pane 0).
+
+   ```sh
+   tmux list-panes -a -F '#{session_name}:#{window_index}.#{pane_index} #{pane_pid} #{pane_current_command}'
+   ```
+
+3. From this checkout on the host, build and install the bridge. Edit the service's `User`, `Group` and `-target` to match your server before starting it. Use the account that owns the tmux session and a group whose members can be trusted with console access.
+
+   ```sh
+   docker build --target terminal-bridge --output type=local,dest=./dist .
+   sudo install -m 0755 dist/paper-terminal /usr/local/bin/paper-terminal
+   sudo install -m 0644 cmd/paper-terminal/paper-terminal.service /etc/systemd/system/
+   sudoedit /etc/systemd/system/paper-terminal.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now paper-terminal
+   stat -c %g /run/paper-terminal/console.sock
+   ```
+
+4. Set `TERMINAL_GID` in Compose's `.env` to the number from `stat`. Configure dashboard OIDC with admin access or set `PPU_PASSWORD`. In your existing Compose service enable the following entries, merging them with your existing settings. Build the dashboard from this checkout for native terminal support.
+
+   ```yaml
+   services:
+     dashboard:
+       build:
+         context: .
+       group_add:
+         - "${TERMINAL_GID}"
+       environment:
+         PPU_TERMINAL_SOCKET: /paper-terminal/console.sock
+       volumes:
+         - "/run/paper-terminal:/paper-terminal:ro"
+   ```
+
+5. Run `docker compose up -d --build dashboard`. For a reverse proxy, enable WebSocket upgrades on `/api/console/terminal` and preserve the external Host header. Use HTTPS for remote access. Sign in as an admin, open **Console** and try typing `lis` followed by Tab and Enter. If the connection retries, check `journalctl -u paper-terminal -n 30` and the socket's group permissions.
+
+Only the bridge directory needs to be shared with Docker. Access to its socket grants interactive console control. The log viewer and RCON are optional and available separately when configured. Update verification still uses `PPU_CONSOLE_LOG`.
+
+### Log viewer and RCON
 
 Open **Console** to view recent Paper log output and, when RCON is configured, send commands. The updater reads the last 64 KiB of the configured log and refreshes every two seconds while the console is open. It opens the file again on each refresh so it can follow Paper's new `latest.log` after a restart.
 
@@ -134,7 +179,9 @@ volumes:
   - ./paper/logs:/paper-logs:ro
 ```
 
-Browse directories and see file sizes and modification times. Download any listed file or preview the first 1 MiB of a UTF-8 text file. The file browser skips symlinks and special files. Dashboard OIDC admins can read and change files in configured roots. With dashboard OIDC disabled, reads require the dashboard password, a direct local connection, or a file admin session.
+Use the arrows in the folder pane to expand directories while keeping the current folder open. **Search this folder** filters file and folder names in the current directory. Sort the details list by name, date modified, type, or size. Select a file to preview or download it. Double-click or press Enter to open a file or folder. Admins can use **New folder** to create a directory in the current folder.
+
+Text previews show up to 1 MiB of UTF-8 text. The file browser skips symlinks and special files. Dashboard OIDC admins can read and change files in configured roots. With dashboard OIDC disabled, reads require the dashboard password, a direct local connection, or a file admin session.
 
 For file-only sign-in on a deployment without dashboard OIDC, register a confidential OpenID Connect web client that supports authorization code flow with S256 PKCE. Register the exact callback URL with the provider and set these environment variables.
 
@@ -146,9 +193,27 @@ For file-only sign-in on a deployment without dashboard OIDC, register a confide
 | `PPU_FILE_OIDC_REDIRECT_URL` | Public callback URL, such as `https://paper.example.com/api/files/callback` |
 | `PPU_FILE_OIDC_ADMIN_SUBJECTS` | Comma-separated `sub` claim values for file admins |
 
-The dashboard discovers the provider at startup. Sign-in applies to the Files page. Sessions expire when the ID token expires or after eight hours, whichever comes first.
+The dashboard discovers the provider at startup. File-only sessions use the same cookie lifetime as dashboard sessions. Use **Sign out** on the Files page to end the session.
 
-Uploads accept up to 64 MiB. The dashboard displays the destination before replacing a file and asks again if its contents or metadata changed while the confirmation was open. Open a `.yml` or `.yaml` file of up to 1 MiB to edit it. The editor validates YAML and saves the submitted text, including comments and indentation. Reload the file if it changed on disk before saving.
+Uploads accept up to 64 MiB. The dashboard displays the destination before replacing a file and asks again if its contents or metadata changed while the confirmation was open.
+
+### Editing and restoring files
+
+Open a UTF-8 file of up to 1 MiB. The language selector starts with the filename extension. Choose another language for files with ambiguous extensions such as `.conf`. The choice applies to highlighting and validation for the current editing session.
+
+| Extensions | Editor behavior |
+| --- | --- |
+| `.yml`, `.yaml`, `.json`, `.mcmeta`, `.jsonc`, `.toml`, `.xml` | Live syntax checks and validation on save. Minecraft metadata uses JSON. JSONC accepts comments and trailing commas. |
+| `.ini`, `.properties` | INI checks section headers and key/value assignments. Java Properties permits bare keys and checks Unicode escapes. |
+| `.conf`, `.hocon` | HOCON syntax checks skip standalone include directives and leave substitutions unresolved. |
+| `.md`, `.markdown`, `.txt` | Markdown highlighting or plain text editing without syntax checks. |
+| `.log` | Read-only preview with severity colors. |
+
+Use **Ctrl+F** to search and replace, including regular expressions. **Full screen** enlarges the editor. **Review changes** compares the open version and the draft side by side. Press **Ctrl+S** or **Save** to write the draft. If another process changed the file, copy any edits you need before reloading it.
+
+Before each editor save, the dashboard stores the previous contents in its private SQLite database. It keeps the latest 20 backups per root path and filename. **Restore backup** loads a version for comparison. Saving it backs up the current file first. Upload replacements use the separate upload confirmation flow.
+
+The bundled editor works offline. To rebuild it after changing its source, run `npm ci` and `npm run build` in `tools/yaml-editor`, then rebuild the Go application.
 
 Give the dashboard user write access to the containing directory, and make sure the Paper user can read uploaded or replaced files. New uploads use mode `0644` on Unix and require hard-link support on the writable filesystem. A separate process writing to the destination can still race the final filesystem replacement.
 
@@ -241,6 +306,7 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 | `-interval` | | `30m`, or `0` to disable periodic scans |
 | `-offline` | | Off |
 | `-console-log` | `PPU_CONSOLE_LOG` | Console log viewing disabled |
+| | `PPU_TERMINAL_SOCKET` | Native tmux terminal disabled |
 | `-update-dir` | `PPU_UPDATE_DIR` | `update` under the configured plugins directory |
 | | `PPU_RCON_ADDRESS` | RCON commands disabled |
 | | `PPU_RCON_PASSWORD` | Required when configuring RCON |

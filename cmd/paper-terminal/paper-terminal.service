@@ -1,0 +1,18 @@
+[Unit]
+Description=PaperMCDash tmux console bridge
+
+[Service]
+User=minecraft
+Group=minecraft
+RuntimeDirectory=paper-terminal
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0007
+ExecStart=/usr/local/bin/paper-terminal -target =paper:0.0 -socket /run/paper-terminal/console.sock
+ExecStopPost=/usr/bin/rm -f /run/paper-terminal/console.sock
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

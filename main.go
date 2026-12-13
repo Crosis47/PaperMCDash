@@ -80,6 +80,7 @@ func run() error {
 	flag.Parse()
 	password := os.Getenv("PPU_PASSWORD")
 	console := &paperConsole{logPath: *consoleLog, address: os.Getenv("PPU_RCON_ADDRESS"), password: os.Getenv("PPU_RCON_PASSWORD")}
+	console.terminalSocket = os.Getenv("PPU_TERMINAL_SOCKET")
 	if *directory == "" {
 		return errors.New("set -plugins or PPU_PLUGINS to the Paper plugins directory")
 	}
@@ -119,6 +120,7 @@ func run() error {
 		return err
 	}
 	defer db.Close()
+	files.db = db
 	delivery, err := newUpdateDelivery(db, pluginsPath, *data, *updateDir, *consoleLog, password != "")
 	if err != nil {
 		return err
@@ -281,7 +283,7 @@ func (app *dashboard) routes(password string) http.Handler {
 	assets, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(assets)
 	api := http.NewServeMux()
-	for _, route := range []string{"GET /styles.css", "GET /appearance.js", "GET /console.js", "GET /files.js", "GET /app.js", "GET /icon.png"} {
+	for _, route := range []string{"GET /styles.css", "GET /appearance.js", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
 		api.Handle(route, static)
 	}
 	app.branding.registerRoutes(api, app.oidc)
@@ -310,6 +312,10 @@ func (app *dashboard) routes(password string) http.Handler {
 		app.registerDeliveryRoutes(api)
 	}
 	if app.console != nil {
+		api.HandleFunc("GET /api/console/terminal", app.terminal(authenticated))
+		for _, route := range []string{"GET /terminal.js", "GET /xterm.js", "GET /xterm.css", "GET /xterm.LICENSE.txt"} {
+			api.Handle(route, static)
+		}
 		api.HandleFunc("GET /api/console", app.console.readLog(authenticated))
 		api.HandleFunc("GET /api/console/completions", app.console.commandCompletions(authenticated))
 		api.HandleFunc("POST /api/console/command", app.console.command(authenticated))
@@ -325,6 +331,10 @@ func (app *dashboard) routes(password string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		if r.URL.Path == "/console" && app.console != nil && app.console.terminalSocket != "" {
+			// xterm's DOM renderer creates stylesheets for terminal cell metrics and colors.
+			w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; style-src-elem 'self' 'unsafe-inline'")
+		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if app.oidc != nil {
 			if !app.oidc.authorize(w, r) {

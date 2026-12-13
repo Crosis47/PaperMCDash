@@ -53,6 +53,8 @@ func TestConsoleRequiresAuthenticationForRemoteLogsAndCommands(t *testing.T) {
 		{"remote command before signing in", "POST", "/api/console/command", "secret", false, false, http.StatusUnauthorized},
 		{"local suggestions without password", "GET", "/api/console/completions", "", true, false, http.StatusForbidden},
 		{"remote suggestions before signing in", "GET", "/api/console/completions", "secret", false, false, http.StatusUnauthorized},
+		{"terminal before signing in", "GET", "/api/console/terminal", "secret", false, false, http.StatusUnauthorized},
+		{"unconfigured terminal", "GET", "/api/console/terminal", "secret", false, true, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, "http://127.0.0.1"+tc.path, nil)
@@ -68,6 +70,28 @@ func TestConsoleRequiresAuthenticationForRemoteLogsAndCommands(t *testing.T) {
 				t.Fatalf("got HTTP %d, want %d", rec.Code, tc.want)
 			}
 		})
+	}
+}
+
+func TestTerminalRequiresAuthenticationAndOrigin(t *testing.T) {
+	console := &paperConsole{terminalSocket: "/run/paper-terminal/console.sock"}
+	if console.validate(false) == nil {
+		t.Fatal("unauthenticated native terminal accepted")
+	}
+	app := &dashboard{console: console}
+	for _, origin := range []string{"", "https://other.example"} {
+		req := httptest.NewRequest("GET", "https://dashboard.example/api/console/terminal", nil)
+		req.SetBasicAuth("admin", "secret")
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Sec-WebSocket-Version", "13")
+		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		rec := httptest.NewRecorder()
+		app.routes("secret").ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("origin %q returned %d", origin, rec.Code)
+		}
 	}
 }
 

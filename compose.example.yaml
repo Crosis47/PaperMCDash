@@ -3,6 +3,9 @@ services:
     build:
       context: "https://github.com/Crosis47/PaperMCDash.git#v0.1.0-beta"
     restart: unless-stopped
+    # Native terminal only. Use the numeric group of the host bridge socket.
+    # group_add:
+    #   - "${TERMINAL_GID}"
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
     environment:
@@ -22,6 +25,7 @@ services:
       PPU_RCON_PASSWORD: "${PPU_RCON_PASSWORD:-}"
       # Enable these together with their corresponding mounts below.
       # PPU_CONSOLE_LOG: /paper-logs/latest.log
+      # PPU_TERMINAL_SOCKET: /paper-terminal/console.sock
       # PPU_UPDATE_DIR: /paper-update
       # PPU_FILE_ROOTS: '{"Plugins":"/plugins"}'
     volumes:
@@ -34,6 +38,7 @@ services:
           create_host_path: false
       # Optional console and update queue. Create plugins/update first.
       # - "${PAPER_DIR}/logs:/paper-logs:ro"
+      # - "/run/paper-terminal:/paper-terminal:ro"
       # - "${PAPER_DIR}/plugins/update:/paper-update:rw"
 
 volumes:

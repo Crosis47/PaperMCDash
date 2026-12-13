@@ -102,7 +102,7 @@ func (auth *oidcAuth) authorize(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	api := r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/")
-	switch auth.sessionRole(r) {
+	switch auth.lookupSession(w, r) {
 	case oidcAdmin:
 		return true
 	case oidcViewer:

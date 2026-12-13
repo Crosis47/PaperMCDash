@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	fileSessionCookie = "ppu_file_session"
-	fileLoginCookie   = "ppu_file_login"
-	fileCallbackPath  = "/api/files/callback"
+	fileSessionCookie     = "ppu_file_session"
+	fileLoginCookie       = "ppu_file_login"
+	fileCallbackPath      = "/api/files/callback"
+	sessionCookieLifetime = 365 * 24 * time.Hour
 )
 
 type fileLogin struct {
@@ -37,8 +38,8 @@ const (
 )
 
 type oidcSession struct {
-	role    oidcRole
-	expires time.Time
+	role      oidcRole
+	renewedAt time.Time
 }
 
 type oidcConfig struct {
@@ -141,6 +142,10 @@ func (a *oidcAuth) cookie(w http.ResponseWriter, name, value string, maxAge int)
 }
 
 func (a *oidcAuth) sessionRole(r *http.Request) oidcRole {
+	return a.lookupSession(nil, r)
+}
+
+func (a *oidcAuth) lookupSession(w http.ResponseWriter, r *http.Request) oidcRole {
 	if a == nil {
 		return 0
 	}
@@ -150,11 +155,17 @@ func (a *oidcAuth) sessionRole(r *http.Request) oidcRole {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	session := a.sessions[cookie.Value]
-	if time.Now().Before(session.expires) {
-		return session.role
+	session, ok := a.sessions[cookie.Value]
+	if !ok || time.Since(session.renewedAt) >= sessionCookieLifetime {
+		return 0
 	}
-	return 0
+	// Renew the browser cookie at most once a day, even with frequent polling.
+	if w != nil && time.Since(session.renewedAt) >= 24*time.Hour {
+		session.renewedAt = time.Now()
+		a.sessions[cookie.Value] = session
+		a.cookie(w, a.config.sessionCookie, cookie.Value, int(sessionCookieLifetime/time.Second))
+	}
+	return session.role
 }
 
 func (a *oidcAuth) login(w http.ResponseWriter, r *http.Request, destination string) {
@@ -219,19 +230,21 @@ func (a *oidcAuth) createSession(w http.ResponseWriter, r *http.Request) string 
 		return ""
 	}
 	now := time.Now()
-	expires := min(id.Expiry.Unix(), now.Add(8*time.Hour).Unix())
-	if expires <= now.Unix() {
+	if !now.Before(id.Expiry) {
 		return ""
 	}
 	session := rand.Text()
 	a.mu.Lock()
-	maps.DeleteFunc(a.sessions, func(_ string, session oidcSession) bool { return !now.Before(session.expires) })
+	// Discard abandoned sessions once their browser cookies have aged out.
+	maps.DeleteFunc(a.sessions, func(_ string, session oidcSession) bool {
+		return now.Sub(session.renewedAt) >= sessionCookieLifetime
+	})
 	if old, err := r.Cookie(a.config.sessionCookie); err == nil {
 		delete(a.sessions, old.Value)
 	}
-	a.sessions[session] = oidcSession{role: role, expires: time.Unix(expires, 0)}
+	a.sessions[session] = oidcSession{role: role, renewedAt: now}
 	a.mu.Unlock()
-	a.cookie(w, a.config.sessionCookie, session, int(expires-now.Unix()))
+	a.cookie(w, a.config.sessionCookie, session, int(sessionCookieLifetime/time.Second))
 	return attempt.destination
 }
 

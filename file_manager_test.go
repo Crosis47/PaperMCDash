@@ -41,9 +41,13 @@ func TestFileManagerRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(manager.close)
+	manager.db, err = openStore(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { manager.db.Close() })
 	manager.auth = &oidcAuth{config: oidcConfig{sessionCookie: fileSessionCookie}, sessions: map[string]oidcSession{
-		"admin":   {role: oidcAdmin, expires: time.Now().Add(time.Hour)},
-		"expired": {role: oidcAdmin, expires: time.Now().Add(-time.Hour)},
+		"admin": {role: oidcAdmin, renewedAt: time.Now().Add(-48 * time.Hour)},
 	}}
 	handler := (&dashboard{files: manager}).routes("")
 	send := func(method, action, name, session, body, contentType, version string, remote bool) *httptest.ResponseRecorder {
@@ -113,14 +117,21 @@ func TestFileManagerRoutes(t *testing.T) {
 			check(send("GET", action, "linked/outside.yml", "admin", "", "", "", false), 400, "")
 		}
 		check(send("PUT", "upload", "linked/outside.yml", "admin", "updated", binary, "", false), 400, "")
+		check(send("POST", "folder", "linked/new", "admin", "", "", "", false), 400, "")
 	} else {
 		t.Logf("Could not create a symlink on this host: %v", symlinkErr)
 	}
 
-	for _, session := range []string{"", "expired", "not-an-admin"} {
+	for _, session := range []string{"", "not-an-admin"} {
+		check(send("POST", "folder", "new", session, "", "", "", false), 403, "Sign in")
 		check(send("PUT", "upload", "new.txt", session, "new", binary, "", false), 403, "Sign in")
 		check(send("PUT", "yaml", "paper.yml", session, original, yaml, "version", false), 403, "Sign in")
 	}
+	check(send("POST", "folder", "world/region", "admin", "", "", "", false), 201, "created")
+	check(send("GET", "list", "world/region", "admin", "", "", "", false), 200, "[]")
+	check(send("POST", "folder", "world/region", "admin", "", "", "", false), 409, "already")
+	check(send("POST", "folder", "paper.yml", "admin", "", "", "", false), 409, "already")
+	check(send("POST", "folder", "../new", "admin", "", "", "", false), 400, "Invalid")
 	check(send("PUT", "upload", "world/new.txt", "admin", "fresh contents", binary, "", false), 200, "")
 	contents("world/new.txt", "fresh contents")
 
@@ -136,11 +147,29 @@ func TestFileManagerRoutes(t *testing.T) {
 
 	opened := send("GET", "preview", "paper.yml", "admin", "", "", "", false)
 	check(opened, 200, `"editable":true`)
+	check(send("POST", "yaml/validate", "paper.yml", "", original, yaml, "", false), 403, "Sign in")
+	check(send("POST", "yaml/validate", "paper.yml", "admin", "feature: [", yaml, "", false), 200, `"valid":false`)
+	check(send("POST", "yaml/validate", "paper.yml", "admin", "feature: changed", yaml, "", false), 200, `"valid":true`)
+	contents("paper.yml", original)
 	check(send("PUT", "yaml", "paper.yml", "admin", "root:\n  first: 1\n x: 2", yaml, version(opened), false), 422, "line ")
 	contents("paper.yml", original)
 	revised := strings.Replace(original, "true", "false", 1)
 	saved := send("PUT", "yaml", "paper.yml", "admin", revised, yaml, version(opened), false)
 	check(saved, 200, "")
+	check(send("GET", "versions", "paper.yml", "", "", "", "", false), 403, "Sign in")
+	check(send("GET", "versions", "paper.yml", "admin", "", "", "", false), 200, `"id":1`)
+	var backup string
+	if err := manager.db.QueryRow("SELECT content FROM file_versions WHERE id=1").Scan(&backup); err != nil || backup != original {
+		t.Fatalf("backup %q: %v", backup, err)
+	}
+	write(filepath.Join(folder, "latest.log"), "log")
+	check(send("PUT", "edit", "latest.log", "admin", "change", yaml, "x", false), 400, "editable")
+	write(filepath.Join(folder, "server.ini"), "[server]\nport=2000")
+	ini := send("GET", "preview", "server.ini", "admin", "", "", "", false)
+	check(ini, 200, `"format":"ini"`)
+	check(send("PUT", "edit", "server.ini", "admin", "[bad", yaml, version(ini), false), 422, "line 1")
+	check(send("PUT", "edit", "server.ini", "admin", "[server]\nport=3000", yaml, version(ini), false), 200, "version")
+	contents("server.ini", "[server]\nport=3000")
 	contents("paper.yml", revised)
 	check(send("PUT", "yaml", "paper.yml", "admin", original, yaml, version(saved), false), 200, "")
 	contents("paper.yml", original)
@@ -158,5 +187,48 @@ func TestFileManagerRoutes(t *testing.T) {
 				t.Fatalf("temporary upload left on disk: %s", entry.Name())
 			}
 		}
+	}
+}
+
+func TestEditorRetention(t *testing.T) {
+	db, err := openStore(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	manager := fileManager{db: db}
+	for i := range 23 {
+		for range 2 {
+			if err := manager.backupText(t.Context(), "root", "config.ini", []byte(strings.Repeat("x", i))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var count, shortest, longest int
+	err = db.QueryRow("SELECT COUNT(*), MIN(length(content)), MAX(length(content)) FROM file_versions").Scan(&count, &shortest, &longest)
+	if err != nil || count != 20 || shortest != 3 || longest != 22 {
+		t.Fatalf("retained %d versions, lengths %d to %d: %v", count, shortest, longest, err)
+	}
+}
+
+func TestEditorSyntax(t *testing.T) {
+	for _, test := range []struct{ format, valid, invalid string }{
+		{"json", `{"x":1}`, `{"x":1,}`},
+		{"jsonc", "// notes\n{\"a\":1,}", "/* incomplete"},
+		{"toml", "[server]\nport = 25565", "[broken"},
+		{"ini", "; config\n[server]\nport=25565", "[broken"},
+		{"xml", "<server/>", "<one/><two/>"},
+		{"hocon", "server { port = 25565 }", "server { port = }"},
+		{"hocon", "include required(file(\"defaults.conf\"))\nport = ${?PORT}", "server {"},
+		{"properties", `key=\u00a7`, `key=\uZZZZ`},
+	} {
+		t.Run(test.format, func(t *testing.T) {
+			if err := syntaxErrorFor(test.format, test.valid); err != nil {
+				t.Error(err)
+			}
+			if err := syntaxErrorFor(test.format, test.invalid); err == nil {
+				t.Errorf("accepted %q", test.invalid)
+			}
+		})
 	}
 }

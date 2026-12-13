@@ -1008,10 +1008,29 @@ $('source-form').addEventListener('submit', async (event) => {
 });
 
 let lastConsoleOutput;
+let consoleRefreshTimer;
+let consoleLoading = false;
 
 async function refreshConsole() {
+  if (consoleLoading) return;
+  consoleLoading = true;
   try {
     const result = await request('/api/console');
+    if (result.terminalEnabled && $('native-terminal').hidden) {
+      $('native-terminal').hidden = false;
+      $('show-console-tools').hidden = !result.logConfigured && !result.commandsEnabled;
+      $('show-console-tools').textContent = [result.logConfigured && 'Server log', result.commandsEnabled && 'RCON'].filter(Boolean).join(' & ');
+      import('/terminal.js').then(module => module.startTerminal()).catch(() => {
+        $('terminal-status').textContent = 'Could not load the terminal. Refresh the page to retry.';
+        $('terminal-toggle').hidden = true;
+      });
+    }
+    if (result.terminalEnabled && $('show-console-tools').getAttribute('aria-expanded') === 'false') {
+      $('console-log').hidden = true;
+      $('console-controls').hidden = true;
+      return;
+    }
+    $('console-log').hidden = result.terminalEnabled && !result.logConfigured;
     const output = $('console-output');
     const status = result.logConfigured
       ? result.notice || 'Following the Paper log'
@@ -1019,6 +1038,10 @@ async function refreshConsole() {
     if ($('console-status').textContent !== status) $('console-status').textContent = status;
     $('follow-console').hidden = !result.logConfigured;
     $('console-controls').hidden = !result.commandsEnabled;
+    if (result.terminalEnabled) {
+      $('command-heading').textContent = 'RCON commands';
+      if (!result.logConfigured) return;
+    }
     const wasHidden = output.hidden;
     const following = $('console-follow').checked;
     output.hidden = !result.logConfigured;
@@ -1035,9 +1058,25 @@ async function refreshConsole() {
     $('console-output').hidden = true;
     $('follow-console').hidden = true;
     $('console-controls').hidden = true;
+  } finally {
+    consoleLoading = false;
   }
-  setTimeout(refreshConsole, 2000);
+  if ($('native-terminal').hidden || $('show-console-tools').getAttribute('aria-expanded') === 'true') {
+    consoleRefreshTimer = setTimeout(refreshConsole, 2000);
+  }
 }
+
+$('show-console-tools').addEventListener('click', event => {
+  const button = event.currentTarget;
+  const expand = button.getAttribute('aria-expanded') === 'false';
+  button.setAttribute('aria-expanded', String(expand));
+  clearTimeout(consoleRefreshTimer);
+  if (expand) refreshConsole();
+  else {
+    $('console-log').hidden = true;
+    $('console-controls').hidden = true;
+  }
+});
 
 $('console-follow').addEventListener('change', () => {
   const output = $('console-output');
