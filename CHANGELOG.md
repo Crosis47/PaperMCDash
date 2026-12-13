@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.5] - 2026-12-13
+
 ### Added
 
 - Open **Console → Log history** to browse dated Paper logs, including compressed `.log.gz` archives, even while the server is stopped. Filter by date or filename and page through large logs with console colors and warning highlights.
@@ -61,7 +63,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.4...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.5...HEAD
+[0.2.0-beta.5]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.4...v0.2.0-beta.5
 [0.2.0-beta.4]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.3...v0.2.0-beta.4
 [0.2.0-beta.3]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.2...v0.2.0-beta.3
 [0.2.0-beta.2]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.1...v0.2.0-beta.2
