@@ -135,6 +135,43 @@ function setupLogHistory() {
   let positions = [];
   let pageIndex = 0;
   let pending;
+  const ranges = new Map();
+  const visible = new Set();
+  let scanning;
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && entry.target.isConnected) visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    loadRanges();
+  }, { root: files });
+
+  // Scan one visible rotation at a time, independently of the log viewer.
+  async function loadRanges() {
+    if (scanning || !dialog.open) return;
+    const controller = new AbortController();
+    scanning = controller;
+    for (const button of visible) {
+      const name = button.dataset.name;
+      let label = ranges.get(name);
+      if (!label) {
+        label = 'Time unavailable';
+        try {
+          const url = '/api/console/logs/' + encodeURIComponent(name) + '?range=1';
+          const { start, end } = await request(url, { signal: controller.signal });
+          if (start) label = start + ' – ' + end + (end < start ? ' (+1 day)' : '');
+        } catch {
+          // Keep unreadable or untimed logs selectable.
+        }
+        if (controller.signal.aborted) return;
+        ranges.set(name, label);
+      }
+      button.querySelector('small').textContent = label;
+      observer.unobserve(button);
+      visible.delete(button);
+    }
+    scanning = null;
+  }
 
   function resetViewer() {
     pending?.abort();
@@ -173,7 +210,7 @@ function setupLogHistory() {
     selected = name;
     $('history-file').textContent = name;
     for (const button of files.children) {
-      button.setAttribute('aria-current', String(button.textContent === name));
+      button.setAttribute('aria-current', String(button.dataset.name === name));
     }
     positions = [0];
     loadPage(0);
@@ -182,8 +219,13 @@ function setupLogHistory() {
   function showFiles() {
     const query = filter.value.trim().toLowerCase();
     const matches = archives.filter(name => name.includes(query));
+    observer.disconnect();
+    visible.clear();
     files.replaceChildren(...matches.map(name => {
       const button = element('button', name);
+      button.dataset.name = name;
+      button.append(element('small', ranges.get(name) || 'Reading times…'));
+      if (!ranges.has(name)) observer.observe(button);
       button.type = 'button';
       button.setAttribute('aria-current', String(name === selected));
       button.addEventListener('click', () => selectFile(name));
@@ -223,7 +265,14 @@ function setupLogHistory() {
   filter.addEventListener('input', showFiles);
   $('history-prev').addEventListener('click', () => loadPage(pageIndex - 1));
   $('history-next').addEventListener('click', () => loadPage(pageIndex + 1));
-  dialog.addEventListener('close', resetViewer);
+  dialog.addEventListener('close', () => {
+    resetViewer();
+    observer.disconnect();
+    visible.clear();
+    scanning?.abort();
+    scanning = null;
+    ranges.clear();
+  });
 }
 
 function setupConsoleCompletions(input, list, load) {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"image"
 	"image/png"
 	"net/http"
@@ -11,6 +13,22 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestAppearanceBeforeStyles(t *testing.T) {
+	handler := (&dashboard{}).routes("")
+	for _, path := range []string{"/", "/updates", "/sources", "/console", "/files"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		head, _, _ := strings.Cut(rec.Body.String(), `<link rel="stylesheet"`)
+		_, inline, _ := strings.Cut(head, "<script>")
+		script, _, closed := strings.Cut(inline, "</script>")
+		hash := sha256.Sum256([]byte(script))
+		if !closed || !strings.Contains(script, "papermcdash.appearance") ||
+			!strings.Contains(rec.Header().Get("Content-Security-Policy"), "'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'") {
+			t.Errorf("%s missing authorized appearance script before styles", path)
+		}
+	}
+}
 
 func TestBrandingRoutes(t *testing.T) {
 	var logo bytes.Buffer

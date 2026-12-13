@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"html/template"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,7 +14,7 @@ import (
 
 const dashboardCallback = "/auth/callback"
 
-var signInPage = template.Must(template.ParseFS(webFiles, "web/login.html"))
+var signInPage = themedPage("login.html")
 
 func loadDashboardAuth(ctx context.Context) (*oidcAuth, error) {
 	config := oidcConfig{
@@ -94,7 +93,7 @@ func (auth *oidcAuth) authorize(w http.ResponseWriter, r *http.Request) bool {
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if read {
 		switch r.URL.Path {
-		case "/auth/sign-in", "/auth/login", dashboardCallback, "/styles.css", "/appearance.js", "/branding.css", "/branding-logo", "/icon.png":
+		case "/auth/sign-in", "/auth/login", dashboardCallback, "/styles.css", "/branding.css", "/branding-logo", "/icon.png":
 			return true
 		}
 	}

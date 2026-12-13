@@ -283,7 +283,7 @@ func (app *dashboard) routes(password string) http.Handler {
 	assets, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(assets)
 	api := http.NewServeMux()
-	for _, route := range []string{"GET /styles.css", "GET /appearance.js", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
+	for _, route := range []string{"GET /styles.css", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
 		api.Handle(route, static)
 	}
 	app.branding.registerRoutes(api, app.oidc)
@@ -336,7 +336,7 @@ func (app *dashboard) routes(password string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+appearancePolicy)
 		if r.URL.Path == "/console" && app.console != nil && app.console.terminalSocket != "" {
 			// xterm uses stylesheets for indexed colors and per-cell style attributes for 24-bit RGB.
 			w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+

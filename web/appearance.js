@@ -12,8 +12,13 @@
   }
   root.dataset.mode = mode;
   root.dataset.scheme = scheme;
+  const colors = document.createElement('meta');
+  colors.name = 'color-scheme';
+  colors.content = mode === 'auto' ? 'light dark' : mode;
+  document.head.append(colors);
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('readystatechange', () => {
+    if (document.readyState !== 'interactive') return;
     const toggle = document.querySelector('.mode-toggle');
     if (!toggle) return;
     const modes = [...toggle.querySelectorAll('input')];
@@ -25,6 +30,7 @@
 
     function applyAppearance() {
       root.dataset.mode = modes.find(input => input.checked).value;
+      colors.content = root.dataset.mode === 'auto' ? 'light dark' : root.dataset.mode;
       root.dataset.scheme = schemes.value;
       try {
         localStorage.setItem(storageKey, JSON.stringify({ mode: root.dataset.mode, scheme: schemes.value }));

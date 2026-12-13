@@ -19,7 +19,7 @@
   --control-hover: color-mix(in srgb, var(--panel) 81%, currentColor);
   --input-bg: color-mix(in srgb, var(--page-bg) 64%, var(--panel));
   --row-bg: color-mix(in srgb, var(--sidebar-bg) 94%, currentColor);
-  --overlay: #070d0bbf;
+  --overlay: rgb(0 0 0 / 55%);
   --accent: var(--scheme-accent, var(--brand-accent, light-dark(#236342, #9be7bc)));
   --accent-fill: var(--scheme-accent, var(--brand-accent-fill, var(--accent)));
   --scheme-button-text: light-dark(#fff, #111418);
@@ -207,10 +207,22 @@ tbody tr:hover { background: var(--row-bg); }
 .badge.issue { background: var(--error-bg); color: var(--error-text); }
 .empty { padding: 32px 18px; text-align: center; color: var(--muted); border-top: 1px solid var(--border); }
 dialog { border: 1px solid var(--strong-border); border-radius: 14px; background: var(--panel); color: inherit; width: min(650px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 22px; }
-dialog::backdrop { background: #070d0bd9; }
+dialog::backdrop { background: var(--overlay, rgb(0 0 0 / 55%)); }
 .dialog-heading { display: flex; gap: 20px; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; }
 .dialog-heading h2 { font-size: 24px; overflow-wrap: anywhere; }
-.close { width: 38px; font-size: 20px; }
+.close { position: relative; width: 38px; height: 38px; padding: 0; flex: none; font-size: 0; }
+.close::before, .close::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.close::after { transform: rotate(-45deg); }
 #detail-body h3, #source-form h3 { margin: 16px 0 8px; font-size: 15px; }
 #detail-body p { overflow-wrap: anywhere; margin-bottom: 8px; }
 .metadata { display: grid; grid-template-columns: minmax(100px, 24%) 1fr; gap: 7px 12px; margin-block: 14px; }
@@ -519,6 +531,7 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 #history-files { overflow: auto; padding: 3px; }
 #history-files button { display: block; width: 100%; text-align: left; background: transparent; border-color: transparent; font-size: 14px; }
 #history-files button:hover { background: var(--control-hover); }
+#history-files small { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 #history-files [aria-current="true"] { background: var(--highlight-bg); border-color: var(--highlight-border); color: var(--accent); }
 #history-output { flex: 1; overflow: auto; margin: 0; padding: 14px; border-radius: 8px; background: var(--page-bg); border: 1px solid var(--border); }
 @media (max-width: 760px) {

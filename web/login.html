@@ -3,9 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <script>{{appearance}}</script>
   <title>Sign in · {{.Name}}</title>
-  <script src="/appearance.js"></script>
   <link rel="stylesheet" href="/styles.css">
   {{if .CustomAccent}}<link rel="stylesheet" href="/branding.css">{{end}}
   <link rel="icon" href="{{if .CustomLogo}}/branding-logo{{else}}/icon.png{{end}}">

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
@@ -22,9 +24,26 @@ import (
 const maxLogoSize = 1 << 20
 
 var (
-	dashboardPage = template.Must(template.ParseFS(webFiles, "web/index.html"))
+	dashboardPage = themedPage("index.html")
 	accentHex     = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
+
+// Apply the saved palette before the browser waits for any external assets.
+// HTML normalizes line endings before checking the inline script's CSP hash.
+var appearanceScript, appearancePolicy = func() (template.JS, string) {
+	source, err := webFiles.ReadFile("web/appearance.js")
+	if err != nil {
+		panic(err)
+	}
+	script := strings.ReplaceAll(string(source), "\r\n", "\n")
+	hash := sha256.Sum256([]byte(script))
+	return template.JS(script), "; script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "'"
+}()
+
+func themedPage(name string) *template.Template {
+	page := template.New(name).Funcs(template.FuncMap{"appearance": func() template.JS { return appearanceScript }})
+	return template.Must(page.ParseFS(webFiles, "web/"+name))
+}
 
 type branding struct {
 	name, stylesheet, logoType string

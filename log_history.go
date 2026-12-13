@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -89,7 +90,17 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 			writeError(w, 409, "Log changed. Refresh the archive list.")
 			return
 		}
-		data, more, err := readArchivePage(r.Context(), file, offset, strings.HasSuffix(name, ".gz"))
+		compressed := strings.HasSuffix(name, ".gz")
+		if r.URL.Query().Get("range") == "1" {
+			span, err := archiveTimes(r.Context(), file, compressed)
+			if err != nil {
+				writeError(w, 422, "Could not read log timestamps.")
+				return
+			}
+			writeJSON(w, 200, span)
+			return
+		}
+		data, more, err := readArchivePage(r.Context(), file, offset, compressed)
 		if err != nil {
 			writeError(w, 422, "Could not read this page. The log may be incomplete or damaged.")
 			return
@@ -99,6 +110,47 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 			More   bool   `json:"more"`
 			Next   int64  `json:"next"`
 		}{string(data), more, offset + int64(len(data))})
+	}
+}
+
+type logTimes struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+var paperTime = regexp.MustCompile(`^\[([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.,][0-9]+)?\]`)
+
+// Stream the entire rotation, keeping only its first and last timestamp.
+func archiveTimes(ctx context.Context, reader io.Reader, compressed bool) (logTimes, error) {
+	var span logTimes
+	if compressed {
+		archive, err := gzip.NewReader(reader)
+		if err != nil {
+			return span, err
+		}
+		defer archive.Close()
+		reader = archive
+	}
+	lines := bufio.NewReader(reader)
+	continuation := false
+	for {
+		if err := ctx.Err(); err != nil {
+			return logTimes{}, err
+		}
+		line, err := lines.ReadSlice('\n')
+		if !continuation && paperTime.Match(line) {
+			span.End = string(line[1:9])
+			if span.Start == "" {
+				span.Start = span.End
+			}
+		}
+		continuation = err == bufio.ErrBufferFull
+		if err == io.EOF {
+			return span, nil
+		}
+		if err != nil && !continuation {
+			return logTimes{}, err
+		}
 	}
 }
 
