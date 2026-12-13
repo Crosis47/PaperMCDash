@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -209,6 +210,8 @@ func fileError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "This file type or path is unavailable")
 	case errors.Is(err, fs.ErrNotExist):
 		writeError(w, http.StatusNotFound, "The file or directory no longer exists")
+	case errors.Is(err, syscall.EROFS):
+		writeError(w, http.StatusForbidden, "This folder is mounted read-only. Mount the destination folder read-write at the path used by Files.")
 	case errors.Is(err, fs.ErrPermission):
 		writeError(w, http.StatusForbidden, "The server denied access to this file or directory")
 	default:
@@ -394,6 +397,10 @@ func (m *fileManager) replaceFile(w http.ResponseWriter, r *http.Request, root *
 	}
 	temporary := filepath.Join(filepath.Dir(local), fileTempPrefix+rand.Text())
 	staged, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, syscall.EROFS) && root.Name() == "/plugins" && strings.HasPrefix(relative, "update/") {
+		writeError(w, http.StatusForbidden, "Plugins/update is read-only. Mount the host update folder at /plugins/update:rw for Files.")
+		return
+	}
 	if err != nil {
 		fileError(w, err)
 		return

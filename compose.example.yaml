@@ -41,6 +41,8 @@ services:
       # - "${PAPER_DIR}/logs:/paper-logs:ro"
       # - "/run/paper-terminal:/paper-terminal:ro"
       # - "${PAPER_DIR}/plugins/update:/paper-update:rw"
+      # Optional admin uploads in Files > Plugins > update. Keep /plugins read-only.
+      # - "${PAPER_DIR}/plugins/update:/plugins/update:rw"
 
 volumes:
   dashboard-data:

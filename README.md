@@ -222,6 +222,16 @@ To enable commands, set `enable-rcon=true` and a strong `rcon.password` in Paper
 
 Set `PPU_FILE_ROOTS` to a JSON object mapping names in **Files** to absolute paths on the dashboard host. In Docker, use paths inside the container. Mount directories read-only when they only need browsing and downloads.
 
+For admin uploads to **Plugins → update** with `PPU_FILE_ROOTS='{"Plugins":"/plugins"}'`, keep `/plugins` read-only and add this entry under `dashboard.volumes` after creating the host folder.
+
+```yaml
+- "${PAPER_DIR}/plugins/update:/plugins/update:rw"
+```
+
+Keep the existing `/paper-update` mount and `PPU_UPDATE_DIR` for the update queue. Docker applies access modes separately to each mount, so the queue mount alone leaves the Files path read-only. Run `docker compose up -d dashboard` to apply the change. Paper can install JARs placed here on restart.
+
+For example, to allow edits throughout the plugins folder while keeping logs read-only, use separate roots.
+
 ```yaml
 environment:
   PPU_FILE_ROOTS: '{"Plugin configs":"/paper-configs","Server logs":"/paper-logs"}'

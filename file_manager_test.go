@@ -8,9 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestReadOnlyMountError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	fileError(rec, &os.PathError{Op: "open", Path: "/private/path", Err: syscall.EROFS})
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "read-only") || strings.Contains(rec.Body.String(), "/private/path") {
+		t.Fatalf("unexpected mount error: %d %s", rec.Code, rec.Body.String())
+	}
+}
 
 func TestFileManagerRoutes(t *testing.T) {
 	folder := t.TempDir()
