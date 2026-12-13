@@ -260,13 +260,13 @@ dialog::backdrop { background: var(--overlay, rgb(0 0 0 / 55%)); }
 .credential-feedback.failed { color: var(--error-text); }
 .console-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .files-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-body:has(#files-view:not([hidden])) {
+body:has(#files-view:not([hidden])), body[data-page="console"]:has(#native-terminal:not([hidden])) {
   height: 100vh;
   height: 100dvh;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
 }
-#files-view {
+#files-view, #console-view:has(#native-terminal:not([hidden])) {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -512,8 +512,15 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 #restart-preview { background: var(--page-bg); padding: 10px; overflow-wrap: anywhere; border-radius: 6px; }
 .console-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
 .console-toolbar .directory { margin: 0; }
-#terminal-screen { overflow: auto; background: #101418; max-height: 75vh; }
-#terminal-screen .xterm { width: max-content; min-width: 100%; padding: 12px; }
+#console-view:has(#native-terminal:not([hidden])) { min-height: 0; overflow-y: auto; }
+#console-view > * { flex-shrink: 0; }
+#console-view .page-heading { margin-bottom: 12px; }
+#console-view .page-heading h1 { font-size: clamp(27px, 3vw, 34px); }
+#native-terminal { display: flex; flex-direction: column; flex: 1 0 240px; }
+#native-terminal .console-toolbar { padding: 8px 14px; }
+#terminal-screen { flex: 1; min-height: 0; overflow: auto; background: #101418; padding: 10px; }
+#terminal-screen .xterm { height: 100%; }
+#terminal-screen.legacy .xterm { width: max-content; min-width: 100%; height: auto; }
 #terminal-screen .xterm-viewport { scrollbar-color: #52606c #101418; }
 #show-console-tools[aria-expanded="true"] { background: var(--highlight-bg); border-color: var(--accent); }
 .console-toolbar label { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: var(--muted); }
@@ -590,12 +597,12 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 
 @media (max-width: 720px) {
   body { display: block; }
-  body:has(#files-view:not([hidden])) {
+  body:has(#files-view:not([hidden])), body[data-page="console"]:has(#native-terminal:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
-  #files-view { grid-area: 2 / 1; }
+  #files-view, #console-view:has(#native-terminal:not([hidden])) { grid-area: 2 / 1; }
   body.sidebar-open { overflow: hidden; }
   .mobile-bar { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; background: var(--sidebar-bg); border-bottom: 1px solid var(--border); font-weight: 650; }
   #open-navigation { flex-shrink: 0; width: 38px; padding-inline: 0; font-size: 19px; }

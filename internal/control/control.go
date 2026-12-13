@@ -18,6 +18,17 @@ type Request struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
+// TerminalInput keeps terminal bytes separate from control-client sizing.
+type TerminalInput struct {
+	Keys []byte `json:"keys,omitempty"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+}
+
+func (in TerminalInput) ValidSize() bool {
+	return len(in.Keys) == 0 && in.Cols >= 10 && in.Cols <= 500 && in.Rows >= 2 && in.Rows <= 250
+}
+
 type Status struct {
 	BridgeVersion string `json:"bridgeVersion,omitempty"`
 	State         string `json:"state"`

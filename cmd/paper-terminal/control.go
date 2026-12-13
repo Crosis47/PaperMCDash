@@ -39,6 +39,15 @@ func (s *serverControls) listen(ctx context.Context, listener net.Listener) {
 			if json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&req) != nil {
 				return
 			}
+			// Upgrade this connection only after explicit negotiation. Older
+			// dashboards still use the raw keystroke socket.
+			if req.Action == "terminal" {
+				conn.SetDeadline(time.Time{})
+				if _, err := io.WriteString(conn, "fit\n"); err == nil {
+					_ = serve(ctx, conn, s.target, true)
+				}
+				return
+			}
 			result := s.handle(ctx, req)
 			result.BridgeVersion = control.Version
 			json.NewEncoder(conn).Encode(result)

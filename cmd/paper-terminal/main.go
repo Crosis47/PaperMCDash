@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Crosis47/PaperMCDash/internal/control"
 )
 
 type pane struct {
@@ -70,7 +73,7 @@ func main() {
 		}
 		go func() {
 			defer conn.Close()
-			if err := serve(ctx, conn, *target); err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
+			if err := serve(ctx, conn, *target, false); err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
 				log.Printf("Terminal disconnected: %v", err)
 			}
 		}()
@@ -102,15 +105,22 @@ func inspect(ctx context.Context, target string) (pane, error) {
 	return p, nil
 }
 
-func serve(parent context.Context, conn net.Conn, target string) error {
+func (p pane) matches(current pane, fit bool) bool {
+	if fit {
+		current.width, current.height = p.width, p.height
+	}
+	return current == p
+}
+
+func serve(parent context.Context, conn net.Conn, target string, fit bool) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	p, err := inspect(ctx, target)
 	if err != nil {
 		return err
 	}
-	// The control client observes the existing size and leaves the SSH
-	// environment alone. Closing our client never writes to the pane.
+	// ignore-size lets normal clients take priority. tmux remembers our
+	// refresh-client dimensions and uses them again after SSH detaches.
 	cmd := exec.CommandContext(ctx, "tmux", "-C", "attach-session", "-E", "-f", "ignore-size", "-t", p.session)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -130,12 +140,12 @@ func serve(parent context.Context, conn net.Conn, target string) error {
 	if _, err = fmt.Fprintf(stdin, "display-message -p -t %s \"#{pane_id} #{pane_pid} #{pane_width} #{pane_height} #{cursor_x} #{cursor_y}\" ; capture-pane -pe -S -1000 -t %s\n", p.id, p.id); err != nil {
 		return err
 	}
-	if err = p.snapshot(lines, conn); err != nil {
+	if err = p.snapshot(lines, conn, fit); err != nil {
 		return err
 	}
 	go func() {
 		defer cancel()
-		p.input(ctx, conn, stdin)
+		p.input(ctx, conn, stdin, fit)
 	}()
 	go func() {
 		ticker := time.NewTicker(time.Second)
@@ -145,7 +155,7 @@ func serve(parent context.Context, conn net.Conn, target string) error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if current, err := inspect(ctx, p.id); err != nil || current != p {
+				if current, err := inspect(ctx, p.id); err != nil || !p.matches(current, fit) {
 					cancel()
 					return
 				}
@@ -193,7 +203,7 @@ func response(lines *bufio.Scanner) ([]string, error) {
 	return nil, io.ErrUnexpectedEOF
 }
 
-func (p pane) snapshot(lines *bufio.Scanner, w io.Writer) error {
+func (p pane) snapshot(lines *bufio.Scanner, w io.Writer, fit bool) error {
 	if _, err := response(lines); err != nil {
 		return err
 	} // attach
@@ -205,15 +215,23 @@ func (p pane) snapshot(lines *bufio.Scanner, w io.Writer) error {
 	var x, y int
 	current.session = p.session
 	_, err = fmt.Sscan(info[0], &current.id, &current.pid, &current.width, &current.height, &x, &y)
-	if err != nil || current != p {
+	if err != nil || !p.matches(current, fit) || current.width < 1 || current.height < 1 {
 		return errors.New("pane changed during attach")
 	}
 	rows, err := response(lines)
 	if err != nil {
 		return err
 	}
-	// The first line is consumed by the dashboard. Everything else is terminal data.
-	_, err = fmt.Fprintf(w, "%d %d\n%s\x1b[0m\x1b[%d;%dH", p.width, p.height, strings.Join(rows, "\r\n"), y+1, x+1)
+	// Delimit the initial screen so xterm can restore the cursor before reflow.
+	data := strings.Join(rows, "\r\n") + fmt.Sprintf("\x1b[0m\x1b[%d;%dH", y+1, x+1)
+	header := fmt.Sprintf("%d %d", current.width, current.height)
+	if fit {
+		header += " " + strconv.Itoa(len(data))
+	}
+	if _, err = fmt.Fprintln(w, header); err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, data)
 	return err
 }
 
@@ -225,21 +243,39 @@ func unescape(line string) []byte {
 	})
 }
 
-func (p pane) input(ctx context.Context, r io.Reader, w io.Writer) {
+func (p pane) input(ctx context.Context, r io.Reader, w io.Writer, fit bool) {
 	buf := make([]byte, 1024)
+	decoder := json.NewDecoder(r)
 	for {
-		n, err := r.Read(buf)
-		if err != nil {
-			return
+		var in control.TerminalInput
+		if fit {
+			if decoder.Decode(&in) != nil || len(in.Keys) > 16<<10 {
+				return
+			}
+		} else {
+			n, err := r.Read(buf)
+			if err != nil {
+				return
+			}
+			in.Keys = buf[:n]
 		}
 		current, err := inspect(ctx, p.id)
-		if err != nil || current != p {
+		if err != nil || !p.matches(current, fit) {
+			return
+		}
+		if in.ValidSize() {
+			if _, err := fmt.Fprintf(w, "refresh-client -C %d,%d\n", in.Cols, in.Rows); err != nil {
+				return
+			}
+			continue
+		}
+		if len(in.Keys) == 0 || in.Cols != 0 || in.Rows != 0 {
 			return
 		}
 		// Only hexadecimal byte arguments enter tmux's command parser.
 		var command strings.Builder
 		fmt.Fprintf(&command, "send-keys -H -t %s", p.id)
-		for _, b := range buf[:n] {
+		for _, b := range in.Keys {
 			fmt.Fprintf(&command, " %02x", b)
 		}
 		command.WriteByte('\n')

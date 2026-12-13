@@ -10,6 +10,36 @@ export async function startTerminal() {
   let terminal;
   let retry;
   let paused = false;
+  let resizeTimer;
+  let ready = false;
+  let snapshot = false;
+  let lastSize = '';
+
+  function fit() {
+    if (!ready || document.hidden || socket?.readyState !== WebSocket.OPEN) return;
+    const grid = screen.querySelector('.xterm-screen');
+    if (!grid?.clientWidth || !grid.clientHeight) return;
+    const cellWidth = grid.clientWidth / terminal.cols;
+    const cellHeight = grid.clientHeight / terminal.rows;
+    // Leave room for xterm's vertical scrollbar inside the padded host.
+    const cols = Math.min(500, Math.max(10, Math.floor((terminal.element.clientWidth - 16) / cellWidth)));
+    const rows = Math.min(250, Math.max(2, Math.floor(terminal.element.clientHeight / cellHeight)));
+    const size = JSON.stringify({ cols, rows });
+    if (size === lastSize) return;
+    terminal.resize(cols, rows);
+    socket.send(size);
+    lastSize = size;
+  }
+
+  function scheduleFit() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(fit, 100);
+  }
+
+  function reclaim() {
+    lastSize = '';
+    scheduleFit();
+  }
 
   const css = document.createElement('link');
   css.rel = 'stylesheet';
@@ -22,6 +52,9 @@ export async function startTerminal() {
 
   function disconnect() {
     clearTimeout(retry);
+    clearTimeout(resizeTimer);
+    ready = snapshot = false;
+    lastSize = '';
     socket?.close();
     socket = null;
     terminal?.dispose();
@@ -47,10 +80,20 @@ export async function startTerminal() {
     client.onmessage = event => {
       if (client !== socket) return;
       if (typeof event.data !== 'string') {
-        terminal.write(new Uint8Array(event.data));
+        const data = new Uint8Array(event.data);
+        if (snapshot) {
+          snapshot = false;
+          terminal.write(data, () => {
+            if (socket !== client) return;
+            ready = true;
+            fit();
+          });
+        } else terminal.write(data);
         return;
       }
-      const [cols, rows] = JSON.parse(event.data);
+      const [cols, rows, canFit] = JSON.parse(event.data);
+      snapshot = canFit;
+      screen.classList.toggle('legacy', !canFit);
       terminal = new window.Terminal({
         cols, rows, scrollback: 5000, cursorBlink: true, fontSize: 14,
         fontFamily: 'Consolas, "Liberation Mono", monospace',
@@ -65,7 +108,7 @@ export async function startTerminal() {
         if (event.ctrlKey && event.key === 'c' && terminal.hasSelection()) return false;
         return !(event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'v');
       });
-      status.textContent = 'Live Paper terminal';
+      status.textContent = canFit ? 'Live Paper terminal' : 'Live Paper terminal · Update the bridge for automatic sizing';
       if (document.activeElement === document.body) terminal.focus();
     };
     client.onclose = event => {
@@ -89,6 +132,9 @@ export async function startTerminal() {
     else connect();
   });
   window.addEventListener('pagehide', disconnect);
+  new ResizeObserver(scheduleFit).observe(screen);
+  window.addEventListener('focus', reclaim);
+  document.addEventListener('visibilitychange', reclaim);
   window.addEventListener('pageshow', event => {
     if (event.persisted && !paused) connect();
   });

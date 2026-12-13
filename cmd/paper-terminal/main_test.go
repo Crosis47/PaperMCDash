@@ -15,7 +15,7 @@ func TestControlStream(t *testing.T) {
 	scanner := bufio.NewScanner(strings.NewReader(input))
 	var snapshot bytes.Buffer
 	p := pane{id: "%4", pid: "321", width: 80, height: 24}
-	if err := p.snapshot(scanner, &snapshot); err != nil {
+	if err := p.snapshot(scanner, &snapshot, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := snapshot.String(); got != "80 24\n\x1b[31mred\x1b[0m\r\n%output literal\x1b[0m\x1b[9;6H" {
@@ -33,7 +33,22 @@ func TestChangedPaneRejected(t *testing.T) {
 	scanner := bufio.NewScanner(strings.NewReader("%begin 1 1 0\n%end 1 1 0\n%begin 1 2 1\n%4 322 80 24 5 8\n%end 1 2 1\n"))
 	var output bytes.Buffer
 	p := pane{id: "%4", pid: "321", width: 80, height: 24}
-	if p.snapshot(scanner, &output) == nil || output.Len() != 0 {
+	if p.snapshot(scanner, &output, true) == nil || output.Len() != 0 {
 		t.Fatal("unexpected process accepted")
+	}
+}
+
+func TestResizeDuringAttach(t *testing.T) {
+	const input = "%begin 1 1 0\n%end 1 1 0\n%begin 1 2 1\n%4 321 120 35 0 0\n%end 1 2 1\n%begin 1 3 1\né\n%end 1 3 1\n"
+	p := pane{id: "%4", pid: "321", width: 80, height: 24}
+	var output bytes.Buffer
+	if err := p.snapshot(bufio.NewScanner(strings.NewReader(input)), &output, true); err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != "120 35 12\né\x1b[0m\x1b[1;1H" {
+		t.Fatalf("wrong snapshot dimensions or byte length: %q", output.String())
+	}
+	if p.matches(pane{id: "%4", pid: "321", width: 120, height: 35}, false) {
+		t.Fatal("legacy clients require a new snapshot after resizing")
 	}
 }

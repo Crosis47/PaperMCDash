@@ -117,7 +117,9 @@ Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To mi
 
 ### Native terminal with tmux on Linux
 
-Use this mode when Paper runs in tmux on the dashboard's Linux host. The dashboard streams the actual pane through a local bridge and xterm.js 6.0.0. Tab, arrow keys and line editing go to Paper. The browser shares the input line with SSH users. Closing the page detaches its control client. Reopening restores the visible screen and up to 1,000 lines of history. A pane resize or connection loss triggers a fresh snapshot on reconnect.
+Use this mode when Paper runs in tmux on the dashboard's Linux host. The dashboard streams the actual pane through a local bridge and xterm.js 6.0.0. Tab, arrow keys and line editing go to Paper. The browser shares the input line with SSH users. Closing the page detaches its control client. Reopening restores the visible screen and up to 1,000 lines of history.
+
+Update both the dashboard and the host bridge for automatic sizing. The terminal fits the browser panel and rechecks its size when the tab regains focus. With a dedicated single-pane window and automatic tmux sizing, an attached SSH client controls the size Paper sees. Once it detaches, tmux returns to the browser's requested size. While both are connected, long lines and cursor positioning can reflect the SSH terminal's width. Older bridges still work at the shared pane size.
 
 1. In your Paper startup script, use `exec java` in place of `java` on the final launch line, keeping your JVM options and JAR name. If you start from a shell in tmux, run the script with `exec ./start.sh` too. Apply this at the next scheduled server restart. The pane's original PID must belong to Java so the pane closes when Paper stops. Leave tmux's `destroy-unattached`, `exit-unattached` and `synchronize-panes` off. Exit copy mode before connecting.
 

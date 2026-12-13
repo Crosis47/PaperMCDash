@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- The live console fits the available browser space and stays connected when SSH users resize tmux. Update the host bridge as well as the dashboard to enable automatic sizing.
+
 ## [0.2.0-beta.7] - 2026-12-13
 
 ### Added
