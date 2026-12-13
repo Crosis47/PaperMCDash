@@ -9,17 +9,17 @@ import re
 CATEGORIES = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = re.compile(
-    rf"({NUMBER})\.({NUMBER})\.({NUMBER})(?:-(alpha|beta|rc)\.([1-9][0-9]*))?"
+    rf"({NUMBER})\.({NUMBER})\.({NUMBER})(?:-(alpha|beta|rc)(?:\.({NUMBER}))?)?"
 )
 
 
 def precedence(version):
     match = VERSION.fullmatch(version)
     if not match:
-        raise ValueError("Use a version like 1.2.3 or 1.2.3-rc.1, without a leading v")
+        raise ValueError("Use a version like 1.2.3, 1.2.3-beta or 1.2.3-rc.1, without a leading v")
     major, minor, patch, stage, number = match.groups()
     return (int(major), int(minor), int(patch),
-            ("alpha", "beta", "rc", None).index(stage), int(number or 0))
+            ("alpha", "beta", "rc", None).index(stage), int(number) if number else -1)
 
 
 def collect_changes(body, changes):
@@ -87,9 +87,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     output = Path("dist")
     output.mkdir(exist_ok=True)
-    changelog, notes = prepare(
-        Path("CHANGELOG.md").read_text(encoding="utf-8"), args.version,
-        args.repository, datetime.now(timezone.utc).date(),
-    )
+    try:
+        changelog, notes = prepare(
+            Path("CHANGELOG.md").read_text(encoding="utf-8"), args.version,
+            args.repository, datetime.now(timezone.utc).date(),
+        )
+    except ValueError as error:
+        parser.error(str(error))
     (output / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
     (output / "notes.md").write_text(notes, encoding="utf-8")
