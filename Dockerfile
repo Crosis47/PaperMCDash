@@ -19,7 +19,10 @@ COPY web/ ./web/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/papermcdash .
 
 FROM alpine:3.23 AS runtime
-RUN apk add --no-cache ca-certificates && addgroup -S updater && adduser -S -G updater updater && mkdir /data && chown updater:updater /data
+RUN apk add --no-cache ca-certificates \
+    && addgroup -S -g 1000 updater \
+    && adduser -S -u 1000 -G updater updater \
+    && mkdir /data && chown updater:updater /data
 USER updater
 ENV PPU_LISTEN=0.0.0.0:8080 PPU_PLUGINS=/plugins PPU_DATA=/data
 EXPOSE 8080

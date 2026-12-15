@@ -2,6 +2,9 @@ services:
   dashboard:
     image: "ghcr.io/crosis47/papermcdash:${PAPERMCDASH_TAG:-beta}"
     restart: unless-stopped
+    # updater defaults to 1000:1000. Set PAPER_USER if Paper uses other IDs.
+    # Prepare /data first using the README's file ownership instructions.
+    user: "${PAPER_USER:-updater}"
     # Native terminal only. Use the numeric group of the host bridge socket.
     # group_add:
     #   - "${TERMINAL_GID}"

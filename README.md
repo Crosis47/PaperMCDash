@@ -44,6 +44,22 @@ docker compose up -d --no-deps dashboard
 
 Open `http://127.0.0.1:8080`. The default setup mounts plugins read-only and stores dashboard state in the `papermcdash-data` volume. For remote access, configure [Authentik](#openid-connect-with-authentik) or a dashboard password in `.env` and point your HTTPS reverse proxy on the host at the local port. Optional log and update mounts are commented in the Compose file.
 
+### File ownership on Linux
+
+The image runs as `updater` with UID and GID `1000:1000`. The dashboard replaces edited files with temporary files, so running as root makes both new files and saved edits belong to root.
+
+1. Check `id -u minecraft` and `id -g minecraft` on the host. If both are 1000, remove any root override from Compose and leave `PAPER_USER` unset. For other IDs, set `PAPER_USER=UID:GID` in `.env` using the actual numbers and use `user: "${PAPER_USER:-updater}"` under `dashboard`. Keep any terminal `group_add` setting.
+2. Fresh installs with the default IDs need no migration. If upgrading from the old `100:101` account or root, or using custom IDs, change ownership of the dedicated dashboard data volume once. Verify that `/data` holds only dashboard state before running these commands.
+
+   ```sh
+   docker compose stop dashboard
+   docker compose run --rm --no-deps --user 0:0 --entrypoint chown dashboard -Rh "$(id -u minecraft):$(id -g minecraft)" /data
+   docker compose up -d --no-deps --force-recreate dashboard
+   docker compose exec dashboard id
+   ```
+
+3. Confirm the UID and GID match. The target directory must also be mounted read-write and writable by `minecraft`. Check a newly saved file on the host with `stat -c '%U:%G %n' /path/to/file`. For existing root-owned files or folders that belong to Paper, use `sudo chown -h "$(id -u minecraft):$(id -g minecraft)" -- /path/to/file` on the affected paths. The volume command only changes dashboard state.
+
 ### Docker CLI
 
 Mount the Paper plugins directory read-only and give the dashboard its own persistent volume. Paper can run natively on the Docker host or in another container with access to the same directory.

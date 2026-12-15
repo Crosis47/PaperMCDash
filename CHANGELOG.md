@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- The Docker image now runs as `1000:1000` by default. **Before upgrading** from `100:101` or root, [update ownership of the dashboard data volume](https://github.com/Crosis47/PaperMCDash#file-ownership-on-linux) so the dashboard can still write to its database. The Compose example supports other IDs through `PAPER_USER`.
+
 ## [0.2.0-beta.9] - 2026-12-13
 
 ### Added
