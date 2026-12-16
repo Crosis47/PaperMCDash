@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.11] - 2026-12-16
+
 ### Added
 
 - Select multiple compatible releases with a single direct JAR download and stage them together. Each staged JAR still needs individual approval before it goes into Paper's restart queue.
@@ -124,7 +126,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.10...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.11...HEAD
+[0.2.0-beta.11]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.10...v0.2.0-beta.11
 [0.2.0-beta.10]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.9...v0.2.0-beta.10
 [0.2.0-beta.9]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.8...v0.2.0-beta.9
 [0.2.0-beta.8]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.7...v0.2.0-beta.8
