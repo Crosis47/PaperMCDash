@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- The optional PaperMCDash companion reports players, average ping, TPS, MSPT, heap use and uptime. Dashboard and Updates stream readings over WebSockets with automatic reconnection and HTTP fallback.
+- **Restart when empty** waits for 30 seconds without players and resets on join. Install the companion and update the native terminal bridge to schedule or cancel from Dashboard or Updates.
+
+### Changed
+
+- Single and bulk updates now queue verified JARs for the next Paper restart as part of staging. JARs that need review prompt for approval immediately.
+
+### Fixed
+
+- The file editor uses a white cursor in dark themes.
+
 ## [0.2.0-beta.11] - 2026-12-16
 
 ### Added

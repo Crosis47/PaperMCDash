@@ -45,6 +45,11 @@ jobs:
           go vet ./...
           go test ./...
           docker build --tag papermcdash:check .
+      - name: Package Paper companion
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          mvn --batch-mode --no-transfer-progress -f companion/pom.xml -Drevision="$VERSION" package
+          cp "companion/target/papermcdash-companion-$VERSION.jar" "dist/papermcdash-companion-v$VERSION.jar"
       - name: Package native binaries
         env:
           CGO_ENABLED: '0'

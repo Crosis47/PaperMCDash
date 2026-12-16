@@ -50,6 +50,7 @@ func (s *serverControls) listen(ctx context.Context, listener net.Listener) {
 			}
 			result := s.handle(ctx, req)
 			result.BridgeVersion = control.Version
+			result.EmptyRestart = true
 			json.NewEncoder(conn).Encode(result)
 		}()
 	}
@@ -153,6 +154,8 @@ func (s *serverControls) handle(ctx context.Context, req control.Request) contro
 	defer cancel()
 	if exec.CommandContext(send, "tmux", args...).Run() != nil {
 		status.Message = "Could not confirm delivery. Check the Paper console before retrying."
+	} else if req.Action != "restart" {
+		status.Message = "Command sent. Check the PaperMCDash companion status for confirmation."
 	} else {
 		status.Message = "Restart request sent. Check UltimateAutoRestart’s reply in the console."
 	}

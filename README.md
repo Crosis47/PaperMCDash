@@ -2,7 +2,7 @@
 
 Inspect an existing Paper server's plugin JARs, find matching upstream releases, and track where each plugin comes from. The dashboard runs separately from Paper and can scan the directory while the server is stopped.
 
-The dashboard provides plugin inventory, source review, update staging and rollback, and an optional server console. It stores source choices, provider credentials, and update history in its own SQLite database. See the [roadmap](ROADMAP.md) for planned features.
+The dashboard provides plugin inventory, source review, update staging and rollback, and an optional server console. Install the [Paper companion](#paper-companion) for live health readings and restarts when the server is empty. It stores source choices, provider credentials, and update history in its own SQLite database. See the [roadmap](ROADMAP.md) for planned features.
 
 Download binaries and SHA-256 checksums from [GitHub Releases](https://github.com/Crosis47/PaperMCDash/releases). See the [changelog](CHANGELOG.md) for release notes and upcoming changes.
 
@@ -215,6 +215,32 @@ PPU_RESTART_REASON: "Plugin updates"
 
 The interval accepts positive seconds or `HH:MM`. The optional reason accepts a single line up to 256 UTF-8 bytes.
 
+### Paper companion
+
+Place one copy of `papermcdash-companion-<version>.jar` in Paper's `plugins/` folder and restart Paper. Use the matching dashboard release. The plugin targets Paper 1.21.11 and newer and was tested on Paper 26.3. To build locally with Java 21 or newer and Maven, run `mvn -f companion/pom.xml package` and use the JAR in `companion/target/`.
+
+The Dashboard shows online players and capacity, mean ping of online players, one-minute TPS, average milliseconds per tick (MSPT), JVM heap use and uptime. A dash for ping means no players are online. Updates shows a compact summary. The health rating reflects tick performance at a normal target of 20 TPS.
+
+| Rating | Threshold |
+| --- | --- |
+| Lagging | TPS below 18 or MSPT at least 50 |
+| Under load | TPS below 19.5 or MSPT at least 40, unless already lagging |
+| Healthy | Neither threshold reached |
+| Unavailable | No fresh readable report |
+
+Paper samples every 20 ticks and keeps the last 120 samples (about two minutes at 20 TPS). The plugin writes aggregate data to `plugins/PaperMCDash/health.json` off the server thread. No player names, IP addresses, new network ports, RCON or external analytics service are needed. Keep the dashboard's existing read-only plugins mount and ensure its user can read this file. The dashboard treats samples older than 15 seconds as stale, including when Paper pauses its tick loop. For monitoring while empty, set `pause-when-empty-seconds=-1` in `server.properties` and restart Paper if necessary.
+
+Dashboard and Updates receive live readings over a read-only WebSocket at `/api/health/live`. Reverse proxies should forward WebSocket upgrades and preserve the external Host header. The browser reconnects automatically and uses `GET /api/health` while the stream is unavailable. The same dashboard permissions apply to both endpoints.
+
+#### Restart when empty
+
+1. Check that `settings.restart-script` in `spigot.yml` points to a working script that relaunches Paper in the same tmux target. The plugin checks that the script exists. Test the launcher separately.
+2. For dashboard buttons, update the authenticated `paper-terminal` bridge along with the dashboard. Health reporting works without the bridge.
+3. After queuing JARs, choose **Restart when empty** on Dashboard or Updates. The companion waits for 30 continuous seconds with zero online players. A join resets the timer. **Cancel restart** clears this request and leaves the JARs queued. The dashboard shows confirmation from the next plugin report.
+4. Alternatively, run `papermcdash:dashrestart wait` or `papermcdash:dashrestart cancel` at the Paper console. These are console-only commands.
+
+The companion checks the online player list again immediately before requesting Paper's native restart. Closing the dashboard leaves the request active. Restarting Paper or disabling the plugin clears it. This is independent of UltimateAutoRestart, so existing UAR schedules can still run. The regular Console restart button continues to use UAR.
+
 ### Log viewer and RCON
 
 Open **Console → Log history** to browse dated Paper rotations such as `2026-12-13-2.log.gz` and `2026-12-13-1.log` beside the configured live log. Filter by date or filename, then use **Previous** and **Next** to read large archives. Reopen the dialog to refresh the list. History works while Paper is stopped.
@@ -333,18 +359,18 @@ The **Dashboard** lists installed plugins, versions, authors, and sources. Open 
 
 Open **Updates** to see all candidate releases from tracked sources. Select a status count to filter the list, search by plugin, filename or version, or sort by publication date. **Available** shows verified newer releases. Major, minor and patch labels describe numeric version changes only. **Needs review** shows other tracked releases with uncertain version or compatibility information. You can open the upstream release or plugin details, download a JAR when an eligible release has a direct link, and skip or restore a specific version. The updater saves skipped versions in SQLite, scoped to the plugins directory and upstream release. The download action opens the publisher's download in your browser for manual installation.
 
-To stage several compatible releases with a single direct JAR each, select individual rows or use **Select eligible** for the visible results. **Stage selected** asks you to confirm the list, then reports any failures. Each JAR still needs separate approval in **Update history** before Paper can apply it on restart.
+Select individual releases or use **Select eligible** for all visible compatible releases with a single direct download or a verified staged JAR. **Queue selected for restart** confirms the list once, reuses staged files and reports how many were queued. If a downloaded JAR needs extra review, the dashboard asks for approval during the same operation.
 
 **Review** shows the installed and proposed versions, the Minecraft compatibility result, and the evidence for the tracked source. **Release notes** opens the version page on Modrinth, Hangar, GitHub, GitLab, or Codeberg. When the updater only has a general upstream link, the action is **View upstream**.
 
 ### Stage, queue, and roll back a JAR
 
-1. Open **Updates → Review** and check the artifact and Paper queue destination. **Download and stage** fetches a JAR supplied by the tracked provider. When a repository release has several eligible JARs, choose one in the review dialog. The dashboard checks the Paper or Bukkit descriptor, the plugin name, and any published checksum for the selected artifact.
-2. In **Update history**, review the staged JAR's declared version and SHA-256, then select **Queue for restart**. Uncertain releases and uploads without a published checksum require explicit approval. The updater saves and verifies the original JAR in its data directory before publishing the replacement. The queue preserves the installed filename, including custom names.
+1. Open **Updates → Review** and check the artifact and Paper queue destination. **Download and queue for restart** fetches a JAR supplied by the tracked provider. When a repository release has several eligible JARs, choose one in the review dialog. The dashboard checks the Paper or Bukkit descriptor, the plugin name, and any published checksum for the selected artifact.
+2. Verified JARs are queued automatically after staging. If the release or artifact needs review, confirm the JAR and destination when prompted. Declining leaves the JAR staged. Use **Queue for restart** in **Update history** to approve it later or retry a failed queue operation. The updater saves and verifies the original JAR in its data directory before publishing the replacement. The queue preserves the installed filename, including custom names.
 3. Restart Paper normally. The dashboard checks the installed SHA-256 after Paper consumes the queue. With `PPU_CONSOLE_LOG` configured, it uses Paper's startup log to report whether the expected version enabled or Paper reported a load or enable failure. A matching JAR with insufficient startup evidence is shown as **Installed · Startup unconfirmed**.
 4. Select **Queue previous JAR** in the history and restart Paper again to restore the backed-up JAR. Plugin data and configuration migrations require their own recovery. Keep the updater's data directory to retain staged files, backups, and history.
 
-Direct staging covers Modrinth, free JARs mirrored by Spiget for SpigotMC, GitHub Releases, hosted Hangar JARs, BukkitDev, CurseForge, GitLab.com, Codeberg, GeyserMC, LuckPerms, Guizhan Resources, Blob Builds, and the supported Jenkins and Maven hosts when the release supplies a usable artifact. SpigotMC's published version must match the descriptor version from the mirror. When a provider supplies only a listing, hands off to an unsupported host, or requires a purchase, open the upstream release and use **Stage selected JAR** in release review or plugin details.
+Direct staging covers Modrinth, free JARs mirrored by Spiget for SpigotMC, GitHub Releases, hosted Hangar JARs, BukkitDev, CurseForge, GitLab.com, Codeberg, GeyserMC, LuckPerms, Guizhan Resources, Blob Builds, and the supported Jenkins and Maven hosts when the release supplies a usable artifact. SpigotMC's published version must match the descriptor version from the mirror. When a provider supplies only a listing, hands off to an unsupported host, or requires a purchase, open the upstream release and use **Queue selected JAR for restart** in release review or plugin details.
 
 The Paper update folder defaults to `plugins/update`. If Paper uses a custom folder, point `PPU_UPDATE_DIR` or `-update-dir` at that same directory as seen by the updater. Paper and the dashboard must both have access to the queue directory. The queue filesystem must support hard links so the updater can publish a complete file without replacing an existing queue entry.
 

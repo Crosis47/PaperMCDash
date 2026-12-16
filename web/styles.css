@@ -180,6 +180,33 @@ td button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
 #updates-view { container-type: inline-size; }
 #updates-view .page-heading { margin-bottom: 20px; }
 #updates-view h1 { font-size: 30px; }
+#updates-view .page-heading .update-actions { justify-content: flex-end; }
+#empty-restart-dialog { width: min(520px, calc(100% - 24px)); overflow-wrap: anywhere; }
+#empty-restart-dialog p { margin-top: 14px; }
+#server-health { container-type: inline-size; margin-bottom: 18px; overflow: hidden; }
+.health-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; }
+.health-heading h2 { font-size: 16px; }
+.health-heading .badge { margin-bottom: 0; }
+#health-summary, #health-feedback { color: var(--muted); font-size: 13px; }
+#health-feedback:not(:empty) { padding: 10px 16px; border-top: 1px solid var(--border); }
+#empty-restart { margin-left: auto; min-height: 32px; font-size: 13px; }
+#health-metrics { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 1px; background: var(--border); border-top: 1px solid var(--border); }
+.health-metric { padding: 12px 16px; background: var(--panel); color: var(--muted); font-size: 13px; }
+.health-metric strong { color: light-dark(#192720,#eef4f1); font-size: 25px; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.health-metric small { margin-left: 6px; font-size: 12px; white-space: nowrap; }
+.health-metric svg { display: block; width: 100%; height: 32px; margin-top: 4px; border-bottom: 1px solid var(--border); }
+.health-metric path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.health-metric:nth-child(2n) path { stroke: light-dark(#2760a1,#8cbffc); }
+@container (max-width: 780px) {
+  #health-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .health-metric:last-child { grid-column: 1 / -1; }
+  .health-metric { padding: 8px 12px; }
+  .health-metric svg { height: 20px; }
+  #health-summary { order: 2; width: 100%; }
+}
+@container (max-width: 420px) {
+  #empty-restart { order: 3; width: 100%; }
+}
 #release-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
 #release-summary button {
   --tone: var(--accent);
@@ -253,6 +280,7 @@ td button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
   .release-context { gap: 4px; }
   #updates-view .inventory-toolbar { padding-block: 10px; gap: 6px; }
   #updates-view .page-heading { flex-direction: column; align-items: stretch; }
+  #updates-view .page-heading button { flex: 1 1 auto; }
   #updates-view .inventory-toolbar input { flex-basis: 100%; width: 100%; }
   #updates-view .inventory-toolbar select { flex: 1; }
   #stage-progress { order: 1; flex-basis: 100%; }
@@ -558,7 +586,9 @@ dialog.file-preview.expanded { width: 100vw; height: 100dvh; max-width: none; ma
 #file-yaml .cm-editor { height: 100%; }
 #file-yaml .cm-editor.cm-focused { outline: 2px solid var(--accent); outline-offset: -2px; }
 #file-yaml .cm-scroller { font: inherit; }
-#file-yaml .cm-content { padding-block: 10px; caret-color: currentColor; }
+#file-yaml .cm-content { padding-block: 10px; caret-color: light-dark(currentColor, #fff); }
+/* CodeMirror draws its own caret when drawSelection is active. */
+#file-preview :is(.cm-cursor, .cm-dropCursor) { border-left-color: light-dark(#000, #fff); }
 #file-yaml .cm-line { padding-inline: 9px; }
 #file-yaml .cm-gutters { background: var(--sidebar-bg); border-color: var(--border); color: var(--muted); }
 #file-yaml .cm-activeLine, #file-yaml .cm-activeLineGutter { background: color-mix(in srgb, var(--accent), transparent 92%); }

@@ -34,6 +34,7 @@ type Status struct {
 	State         string `json:"state"`
 	CanStart      bool   `json:"canStart"`
 	CanRestart    bool   `json:"canRestart"`
+	EmptyRestart  bool   `json:"emptyRestart,omitempty"`
 	Message       string `json:"message,omitempty"`
 }
 
@@ -41,7 +42,7 @@ var intervalPattern = regexp.MustCompile(`^([1-9][0-9]{0,8}|([01]?[0-9]|2[0-3]):
 
 func (r Request) Validate() error {
 	switch r.Action {
-	case "start", "stop":
+	case "start", "stop", "wait-empty", "cancel-empty":
 		if r.Interval != "" || r.Reason != "" {
 			return errors.New("unexpected restart parameters")
 		}
@@ -59,5 +60,11 @@ func (r Request) Validate() error {
 }
 
 func (r Request) RestartCommand() string {
+	switch r.Action {
+	case "wait-empty":
+		return "papermcdash:dashrestart wait"
+	case "cancel-empty":
+		return "papermcdash:dashrestart cancel"
+	}
 	return strings.TrimSpace("uar now " + r.Interval + " " + strings.TrimSpace(r.Reason))
 }

@@ -104,6 +104,80 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 	assertBytes(filepath.Join(plugins, filename), replacement)
 }
 
+func TestStageForRestart(t *testing.T) {
+	plugins, data, queue := t.TempDir(), t.TempDir(), t.TempDir()
+	original := jarBytes(t, map[string]string{"plugin.yml": bukkitFixture})
+	replacement := jarBytes(t, map[string]string{"plugin.yml": strings.Replace(bukkitFixture, "1.12", "2.0", 1)})
+	writeFile(t, plugins, "installed.jar", original)
+	inventory, err := scanPlugins(t.Context(), plugins)
+	if err != nil || len(inventory) != 1 {
+		t.Fatalf("scan: %v, %+v", err, inventory)
+	}
+	db, err := openStore(t.Context(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	delivery, err := newUpdateDelivery(db, plugins, data, queue, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := fileSHA256(t.Context(), bytes.NewReader(replacement))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := &Release{Version: "2.0", Artifact: "new.jar", Compatibility: "compatible", SHA256: hash}
+	inventory[0].Sources = []SourceListing{{
+		Source: Source{Provider: "Modrinth", Project: "demo"}, Tracked: true,
+		Release: release, ReleaseState: "newer-release",
+	}}
+	app := &dashboard{db: db, delivery: delivery, state: snapshot{Directory: plugins, Plugins: inventory}}
+	handler := app.routes("")
+	path := "/api/updates/" + availableUpdates(inventory)[0].ID + "/stage"
+	stage := func(auto bool, status int) updateAttempt {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, bytes.NewReader(replacement))
+		req.RemoteAddr = "127.0.0.1:49152"
+		req.Header.Set("Content-Type", "application/java-archive")
+		req.Header.Set("X-Artifact-Filename", "new.jar")
+		if auto {
+			req.Header.Set("X-Queue-For-Restart", "true")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("stage: HTTP %d, wanted %d: %s", rec.Code, status, rec.Body)
+		}
+		var attempt updateAttempt
+		if err := json.Unmarshal(rec.Body.Bytes(), &attempt); err != nil {
+			t.Fatal(err)
+		}
+		return attempt
+	}
+	if got := stage(false, http.StatusCreated); got.Status != "staged" || got.NeedsReview {
+		t.Fatalf("legacy stage: %+v", got)
+	}
+	release.SHA256 = ""
+	if got := stage(true, http.StatusCreated); got.Status != "staged" || !got.NeedsReview {
+		t.Fatalf("missing checksum must require approval: %+v", got)
+	}
+	release.SHA256 = hash
+	queued := stage(true, http.StatusOK)
+	if queued.Status != "queued" || queued.QueuedAt == nil {
+		t.Fatalf("expected automatic queue: %+v", queued)
+	}
+	stage(true, http.StatusConflict)
+	for path, want := range map[string][]byte{
+		filepath.Join(plugins, "installed.jar"):          original,
+		filepath.Join(data, "backups", queued.ID+".jar"): original,
+		filepath.Join(queue, "installed.jar"):            replacement,
+	} {
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("unexpected bytes at %s: %v", path, err)
+		}
+	}
+}
+
 func TestFirstStartupEvidenceSurvivesLogRotation(t *testing.T) {
 	dir := t.TempDir()
 	delivery := updateDelivery{logPath: filepath.Join(dir, "latest.log")}

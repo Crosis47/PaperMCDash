@@ -107,7 +107,7 @@ func (auth *oidcAuth) authorize(w http.ResponseWriter, r *http.Request) bool {
 	case oidcViewer:
 		if read {
 			switch r.URL.Path {
-			case "/", "/updates", "/sources", "/app.js", "/files.js", "/console.js", "/api/inventory", "/api/updates":
+			case "/", "/updates", "/sources", "/app.js", "/files.js", "/console.js", "/api/inventory", "/api/updates", "/api/health", "/api/health/live":
 				return true
 			}
 		}

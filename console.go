@@ -20,6 +20,7 @@ import (
 const consoleTailBytes = 64 << 10
 
 type paperConsole struct {
+	pluginsDir        string
 	terminalSocket    string
 	logPath           string
 	address           string

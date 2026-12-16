@@ -461,14 +461,38 @@ function openUpdateReview(update) {
   if (!$('update-review').open) $('update-review').showModal();
 }
 
+function queueRequest(attempt) {
+  return request(`/api/update-history/${attempt.id}/queue`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approveReview: attempt.needsReview === true }),
+  });
+}
+
+function queuePrompt(attempt) {
+  return `Queue ${attempt.artifact} (${attempt.plugin} ${attempt.replacementVersion}) at ${attempt.destination}?${attempt.needsReview ? ' Confirm that you accept the release or artifact uncertainty.' : ''}`;
+}
+
+async function stageForRestart(path, file) {
+  const headers = { 'X-Queue-For-Restart': 'true' };
+  if (file) {
+    headers['Content-Type'] = 'application/java-archive';
+    headers['X-Artifact-Filename'] = encodeURIComponent(file.name);
+  }
+  const attempt = await request(path, { method: 'POST', headers, body: file });
+  if (attempt.status === 'queued') return attempt;
+  if (attempt.status !== 'staged') throw new Error('Check Update history for the queue status.');
+  if (attempt.needsReview && !window.confirm(queuePrompt(attempt))) return attempt;
+  return queueRequest(attempt);
+}
+
 function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts) {
   const section = element('div', '', 'staging-controls');
   const input = element('input');
   input.type = 'file';
   input.accept = '.jar';
   input.setAttribute('aria-label', 'Select a replacement JAR to stage');
-  const upload = element('button', 'Stage selected JAR');
-  const download = element('button', 'Download and stage', 'primary');
+  const upload = element('button', 'Queue selected JAR for restart');
+  const download = element('button', 'Download and queue for restart', 'primary');
   const choose = element('select');
   if (artifacts?.length) {
     choose.setAttribute('aria-label', 'Release JAR');
@@ -490,24 +514,21 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
   input.addEventListener('change', () => { upload.disabled = !input.files.length; });
   async function stage(file) {
     input.disabled = upload.disabled = download.disabled = choose.disabled = true;
-    showMessage(feedbackID, 'Verifying the replacement JAR…');
+    showMessage(feedbackID, 'Verifying and queuing the replacement JAR…');
     try {
-      const options = { method: 'POST' };
-      if (file) {
-        options.body = file;
-        options.headers = { 'Content-Type': 'application/java-archive', 'X-Artifact-Filename': encodeURIComponent(file.name) };
-      }
       const path = !file && artifacts?.length ? `${endpoint}?artifact=${encodeURIComponent(choose.value)}` : endpoint;
-      const attempt = await request(path, options);
+      const attempt = await stageForRestart(path, file);
       if (page !== 'updates') {
         location.assign('/updates#update-history');
         return;
       }
       $(dialogID).close();
-      showMessage('updates-feedback', `${attempt.plugin} ${attempt.replacementVersion} staged. Review it in Update history before queuing.`);
+      const outcome = attempt.status === 'queued' ? 'queued. Restart Paper to apply it.' : 'staged only. You can queue it later in Update history.';
+      showMessage('updates-feedback', `${attempt.plugin} ${attempt.replacementVersion} ${outcome}`);
       await refreshUpdateHistory();
       $('update-history-heading').focus();
     } catch (error) {
+      if (page === 'updates') await refreshUpdateHistory().catch(err => showMessage('updates-feedback', err.message));
       showMessage($(dialogID).open ? feedbackID : 'updates-feedback', error.message);
     } finally {
       choose.disabled = input.disabled = false;
@@ -601,15 +622,12 @@ function deliveryButton(attempt, label, rollback) {
   button.addEventListener('click', async () => {
     const prompt = rollback
       ? `Queue ${attempt.plugin} ${attempt.originalVersion} from the backup? This restores the JAR on restart. Plugin data and configuration stay as they are.`
-      : `Queue ${attempt.artifact} (${attempt.plugin} ${attempt.replacementVersion}) at ${attempt.destination}?${attempt.needsReview ? ' Confirm that you accept the release or artifact uncertainty.' : ''}`;
+      : queuePrompt(attempt);
     if (!window.confirm(prompt)) return;
     button.disabled = true;
     try {
-      const action = rollback ? 'rollback' : 'queue';
-      const options = rollback ? { method: 'POST' } : {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approveReview: attempt.needsReview === true }),
-      };
-      await request(`/api/update-history/${attempt.id}/${action}`, options);
+      if (rollback) await request(`/api/update-history/${attempt.id}/rollback`, { method: 'POST' });
+      else await queueRequest(attempt);
       showMessage('updates-feedback', `${attempt.plugin} ${rollback ? 'rollback' : 'update'} queued. Restart Paper to apply it.`);
       await refreshUpdateHistory();
     } catch (error) {
@@ -656,7 +674,7 @@ function updateSelection() {
   all.disabled = stagingBatch;
   $('stage-selected').disabled = stagingBatch || !count;
   if (!stagingBatch) $('stage-progress').textContent = count
-    ? `${count} selected` : 'Compatible releases with one direct download';
+    ? `${count} selected` : 'Compatible releases with a direct download or verified staged JAR';
 }
 
 $('select-releases').addEventListener('change', event => {
@@ -666,22 +684,26 @@ $('select-releases').addEventListener('change', event => {
 });
 
 $('stage-selected').addEventListener('click', async () => {
-  const batch = eligible.filter(item => selection.has(item.id));
-  const names = batch.map(item => `${item.name || item.filename} → ${item.release.version}`);
-  if (!batch.length || !window.confirm(`Download and stage these JARs for review? Nothing will be queued for restart.\n\n${names.join('\n')}`)) return;
+  const batch = eligible.filter(item => selection.has(item.id))
+    .map(item => ({ item, staged: pendingAttempt(item) }));
+  const names = batch.map(({ item, staged }) =>
+    `${item.name || item.filename} → ${staged ? staged.replacementVersion + ' (staged)' : item.release.version}`);
+  if (!batch.length || !window.confirm(`Queue these JARs for the next Paper restart? Missing JARs will be downloaded first.\n\n${names.join('\n')}`)) return;
   stagingBatch = true;
   renderUpdates();
   const errors = [];
-  for (const [index, item] of batch.entries()) {
-    $('stage-progress').textContent = `Staging ${index + 1} of ${batch.length} · ${item.name || item.filename}`;
+  for (const [index, { item, staged }] of batch.entries()) {
+    $('stage-progress').textContent = `Queuing ${index + 1} of ${batch.length} · ${item.name || item.filename}`;
     try {
-      await request(`/api/updates/${item.id}/stage`, { method: 'POST' });
+      const attempt = staged ? await queueRequest(staged) : await stageForRestart(`/api/updates/${item.id}/stage`);
+      if (attempt.status !== 'queued') errors.push(`${attempt.plugin}: staged only. Approval declined.`);
       selection.delete(item.id);
     } catch (error) {
       errors.push(`${item.name || item.filename}: ${error.message}`);
     }
   }
-  const result = `Staged ${batch.length - errors.length} of ${batch.length}. Review staged JARs in Update history before queuing.`;
+  const queued = batch.length - errors.length;
+  const result = `Queued ${queued} of ${batch.length}.${queued ? ' Restart Paper to apply queued updates.' : ''}`;
   try {
     await refreshUpdateHistory();
   } catch (error) {
@@ -702,7 +724,7 @@ function releaseRow(update, attempt) {
     checkbox.type = 'checkbox';
     checkbox.disabled = stagingBatch;
     checkbox.checked = selection.has(update.id);
-    checkbox.setAttribute('aria-label', `Select ${name} for staging`);
+    checkbox.setAttribute('aria-label', `Select ${name} for restart`);
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) selection.add(update.id);
       else selection.delete(update.id);
@@ -750,6 +772,231 @@ function releaseRow(update, attempt) {
   return row;
 }
 
+function setupHealth() {
+  const panel = $('server-health');
+  const button = $('empty-restart');
+  const dialog = $('empty-restart-dialog');
+  const send = $('empty-restart-send');
+  const info = $('empty-restart-info');
+  const values = $('health-metrics');
+  const summary = $('health-summary');
+  const feedback = $('health-feedback');
+  let latest, action, busy = false;
+  let requested, deadline;
+
+  function metric(label, value, unit, points, key, scale) {
+    const card = element('div', '', 'health-metric');
+    const heading = element('span', label);
+    const line = element('div');
+    line.append(element('strong', value), element('small', unit));
+    card.append(heading, line);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 160 32');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    let d = '';
+    points.forEach((point, index) => {
+      if (point[key] == null) return;
+      const elapsed = points.at(-1).time - point.time;
+      if (elapsed > 120000) return;
+      const previous = points[index - 1];
+      const join = d && previous && previous[key] != null && point.time - previous.time < 15000;
+      const x = 159 - elapsed * 158 / 120000;
+      const y = 29 - 26 * Math.min(1, point[key] / scale);
+      d += `${join ? 'L' : 'M'}${x} ${y.toFixed(1)}`;
+    });
+    path.setAttribute('d', d);
+    svg.append(path);
+    card.append(svg);
+    return card;
+  }
+
+  function render(report, error) {
+    latest = report?.live ? report : null;
+    panel.hidden = !report && !error;
+    values.hidden = !latest;
+    button.hidden = readOnly || !latest;
+    if (!latest) {
+      summary.textContent = error || (report ? 'No live readings · Last sample ' + date.format(report.samples.at(-1).time) : '');
+      $('health-rating').textContent = 'Unavailable';
+      $('health-rating').className = 'badge';
+      send.disabled = true;
+      return;
+    }
+    const { samples, pending, remaining, capacity, maxHeap, uptime, restartReady } = report;
+    const p = samples.at(-1);
+    const slow = p.tps < 18 || p.mspt >= 50;
+    const warning = p.tps < 19.5 || p.mspt >= 40;
+    $('health-rating').textContent = slow ? 'Lagging' : warning ? 'Under load' : 'Healthy';
+    $('health-rating').className = 'badge ' + (slow ? 'issue' : warning ? 'review' : 'good');
+    const age = `${Math.floor(uptime / 3600)}h ${Math.floor(uptime / 60) % 60}m`;
+    const status = pending ? (p.online ? 'Waiting for players to leave' : `Restart in ~${remaining}s`) : '';
+    const subtitle = page === 'updates'
+      ? `${p.online} online · ${p.tps.toFixed(1)} TPS · ${p.mspt.toFixed(1)} MSPT`
+      : `Paper ${report.minecraft} · Uptime ${age} · ${new Date(p.time).toLocaleTimeString()}`;
+    summary.textContent = [subtitle, status].filter(Boolean).join(' · ');
+    if (page === 'dashboard') {
+      const gib = bytes => (bytes / 1073741824).toFixed(1);
+      values.replaceChildren(
+        metric('Players online', String(p.online), `/ ${capacity}`, samples, 'online', Math.max(1, capacity)),
+        metric('Average ping', p.ping == null ? '—' : String(Math.round(p.ping)), p.ping == null ? 'No players' : 'ms', samples, 'ping', 200),
+        metric('TPS', p.tps.toFixed(1), '1 min', samples, 'tps', 20),
+        metric('MSPT', p.mspt.toFixed(1), 'ms / tick', samples, 'mspt', 50),
+        metric('Heap used', gib(p.heap), `/ ${gib(maxHeap)} GiB`, samples, 'heap', maxHeap)
+      );
+    } else values.hidden = true;
+    if (requested && (pending === (requested === 'wait-empty') || Date.now() > deadline)) {
+      feedback.textContent = pending === (requested === 'wait-empty') ? '' : 'No confirmation received. Check Console before retrying.';
+      requested = null;
+    }
+    button.textContent = pending ? 'Cancel restart' : 'Restart when empty';
+    button.disabled = busy || Boolean(requested);
+    if (dialog.open && action && (pending !== (action === 'cancel-empty') || (!pending && !restartReady))) {
+      send.disabled = true;
+      info.textContent = 'Restart status changed. Close this dialog and check the current state.';
+    }
+  }
+
+  button.addEventListener('click', async () => {
+    if (!latest || busy) return;
+    action = latest.pending ? 'cancel-empty' : 'wait-empty';
+    const cancel = action === 'cancel-empty';
+    $('empty-restart-title').textContent = button.textContent;
+    send.disabled = true;
+    send.textContent = cancel ? 'Cancel restart' : 'Schedule restart';
+    info.textContent = 'Checking the terminal bridge…';
+    dialog.showModal();
+    if (!cancel && !latest.restartReady) {
+      info.textContent = 'Check settings.restart-script in spigot.yml. Paper needs an existing script that starts your server again.';
+      return;
+    }
+    const explanation = cancel ? 'Cancel the companion countdown? Queued JARs will remain in place.'
+      : 'Paper will restart after 30 continuous seconds with no players online. A join resets the timer. This uses the Paper restart script and leaves any UAR schedule unchanged.';
+    if (!state.hasControl) {
+      info.textContent = explanation + ' Run dashrestart ' + (cancel ? 'cancel' : 'wait') + ' in the Paper console or configure the authenticated tmux bridge.';
+      return;
+    }
+    busy = true;
+    button.disabled = true;
+    try {
+      const status = await request('/api/console/server');
+      if (!status.emptyRestart || !status.canRestart) {
+        info.textContent = !status.emptyRestart ? 'Update the paper-terminal bridge in Console to enable companion controls.' : 'The Paper console is unavailable.';
+        return;
+      }
+      if (!latest || latest.pending !== cancel || (!cancel && !latest.restartReady)) {
+        info.textContent = 'Restart status changed. Check the dashboard before retrying.';
+        return;
+      }
+      info.textContent = explanation + ' Sending this command replaces unfinished input in tmux.';
+      send.disabled = false;
+    } catch (error) {
+      info.textContent = error.message;
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  });
+  $('empty-restart-close').addEventListener('click', () => dialog.close());
+  send.addEventListener('click', async () => {
+    if (send.disabled || busy || !latest) return;
+    busy = button.disabled = send.disabled = true;
+    dialog.close();
+    try {
+      const result = await request('/api/console/server', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+      });
+      feedback.textContent = result.message || 'Check the Paper console for confirmation.';
+      requested = action;
+      deadline = Date.now() + 15000;
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      busy = false;
+      button.disabled = Boolean(requested);
+    }
+  });
+
+  let socket, reconnect, watchdog, fallback;
+  let retry = 1000;
+  let stopped = false;
+  let streaming = false;
+
+  // A reverse proxy may allow HTTP but block WebSocket upgrades.
+  async function poll() {
+    if (stopped || streaming) return;
+    try {
+      const report = await request('/api/health', { signal: AbortSignal.timeout(6000) });
+      if (!stopped && !streaming) render(report);
+    } catch (error) {
+      if (!stopped && !streaming) render(null, error.message);
+    } finally {
+      if (!stopped && !streaming) fallback = setTimeout(poll, latest ? 3000 : 10000);
+    }
+  }
+
+  function disconnected() {
+    clearTimeout(watchdog);
+    streaming = false;
+    if (stopped) return;
+    // Avoid starting a fetch when a navigation is closing the socket.
+    if (!fallback) fallback = setTimeout(poll, 150);
+    reconnect = setTimeout(connect, retry);
+    retry = Math.min(30000, retry * 2);
+  }
+
+  function connect() {
+    const url = new URL('/api/health/live', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      disconnected();
+      return;
+    }
+    const client = socket;
+    function timeout() {
+      if (socket !== client) return;
+      socket = null;
+      client.close();
+      disconnected();
+    }
+    watchdog = setTimeout(timeout, 6000);
+    client.onmessage = event => {
+      if (socket !== client) return;
+      const report = JSON.parse(event.data);
+      clearTimeout(watchdog);
+      watchdog = setTimeout(timeout, 12000);
+      clearTimeout(fallback);
+      fallback = null;
+      streaming = true;
+      retry = 1000;
+      if (report?.error) render(null, report.error);
+      else render(report);
+    };
+    client.onclose = () => {
+      if (socket === client) disconnected();
+    };
+  }
+  window.addEventListener('pagehide', () => {
+    stopped = true;
+    clearTimeout(reconnect);
+    clearTimeout(watchdog);
+    clearTimeout(fallback);
+    fallback = null;
+    socket?.close();
+    socket = null;
+  });
+  window.addEventListener('pageshow', () => {
+    if (stopped) {
+      stopped = streaming = false;
+      connect();
+    }
+  });
+  connect();
+}
+
 function renderUpdates() {
   const category = $('release-summary').querySelector('[aria-pressed="true"]').dataset.category;
   const query = $('update-filter').value.trim().toLowerCase();
@@ -782,9 +1029,13 @@ function renderUpdates() {
     return delta || (a.name || a.filename).localeCompare(b.name || b.filename);
   });
   const pending = new Map(visible.map(item => [item.id, pendingAttempt(item)]));
-  eligible = visible.filter(item => historyReady && !readOnly && item.canStage && item.canDownload
-    && updateCategory(item) === 'available' && item.release.compatibility === 'compatible'
-    && !item.release.artifacts?.length && !pending.get(item.id));
+  eligible = visible.filter(item => {
+    if (!historyReady || readOnly || !item.canStage || updateCategory(item) !== 'available'
+        || item.release.compatibility !== 'compatible') return false;
+    const attempt = pending.get(item.id);
+    if (attempt) return attempt.status === 'staged' && !attempt.needsReview && attempt.publishedChecksum;
+    return item.canDownload && !item.release.artifacts?.length;
+  });
   for (const id of selection) if (!eligible.some(item => item.id === id)) selection.delete(id);
   $('stage-bar').hidden = !eligible.length && !stagingBatch;
   updateSelection();
@@ -939,7 +1190,7 @@ function renderDetails(plugin) {
     feedback.id = 'manual-stage-feedback';
     feedback.role = 'status';
     feedback.hidden = true;
-    details.append(element('h3', 'Stage a replacement JAR'), stagingControls(`/api/plugins/${plugin.key}/stage`, false, 'details', feedback.id), feedback);
+    details.append(element('h3', 'Queue a replacement JAR'), stagingControls(`/api/plugins/${plugin.key}/stage`, false, 'details', feedback.id), feedback);
   }
   $('detail-body').replaceChildren(details);
   $('source-form').hidden = readOnly || !plugin.key || Boolean(plugin.duplicate);
@@ -1433,6 +1684,7 @@ $('console-form').addEventListener('submit', async (event) => {
   }
 });
 
+if (page === 'updates' || page === 'dashboard') setupHealth();
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent} · ${document.title}`;
 if (page === 'console') {
   setupLogHistory();

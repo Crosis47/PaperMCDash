@@ -36,28 +36,39 @@ func (console *paperConsole) serverControl(authenticated bool) http.HandlerFunc 
 				writeError(w, 400, err.Error())
 				return
 			}
+			if req.Action == "wait-empty" || req.Action == "cancel-empty" {
+				report, err := readHealth(console.pluginsDir)
+				if err != nil || !report.Live || report.Pending != (req.Action == "cancel-empty") || (!report.Pending && !report.RestartReady) {
+					writeError(w, http.StatusConflict, "Check the companion status and Paper restart script before retrying.")
+					return
+				}
+			}
 		}
-		dialer := net.Dialer{Timeout: 2 * time.Second}
-		conn, err := dialer.DialContext(r.Context(), "unix", console.terminalSocket+".control")
-		if err != nil {
-			writeError(w, 503, "Control bridge unavailable. Check the paper-terminal service and bridge version.")
-			return
-		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(7 * time.Second))
-		var status control.Status
-		if json.NewEncoder(conn).Encode(req) != nil || json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&status) != nil {
-			writeError(w, 502, "No response from the bridge. Verify server state before retrying.")
-			return
-		}
-		if status.BridgeVersion == "" {
-			status.BridgeVersion = "v0.2.0-beta.3"
-		}
-		writeJSON(w, http.StatusOK, struct {
-			control.Status
-			UpdateBridge bool   `json:"updateBridge"`
-			Interval     string `json:"interval"`
-			Reason       string `json:"reason"`
-		}{status, semver.Compare(status.BridgeVersion, control.Version) < 0, envOr("PPU_RESTART_INTERVAL", "60"), os.Getenv("PPU_RESTART_REASON")})
+		console.sendControl(w, r, req)
 	}
+}
+
+func (console *paperConsole) sendControl(w http.ResponseWriter, r *http.Request, req control.Request) {
+	dialer := net.Dialer{Timeout: 2 * time.Second}
+	conn, err := dialer.DialContext(r.Context(), "unix", console.terminalSocket+".control")
+	if err != nil {
+		writeError(w, 503, "Control bridge unavailable. Check the paper-terminal service and bridge version.")
+		return
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(7 * time.Second))
+	var status control.Status
+	if json.NewEncoder(conn).Encode(req) != nil || json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&status) != nil {
+		writeError(w, 502, "No response from the bridge. Verify server state before retrying.")
+		return
+	}
+	if status.BridgeVersion == "" {
+		status.BridgeVersion = "v0.2.0-beta.3"
+	}
+	writeJSON(w, http.StatusOK, struct {
+		control.Status
+		UpdateBridge bool   `json:"updateBridge"`
+		Interval     string `json:"interval"`
+		Reason       string `json:"reason"`
+	}{status, semver.Compare(status.BridgeVersion, control.Version) < 0, envOr("PPU_RESTART_INTERVAL", "60"), os.Getenv("PPU_RESTART_REASON")})
 }

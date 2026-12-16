@@ -33,6 +33,7 @@ const appName = "PaperMCDash"
 var minecraftVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+(?:\.[0-9]+)?$`)
 
 type snapshot struct {
+	HasControl   bool          `json:"hasControl,omitempty"`
 	Plugins      []Plugin      `json:"plugins"`
 	Directory    string        `json:"directory"`
 	Minecraft    string        `json:"minecraft,omitempty"`
@@ -95,6 +96,7 @@ func run() error {
 		return err
 	}
 	info, err := os.Stat(pluginsPath)
+	console.pluginsDir = pluginsPath
 	if err != nil {
 		return err
 	}
@@ -296,6 +298,7 @@ func (app *dashboard) routes(password string) http.Handler {
 		state := app.state
 		app.mu.Unlock()
 		state.CanStage = app.canDeliver(r)
+		state.HasControl = authenticated && app.console != nil && app.console.terminalSocket != ""
 		writeJSON(w, http.StatusOK, state)
 	})
 	api.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
@@ -313,6 +316,8 @@ func (app *dashboard) routes(password string) http.Handler {
 	}
 	if app.console != nil {
 		api.HandleFunc("GET /api/console/terminal", app.terminal(authenticated))
+		api.HandleFunc("GET /api/health", app.console.health)
+		api.HandleFunc("GET /api/health/live", app.healthStream())
 		api.HandleFunc("GET /api/console/server", app.console.serverControl(authenticated))
 		api.HandleFunc("GET /api/console/bridge-setup", app.console.bridgeSetup(authenticated))
 		api.HandleFunc("POST /api/console/bridge-install", app.console.installBridge(authenticated))

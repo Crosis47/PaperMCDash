@@ -28,3 +28,19 @@ func TestRejectArbitraryActions(t *testing.T) {
 		}
 	}
 }
+
+func TestCompanionCommands(t *testing.T) {
+	for action, command := range map[string]string{
+		"wait-empty":   "papermcdash:dashrestart wait",
+		"cancel-empty": "papermcdash:dashrestart cancel",
+	} {
+		req := Request{Action: action}
+		if req.Validate() != nil || req.RestartCommand() != command {
+			t.Fatalf("unexpected command for %s", action)
+		}
+		req.Reason = "extra"
+		if req.Validate() == nil {
+			t.Fatalf("accepted arguments for %s", action)
+		}
+	}
+}

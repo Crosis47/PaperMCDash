@@ -1,4 +1,23 @@
-{{define "brand"}}<span class="brand">
+{{define "health"}}
+    <section id="server-health" class="inventory" aria-label="Server health" hidden>
+      <div class="health-heading">
+        <h2>Server health</h2>
+        <span id="health-rating" class="badge" title="Based on TPS and MSPT"></span>
+        <span id="health-summary"></span>
+        <button id="empty-restart" type="button" hidden>Restart when empty</button>
+      </div>
+      <div id="health-metrics" hidden></div>
+      <p id="health-feedback" role="status"></p>
+    </section>
+    <dialog id="empty-restart-dialog" aria-labelledby="empty-restart-title">
+      <h2 id="empty-restart-title">Restart when empty</h2>
+      <p id="empty-restart-info" role="status"></p>
+      <div class="form-actions">
+        <button id="empty-restart-close" type="button" autofocus>Close</button>
+        <button id="empty-restart-send" type="button" class="primary" disabled>Schedule restart</button>
+      </div>
+    </dialog>
+{{end}}{{define "brand"}}<span class="brand">
   {{if .CustomLogo}}<img class="brand-logo" src="/branding-logo" width="31" height="31" alt="">
   {{else}}<span class="brand-icon" aria-hidden="true">▤</span>{{end}}
   <span class="brand-name">{{.Name}}</span>
@@ -73,6 +92,7 @@
       </div>
       <button id="scan" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Scan plugins</button>
     </div>
+    {{if eq .Page "dashboard"}}{{template "health" .}}{{end}}
     <div class="overview" aria-label="Inventory summary">
       <div><span>JARs found</span><strong id="count-all">—</strong></div>
       <div><span>Exact file matches</span><strong id="count-exact">—</strong></div>
@@ -114,8 +134,11 @@
         <h1>Plugin updates</h1>
         <p id="updates-status" class="directory" role="status">Loading release checks…</p>
       </div>
-      <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
+      <div class="update-actions"{{if .ReadOnly}} hidden{{end}}>
+        <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
+      </div>
     </div>
+    {{if eq .Page "updates"}}{{template "health" .}}{{end}}
     <div id="release-summary" role="group" aria-label="Filter releases">
       <button data-category="all" aria-pressed="true">All releases<strong>—</strong></button>
       <button data-category="available" aria-pressed="false">Available<strong>—</strong></button>
@@ -144,7 +167,7 @@
       <div id="stage-bar" hidden>
         <label><input type="checkbox" id="select-releases"> Select eligible</label>
         <span id="stage-progress" role="status"></span>
-        <button id="stage-selected" class="primary" disabled>Stage selected</button>
+        <button id="stage-selected" class="primary" disabled>Queue selected for restart</button>
       </div>
       <div id="update-table-scroll" class="table-scroll" tabindex="0" aria-label="Updates table" hidden>
         <table class="update-table">

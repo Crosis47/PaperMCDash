@@ -208,6 +208,7 @@ func TestDashboardOIDC(t *testing.T) {
 	viewer := login(response{subject: "read-only-subject"}, "/updates", "/updates")
 	groupViewer := login(response{subject: "other-viewer", groups: []string{"Paper Viewers"}}, "/sources", "/sources")
 	send("GET", "/api/updates", 200, groupViewer, "")
+	send("GET", "/api/health", 200, viewer, "")
 	if page := send("GET", "/updates", 200, viewer, "").Body.String(); !strings.Contains(page, "data-read-only") {
 		t.Fatal("viewer did not receive the read-only dashboard")
 	}

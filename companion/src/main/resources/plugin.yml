@@ -1,0 +1,13 @@
+name: PaperMCDash
+main: io.github.crosis47.papermcdash.PaperMCDash
+version: '${project.version}'
+api-version: '1.21.11'
+description: Local server health and empty-server restarts for PaperMCDash.
+commands:
+  dashrestart:
+    description: Schedule or cancel a Paper restart after 30 empty seconds
+    usage: /dashrestart <wait|cancel>
+    permission: papermcdash.restart
+permissions:
+  papermcdash.restart:
+    default: op

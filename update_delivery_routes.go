@@ -128,6 +128,11 @@ func (app *dashboard) writeStagedUpdate(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	// Existing API clients can still stage without publishing to Paper.
+	if r.Header.Get("X-Queue-For-Restart") == "true" && !attempt.NeedsReview {
+		app.delivery.handleQueue(w, r, attempt.ID, false, false)
+		return
+	}
 	writeJSON(w, http.StatusCreated, attempt)
 }
 
@@ -151,18 +156,18 @@ func (d *updateDelivery) queueUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Expected a JSON queue request")
 		return
 	}
-	d.handleQueue(w, r, false, approval.ApproveReview)
+	d.handleQueue(w, r, r.PathValue("id"), false, approval.ApproveReview)
 }
 
 func (d *updateDelivery) queueRollback(w http.ResponseWriter, r *http.Request) {
-	d.handleQueue(w, r, true, false)
+	d.handleQueue(w, r, r.PathValue("id"), true, false)
 }
 
-func (d *updateDelivery) handleQueue(w http.ResponseWriter, r *http.Request, rollback, approved bool) {
+func (d *updateDelivery) handleQueue(w http.ResponseWriter, r *http.Request, id string, rollback, approved bool) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	attempt, err := d.attempt(r.Context(), r.PathValue("id"))
+	attempt, err := d.attempt(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "Update attempt not found")
 		return
