@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.13] - 2026-12-16
+
 ### Added
 
 - Search verified installs and rollbacks in **Install history**. They leave **Updates** after 14 days. Pending, unconfirmed and failed attempts stay visible.
@@ -149,7 +151,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.12...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.13...HEAD
+[0.2.0-beta.13]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.12...v0.2.0-beta.13
 [0.2.0-beta.12]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.11...v0.2.0-beta.12
 [0.2.0-beta.11]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.10...v0.2.0-beta.11
 [0.2.0-beta.10]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.9...v0.2.0-beta.10
