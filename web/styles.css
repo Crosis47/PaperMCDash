@@ -177,10 +177,87 @@ td:last-child { width: 1%; }
 td small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 td strong, td .version { display: block; overflow-wrap: anywhere; }
 td button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
-.update-table th:last-child, .update-table td:last-child { width: auto; }
-.update-table td:first-child { width: 25%; }
-.update-table td:nth-child(2) { width: 15%; overflow-wrap: anywhere; }
-.update-table td:nth-child(3) { width: 25%; }
+#updates-view { container-type: inline-size; }
+#updates-view .page-heading { margin-bottom: 20px; }
+#updates-view h1 { font-size: 30px; }
+#release-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+#release-summary button {
+  --tone: var(--accent);
+  display: grid; justify-items: start; gap: 4px; position: relative;
+  background: var(--panel); border-color: var(--border); padding: 14px 18px;
+  font-size: 13px; font-weight: 600; text-align: left;
+}
+#release-summary [data-category="available"] { --tone: light-dark(#19754a,#69dda0); }
+#release-summary [data-category="review"] { --tone: light-dark(#995a08,#f0ba6c); }
+#release-summary [data-category="skipped"] { --tone: var(--muted); }
+#release-summary button:hover, #release-summary [aria-pressed="true"] {
+  border-color: var(--tone); background: color-mix(in srgb,var(--panel),var(--tone) 8%);
+}
+#release-summary strong { color: var(--tone); font-size: 28px; line-height: 1.2; }
+#release-summary button::after {
+  content: ''; position: absolute; right: 16px; bottom: 24px;
+  width: 9px; height: 9px; border-radius: 50%; background: var(--tone);
+  box-shadow: 0 0 0 5px color-mix(in srgb,var(--tone) 12%,transparent);
+}
+.release-context, #stage-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; }
+.release-context { justify-content: space-between; margin: 14px 0; }
+.release-context a, .update-table a { text-decoration: none; }
+.release-context a:hover, .update-table a:hover { text-decoration: underline; }
+#updates-lookups a { color: var(--review-text); }
+#review-body > details { margin-bottom: 16px; }
+#review-body summary { cursor: pointer; color: var(--accent); }
+#release-count, #stage-progress, #tracked-count { color: var(--muted); font-weight: 400; }
+#stage-bar { padding: 8px 16px; border-top: 1px solid var(--border); }
+#stage-bar label, .release-identity { display: flex; align-items: center; gap: 10px; }
+#updates-view input[type=checkbox] { accent-color: var(--accent); width: 16px; min-height: 16px; flex: none; margin: 0; cursor: pointer; }
+#stage-selected { min-height: 32px; margin-left: auto; }
+#stage-selected:disabled { cursor: default; background: var(--control-bg); color: var(--muted); }
+#updates-view .inventory-toolbar { flex-wrap: wrap; }
+#updates-view .inventory-toolbar :is(input,select) { font-size: 14px; min-width: 0; }
+.update-table { min-width: 0; table-layout: fixed; }
+.update-table :is(th,td) { padding: 11px 12px; width: auto; overflow-wrap: anywhere; font-size: 13px; }
+.update-table :is(th,td):first-child { width: 26%; padding-left: 16px; }
+.update-table th:nth-child(2) { width: 24%; }
+.update-table th:nth-child(3) { width: 10%; }
+.update-table th:nth-child(4) { width: 21%; }
+#updates-view:has(#stage-bar:not([hidden])) .release-identity:not(:has(input)) { padding-left: 26px; }
+.update-table strong { font-size: 14px; }
+.update-table code { color: var(--muted); }
+.update-table .target-version { font-weight: 700; color: var(--accent); }
+.update-table .table-action { border: 0; padding: 0 3px; }
+.badge.change-Major { background: var(--error-bg); color: var(--error-text); }
+.badge.change-Minor { background: var(--review-bg); color: var(--review-text); }
+.badge.change-Patch { background: light-dark(#e1ebff,#223451); color: light-dark(#214f9e,#aaccff); }
+#update-history { margin-top: 20px; }
+.update-attempt:target { background: var(--highlight-bg); }
+.update-attempt { overflow-wrap: anywhere; }
+#update-review { margin: 0 0 0 auto; max-width: 100%; max-height: 100dvh; height: 100dvh; width: min(560px,100%); border-radius: 0; }
+#update-review .dialog-heading { position: sticky; top: -22px; padding-block: 14px; background: var(--panel); z-index: 1; }
+.staging-controls > * { max-width: 100%; }
+@container (max-width: 850px) {
+  #release-summary { gap: 8px; }
+  #release-summary button { padding: 12px; }
+  .update-table, .update-table tbody { display: block; }
+  .update-table thead { position: absolute; clip-path: inset(50%); }
+  .update-table tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 14px; border-top: 1px solid var(--border); }
+  .update-table td, .update-table td:first-child { height: auto; width: auto; padding: 0; border: 0; }
+  .update-table td:nth-child(3) { grid-area: 1 / 2; justify-self: end; }
+  .update-table td:nth-child(2), .update-table td:nth-child(4), .update-table td:last-child { grid-column: 1 / -1; }
+  .update-table td:nth-child(4) { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+}
+@container (max-width: 570px) {
+  #release-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #release-summary button { display: flex; align-items: center; justify-content: space-between; padding: 10px; }
+  #release-summary button::after { display: none; }
+  #release-summary strong { font-size: 20px; }
+  .release-context { gap: 4px; }
+  #updates-view .inventory-toolbar { padding-block: 10px; gap: 6px; }
+  #updates-view .page-heading { flex-direction: column; align-items: stretch; }
+  #updates-view .inventory-toolbar input { flex-basis: 100%; width: 100%; }
+  #updates-view .inventory-toolbar select { flex: 1; }
+  #stage-progress { order: 1; flex-basis: 100%; }
+  .update-table .update-actions > * { min-height: 40px; }
+}
 .update-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .table-action { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 10px; border: 1px solid var(--strong-border); border-radius: 8px; font-size: 13px; text-decoration: none; }
 .table-action:hover { background: var(--control-bg); }

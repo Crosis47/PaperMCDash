@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Select multiple compatible releases with a single direct JAR download and stage them together. Each staged JAR still needs individual approval before it goes into Paper's restart queue.
+
+### Changed
+
+- The Updates dashboard now shows available, review and skipped releases together. Filter by status or provider, search by plugin or version, and compare installed and proposed versions side by side.
+- Review releases in a side panel and follow staged or queued updates directly to their history entries. Incomplete checks now name the affected providers.
+
 ## [0.2.0-beta.10] - 2026-12-15
 
 ### Changed

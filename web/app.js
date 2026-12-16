@@ -12,6 +12,7 @@ const scanStatus = $(statusID);
 let state = { plugins: [], scanning: true };
 let updates = [];
 let updateHistory = [];
+let historyReady = false;
 let previousSnapshot = '';
 let pollTimer;
 let pendingRequest = false;
@@ -370,7 +371,15 @@ function skipUpdateButton(update, fromReview = false) {
   return button;
 }
 
+function pendingAttempt(update) {
+  const matches = updateHistory.filter(attempt => attempt.filename === update.filename);
+  return matches.find(attempt => ['publishing', 'queued'].includes(attempt.status))
+    || matches.find(attempt => attempt.status === 'staged' && attempt.release?.version === update.release.version
+      && attempt.release.url === update.release.url && attempt.originalVersion === update.current);
+}
+
 function openUpdateReview(update) {
+  const pending = pendingAttempt(update);
   const { release, latest, match } = update;
   const name = update.name || update.filename;
   $('review-title').textContent = `Review ${name} update`;
@@ -390,21 +399,28 @@ function openUpdateReview(update) {
   }
   metadataField(metadata, 'Tracked source', release.provider);
   metadataField(metadata, 'Upstream artifact', release.artifact, true);
-  metadataField(metadata, 'Published SHA-256', release.sha256, true);
-  metadataField(metadata, 'Published SHA-512', release.sha512, true);
-  metadataField(metadata, 'Published SHA-1', release.sha1, true);
-  metadataField(metadata, 'Published MD5', release.md5, true);
+  const hashes = element('dl', '', 'metadata');
+  metadataField(hashes, 'Published SHA-256', release.sha256, true);
+  metadataField(hashes, 'Published SHA-512', release.sha512, true);
+  metadataField(hashes, 'Published SHA-1', release.sha1, true);
+  metadataField(hashes, 'Published MD5', release.md5, true);
   metadataField(metadata, 'Paper queue destination', update.destination, true);
   if (match) metadataField(metadata, 'Installed JAR evidence', `Exact ${match.digest || 'SHA-512'} match · ${match.version}`);
   if (update.confirmed) metadataField(metadata, 'Source selection', 'Manually confirmed');
   metadataField(metadata, 'Installed JAR requires', update.required);
 
   const content = [versions, metadata];
+  if (hashes.childElementCount) {
+    const checksums = element('details');
+    checksums.append(element('summary', 'Published checksums'), hashes);
+    content.push(checksums);
+  }
   if (update.canStage && !update.canDownload) {
     content.push(element('p', release.downloadNote || 'The provider did not supply a supported direct JAR for this release.', 'notice'));
   }
   if (update.status === 'review') {
     const reason = ({
+      'build-channel': 'This source publishes development builds. Review the build before staging.',
       'comparison-unknown': 'The updater could not verify that this release is newer than the installed JAR.',
       'version-required': 'Set the server’s Minecraft version to check release compatibility.',
       'no-release': 'The provider did not report a compatible stable release for this Minecraft version.',
@@ -419,7 +435,14 @@ function openUpdateReview(update) {
     if (notes) alternative.append(notes);
     content.push(alternative);
   }
-  if (update.canStage && !update.skipped) {
+  if (pending) {
+    const jump = element('button', `${pending.status === 'staged' ? 'Staged' : 'Restart pending'} · View ${pending.replacementVersion} in history`);
+    jump.addEventListener('click', () => {
+      $('update-review').close();
+      requestAnimationFrame(() => $(`attempt-${pending.id}`)?.focus());
+    });
+    content.push(jump);
+  } else if (update.canStage && !update.skipped) {
     content.push(stagingControls(`/api/updates/${update.id}/stage`, update.canDownload, 'update-review', 'review-feedback', release.artifacts));
   }
   $('review-body').replaceChildren(...content);
@@ -433,7 +456,7 @@ function openUpdateReview(update) {
     $('update-review').close();
     openDetails(plugin);
   });
-  $('review-actions').replaceChildren(...actions, details, ...(readOnly ? [] : [skipUpdateButton(update, true)]));
+  $('review-actions').replaceChildren(...actions, details, ...(readOnly || pending && !update.skipped ? [] : [skipUpdateButton(update, true)]));
   reviewedUpdate = update.id;
   if (!$('update-review').open) $('update-review').showModal();
 }
@@ -445,7 +468,7 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
   input.accept = '.jar';
   input.setAttribute('aria-label', 'Select a replacement JAR to stage');
   const upload = element('button', 'Stage selected JAR');
-  const download = element('button', 'Download and stage');
+  const download = element('button', 'Download and stage', 'primary');
   const choose = element('select');
   if (artifacts?.length) {
     choose.setAttribute('aria-label', 'Release JAR');
@@ -500,17 +523,35 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
 }
 
 async function refreshUpdateHistory() {
-  const next = await request('/api/update-history');
-  if (JSON.stringify(next) === JSON.stringify(updateHistory)) return;
+  let next;
+  try {
+    next = await request('/api/update-history');
+  } catch (error) {
+    historyReady = false;
+    renderUpdates();
+    throw error;
+  }
+  if (historyReady && JSON.stringify(next) === JSON.stringify(updateHistory)) return;
+  historyReady = true;
   updateHistory = next;
   const expanded = new Set(Array.from($('update-attempts').querySelectorAll('details[open]'), (item) => item.dataset.attempt));
   $('update-attempts').replaceChildren(...updateHistory.map((attempt) => renderUpdateAttempt(attempt, expanded.has(attempt.id))));
-  $('update-history').hidden = !updateHistory.length;
+  $('update-history').hidden = $('delivery-summary').hidden = !next.length;
+  const staged = next.filter(item => item.status === 'staged').length;
+  const queued = next.filter(item => item.status === 'queued').length;
+  $('delivery-summary').textContent = `${staged} staged · ${queued} queued · Update history ↓`;
+  renderUpdates();
+  if ($('update-review').open) {
+    const current = updates.find(item => item.id === reviewedUpdate);
+    if (current && pendingAttempt(current)) openUpdateReview(current);
+  }
   if (location.hash === '#update-history' && next.length) $('update-history').scrollIntoView();
 }
 
 function renderUpdateAttempt(attempt, expanded) {
   const article = element('article', '', 'update-attempt');
+  article.id = `attempt-${attempt.id}`;
+  article.tabIndex = -1;
   const rollback = Boolean(attempt.rollbackOf);
   article.append(element('h3', `${attempt.plugin} ${attempt.originalVersion} → ${attempt.replacementVersion}${rollback ? ' · Rollback' : ''}`));
   const status = {
@@ -584,54 +625,180 @@ $('update-review').addEventListener('close', () => {
   const button = Array.from($('update-rows').querySelectorAll('button[data-update]'))
     .find((item) => item.dataset.update === reviewedUpdate);
   reviewedUpdate = undefined;
-  if (!$('details').open) (button || $('update-filter')).focus();
+  if (!$('details').open && !$('update-history').contains(document.activeElement)) {
+    (button || $('update-filter')).focus({ preventScroll: true });
+  }
 });
 
+const releaseLabels = { available: 'Available', review: 'Needs review', skipped: 'Skipped' };
+let eligible = [];
+let stagingBatch = false;
+let releasesLoaded = false;
+const selection = new Set();
+
+function versionChange(current, target) {
+  const parse = value => /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:\+[\w.-]+)?$/i.exec(value);
+  const a = parse(current);
+  const b = parse(target);
+  if (!a || !b || (a[3] == null) !== (b[3] == null)) return '';
+  for (const [i, label] of ['Major', 'Minor', 'Patch'].entries()) {
+    const delta = Number(b[i + 1]) - Number(a[i + 1]);
+    if (delta) return delta > 0 ? label : '';
+  }
+  return '';
+}
+
+function updateSelection() {
+  const count = selection.size;
+  const all = $('select-releases');
+  all.checked = count > 0 && count === eligible.length;
+  all.indeterminate = count > 0 && !all.checked;
+  all.disabled = stagingBatch;
+  $('stage-selected').disabled = stagingBatch || !count;
+  if (!stagingBatch) $('stage-progress').textContent = count
+    ? `${count} selected` : 'Compatible releases with one direct download';
+}
+
+$('select-releases').addEventListener('change', event => {
+  selection.clear();
+  if (event.target.checked) eligible.forEach(item => selection.add(item.id));
+  renderUpdates();
+});
+
+$('stage-selected').addEventListener('click', async () => {
+  const batch = eligible.filter(item => selection.has(item.id));
+  const names = batch.map(item => `${item.name || item.filename} → ${item.release.version}`);
+  if (!batch.length || !window.confirm(`Download and stage these JARs for review? Nothing will be queued for restart.\n\n${names.join('\n')}`)) return;
+  stagingBatch = true;
+  renderUpdates();
+  const errors = [];
+  for (const [index, item] of batch.entries()) {
+    $('stage-progress').textContent = `Staging ${index + 1} of ${batch.length} · ${item.name || item.filename}`;
+    try {
+      await request(`/api/updates/${item.id}/stage`, { method: 'POST' });
+      selection.delete(item.id);
+    } catch (error) {
+      errors.push(`${item.name || item.filename}: ${error.message}`);
+    }
+  }
+  const result = `Staged ${batch.length - errors.length} of ${batch.length}. Review staged JARs in Update history before queuing.`;
+  try {
+    await refreshUpdateHistory();
+  } catch (error) {
+    errors.push(error.message);
+  }
+  showMessage('updates-feedback', [result, ...errors].join(' '));
+  stagingBatch = false;
+  renderUpdates();
+});
+
+function releaseRow(update, attempt) {
+  const { filename, release, latest } = update;
+  const name = update.name || filename;
+  const row = element('tr');
+  const identity = element('div', '', 'release-identity');
+  if (eligible.includes(update)) {
+    const checkbox = element('input');
+    checkbox.type = 'checkbox';
+    checkbox.disabled = stagingBatch;
+    checkbox.checked = selection.has(update.id);
+    checkbox.setAttribute('aria-label', `Select ${name} for staging`);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selection.add(update.id);
+      else selection.delete(update.id);
+      updateSelection();
+    });
+    identity.append(checkbox);
+  }
+  const info = element('div');
+  const source = element('small', release.provider);
+  if (Date.parse(release.published) > 0) source.append(` · ${new Date(release.published).toLocaleDateString()}`);
+  info.append(element('strong', name), source);
+  info.title = filename;
+  identity.append(info);
+  row.insertCell().append(identity);
+  const versions = row.insertCell();
+  versions.append(element('code', update.current || 'Unknown'), ' → ', element('code', release.version, 'target-version'));
+  if (latest) versions.append(releaseEntry(latest, 'Newest published', false));
+  const change = versionChange(update.current, release.version);
+  row.insertCell().append(change ? element('span', change, `badge change-${change}`) : '—');
+  const status = row.insertCell();
+  const key = updateCategory(update);
+  if (!attempt || key !== 'available') {
+    status.append(element('span', releaseLabels[key], 'badge ' + ({available: 'good', review: 'review'}[key] || '')));
+  }
+  const [compatibility, style] = releaseCompatibility(release);
+  status.append(element('small', compatibility, `source-release ${style}`));
+  if (attempt) {
+    const jump = element('a', `${attempt.status === 'queued' ? 'Restart pending' : attempt.status === 'staged' ? 'Staged' : 'Publishing'} · ${attempt.replacementVersion}`);
+    jump.href = `#attempt-${attempt.id}`;
+    jump.className = 'badge good';
+    status.prepend(jump);
+  }
+  const controls = element('div', '', 'update-actions');
+  const review = element('button', 'Review');
+  review.dataset.update = update.id;
+  review.dataset.file = filename;
+  review.disabled = stagingBatch;
+  review.setAttribute('aria-label', `Review ${name} update`);
+  review.addEventListener('click', () => openUpdateReview(update));
+  controls.append(review);
+  const notes = releasePageAction(release, 'Notes ↗');
+  if (notes) controls.append(notes);
+  if (update.skipped && !readOnly) controls.append(skipUpdateButton(update));
+  row.insertCell().append(controls);
+  return row;
+}
+
 function renderUpdates() {
-  const filter = $('update-filter');
-  const category = filter.value;
-  const rows = document.createDocumentFragment();
-  for (const [index, key] of ['available', 'review', 'skipped'].entries()) {
-    const count = updates.filter((update) => updateCategory(update) === key).length;
-    filter.options[index].textContent = `${['Available updates', 'Needs review', 'Skipped versions'][index]} (${number.format(count)})`;
+  const category = $('release-summary').querySelector('[aria-pressed="true"]').dataset.category;
+  const query = $('update-filter').value.trim().toLowerCase();
+  const provider = $('update-provider');
+  const order = $('update-order').value;
+  const providers = [...new Set(updates.map(item => item.release.provider).filter(Boolean))].sort();
+  if (JSON.stringify(providers) !== provider.dataset.options) {
+    const previous = provider.value;
+    provider.replaceChildren(new Option('All providers', ''), ...providers.map(name => new Option(name, name)));
+    provider.value = providers.includes(previous) ? previous : '';
+    provider.dataset.options = JSON.stringify(providers);
   }
-  const visible = updates.filter((update) => updateCategory(update) === category);
-  for (const update of visible) {
-    const { filename, release } = update;
-    const name = update.name || filename;
-    const row = element('tr');
-    const plugin = element('td');
-    plugin.append(element('strong', name), element('small', filename));
-    const installed = element('td', update.current || 'Unknown');
-    const candidate = element('td');
-    candidate.append(releaseEntry(release, '', false), element('small', release.provider));
-    if (update.status === 'review') candidate.append(element('small', 'Review before updating', 'source-release review'));
-    if (update.latest) candidate.append(releaseEntry(update.latest, 'Newest listed', false));
-    const actions = element('td');
-    const controls = element('div', '', 'update-actions');
-    const review = element('button', 'Review update');
-    review.type = 'button';
-    review.dataset.update = update.id;
-    review.dataset.file = filename;
-    review.setAttribute('aria-label', `Review ${name} update`);
-    review.addEventListener('click', () => openUpdateReview(update));
-    controls.append(review);
-    const releasePage = releasePageAction(release);
-    const download = updateDownload(update);
-    if (releasePage) controls.append(releasePage);
-    if (download) controls.append(download);
-    if (!readOnly) controls.append(skipUpdateButton(update));
-    actions.append(controls);
-    row.append(plugin, installed, candidate, actions);
-    rows.append(row);
+  const providersWithIssues = [...new Set((state.lookupIssues || []).map(issue => issue.provider))];
+  $('updates-lookups').firstElementChild.textContent = `Incomplete checks · ${providersWithIssues.join(', ')} ↗`;
+  const tracked = state.plugins.filter(plugin => plugin.sources?.some(source => source.tracked)).length;
+  $('tracked-count').textContent = state.scannedAt ? `${tracked} of ${state.plugins.length} plugins tracked · Manage sources ↗` : 'Manage sources ↗';
+  for (const button of $('release-summary').children) {
+    const key = button.dataset.category;
+    const count = updates.filter(item => key === 'all' || updateCategory(item) === key).length;
+    button.querySelector('strong').textContent = releasesLoaded && state.scannedAt ? number.format(count) : '—';
   }
-  $('update-rows').replaceChildren(rows);
+  const visible = updates.filter(item => (category === 'all' || updateCategory(item) === category)
+    && (!provider.value || item.release.provider === provider.value)
+    && [item.name, item.filename, item.current, item.release.version, item.latest?.version, item.release.provider]
+      .some(value => value?.toLowerCase().includes(query)));
+  const rank = item => Object.keys(releaseLabels).indexOf(updateCategory(item));
+  const published = item => Date.parse(item.release.published) || 0;
+  visible.sort((a, b) => {
+    const delta = order === 'status' ? rank(a) - rank(b) : order === 'date' ? published(b) - published(a) : 0;
+    return delta || (a.name || a.filename).localeCompare(b.name || b.filename);
+  });
+  const pending = new Map(visible.map(item => [item.id, pendingAttempt(item)]));
+  eligible = visible.filter(item => historyReady && !readOnly && item.canStage && item.canDownload
+    && updateCategory(item) === 'available' && item.release.compatibility === 'compatible'
+    && !item.release.artifacts?.length && !pending.get(item.id));
+  for (const id of selection) if (!eligible.some(item => item.id === id)) selection.delete(id);
+  $('stage-bar').hidden = !eligible.length && !stagingBatch;
+  updateSelection();
+  $('release-count').textContent = releasesLoaded ? `(${visible.length})` : '';
+  $('update-rows').replaceChildren(...visible.map(item => releaseRow(item, pending.get(item.id))));
   $('update-table-scroll').hidden = !visible.length;
   $('update-empty').hidden = Boolean(visible.length);
-  $('update-empty').textContent = state.scanning && !state.scannedAt ? 'Checking for plugin releases…'
+  $('update-empty').textContent = state.scanError ? 'Updates unavailable.'
     : state.offline ? 'Start the updater with online checks enabled to find releases.'
-    : state.scanError ? 'Updates unavailable.'
+    : !releasesLoaded || (state.scanning && !state.scannedAt) ? 'Checking for plugin releases…'
+    : query || provider.value ? 'No matching releases. Try a different search or provider.'
+    : !tracked ? 'No tracked plugins. Choose a source for your plugins to check for updates.'
     : ({
+        all: 'No candidate releases found for tracked plugins.',
         available: 'No verified updates available. Check Needs review for other releases.',
         review: 'No releases need review.',
         skipped: 'No versions have been skipped.',
@@ -640,7 +807,8 @@ function renderUpdates() {
 
 async function refreshUpdates() {
   const next = await request('/api/updates');
-  if (JSON.stringify(next) !== JSON.stringify(updates)) {
+  if (!releasesLoaded || JSON.stringify(next) !== JSON.stringify(updates)) {
+    releasesLoaded = true;
     const previousReview = updates.find((item) => item.id === reviewedUpdate);
     updates = next;
     if (page === 'updates') renderUpdates();
@@ -675,7 +843,7 @@ async function refresh() {
         showMessage(page === 'updates' ? 'updates-feedback' : sourceError, error.message);
       }
     }
-    if (page === 'updates' && !readOnly) {
+    if (page === 'updates' && !readOnly && state.canStage) {
       await refreshUpdateHistory().catch((error) => {
         if (updates.some((update) => update.canStage)) showMessage('updates-feedback', error.message);
       });
@@ -963,7 +1131,15 @@ $('credential-settings').addEventListener('close', () => {
 
 $('search').addEventListener('input', renderTable);
 $('filter').addEventListener('change', renderTable);
-$('update-filter').addEventListener('change', renderUpdates);
+for (const button of $('release-summary').children) {
+  button.addEventListener('click', () => {
+    for (const item of $('release-summary').children) item.setAttribute('aria-pressed', String(item === button));
+    renderUpdates();
+  });
+}
+$('update-filter').addEventListener('input', renderUpdates);
+$('update-provider').addEventListener('change', renderUpdates);
+$('update-order').addEventListener('change', renderUpdates);
 $('source-filter').addEventListener('change', renderSources);
 $('source-search').addEventListener('input', renderSources);
 $('source-kind').addEventListener('change', toggleSourceURL);

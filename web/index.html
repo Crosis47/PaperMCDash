@@ -116,23 +116,39 @@
       </div>
       <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
     </div>
+    <div id="release-summary" role="group" aria-label="Filter releases">
+      <button data-category="all" aria-pressed="true">All releases<strong>—</strong></button>
+      <button data-category="available" aria-pressed="false">Available<strong>—</strong></button>
+      <button data-category="review" aria-pressed="false">Needs review<strong>—</strong></button>
+      <button data-category="skipped" aria-pressed="false">Skipped<strong>—</strong></button>
+    </div>
+    <div class="release-context">
+      <a href="/sources" id="tracked-count">View sources</a>
+      <p id="updates-lookups" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
+      <a href="#update-history" id="delivery-summary" hidden></a>
+    </div>
     <p id="updates-scan-error" class="notice error" role="alert" hidden></p>
     <p id="updates-source-error" class="notice" role="status" hidden></p>
-    <p id="updates-lookups" class="notice" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
     <p id="updates-feedback" class="notice" role="status" hidden></p>
     <section class="inventory" aria-labelledby="update-table-heading">
       <div class="inventory-toolbar">
-        <h2 id="update-table-heading">Releases</h2>
-        <label class="sr-only" for="update-filter">Filter releases</label>
-        <select id="update-filter">
-          <option value="available">Available updates</option>
-          <option value="review">Needs review</option>
-          <option value="skipped">Skipped versions</option>
+        <h2 id="update-table-heading">Releases <span id="release-count" aria-live="polite"></span></h2>
+        <input type="search" id="update-filter" aria-label="Search releases" placeholder="Plugin, JAR or version…">
+        <select id="update-provider" aria-label="Filter by provider"><option value="">All providers</option></select>
+        <select id="update-order" aria-label="Sort releases">
+          <option value="status">By status</option>
+          <option value="name">Plugin A–Z</option>
+          <option value="date">Newest first</option>
         </select>
+      </div>
+      <div id="stage-bar" hidden>
+        <label><input type="checkbox" id="select-releases"> Select eligible</label>
+        <span id="stage-progress" role="status"></span>
+        <button id="stage-selected" class="primary" disabled>Stage selected</button>
       </div>
       <div id="update-table-scroll" class="table-scroll" tabindex="0" aria-label="Updates table" hidden>
         <table class="update-table">
-          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed</th><th scope="col">Release</th><th scope="col">Actions</th></tr></thead>
+          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed → Release</th><th scope="col">Change</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
           <tbody id="update-rows"></tbody>
         </table>
       </div>
