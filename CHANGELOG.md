@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Search verified installs and rollbacks in **Install history**. They leave **Updates** after 14 days. Pending, unconfirmed and failed attempts stay visible.
+
+### Fixed
+
+- Installed updates now leave the eligible list automatically when Paper applies the JAR. The dashboard also refreshes the inventory after a rollback.
+
 ## [0.2.0-beta.12] - 2026-12-16
 
 ### Added

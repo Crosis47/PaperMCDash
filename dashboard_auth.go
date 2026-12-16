@@ -52,7 +52,7 @@ func loadDashboardAuth(ctx context.Context) (*oidcAuth, error) {
 
 func dashboardDestination(path string) string {
 	switch path {
-	case "/", "/updates", "/sources", "/console", "/files":
+	case "/", "/updates", "/updates/history", "/sources", "/console", "/files":
 		return path
 	default:
 		return "/"

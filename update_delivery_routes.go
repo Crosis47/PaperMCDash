@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -136,10 +138,52 @@ func (app *dashboard) writeStagedUpdate(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusCreated, attempt)
 }
 
+const confirmationDate = `julianday(coalesce(json_extract(CAST(record AS TEXT), '$.verifiedAt'),
+	json_extract(CAST(record AS TEXT), '$.observedAt')))`
+
 func (d *updateDelivery) listHistory(w http.ResponseWriter, r *http.Request) {
-	attempts, err := d.attempts(r.Context(), false)
+	q := r.URL.Query()
+	cutoff := time.Now().UTC().Add(-14 * 24 * time.Hour).Format(time.RFC3339Nano)
+	clause := "ORDER BY created DESC"
+	var args []any
+	switch q.Get("view") {
+	case "": // Preserve the full history API for existing clients.
+	case "recent":
+		clause = "AND (status <> 'verified' OR coalesce(" + confirmationDate + " > julianday(?), 1)) ORDER BY created DESC"
+		args = append(args, cutoff)
+	case "installs", "archive":
+		offset, err := strconv.Atoi(q.Get("offset"))
+		if q.Has("offset") && (err != nil || offset < 0) {
+			writeError(w, http.StatusBadRequest, "Invalid history offset")
+			return
+		}
+		clause = "AND status = 'verified'"
+		if q.Get("view") == "archive" {
+			clause += " AND " + confirmationDate + " <= julianday(?)"
+			args = append(args, cutoff)
+		}
+		if term := strings.TrimSpace(q.Get("search")); term != "" {
+			clause += ` AND instr(lower(plugin || ' ' || json_extract(CAST(record AS TEXT),
+				'$.filename', '$.artifact', '$.originalVersion', '$.replacementVersion', '$.release.provider')), lower(?)) > 0`
+			args = append(args, term)
+		}
+		order := " DESC"
+		if q.Get("order") == "oldest" {
+			order = " ASC"
+		}
+		clause += " ORDER BY " + confirmationDate + order + ", created" + order + ", id LIMIT 21 OFFSET ?"
+		args = append(args, offset)
+	default:
+		writeError(w, http.StatusBadRequest, "Unknown history view")
+		return
+	}
+	attempts, err := d.attempts(r.Context(), clause, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not read update history")
+		return
+	}
+	if q.Get("view") == "installs" || q.Get("view") == "archive" {
+		writeJSON(w, http.StatusOK, map[string]any{"items": attempts[:min(20, len(attempts))], "more": len(attempts) > 20})
 		return
 	}
 	writeJSON(w, http.StatusOK, attempts)

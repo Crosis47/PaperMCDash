@@ -42,6 +42,8 @@ type updateAttempt struct {
 	Status             string     `json:"status"`
 	Created            time.Time  `json:"created"`
 	QueuedAt           *time.Time `json:"queuedAt,omitempty"`
+	VerifiedAt         *time.Time `json:"verifiedAt,omitempty"`
+	ObservedAt         *time.Time `json:"observedAt,omitempty"`
 	LogBaseline        string     `json:"logBaseline,omitempty"`
 	LogArchives        []string   `json:"logArchivesAtQueue,omitempty"`
 	Startup            string     `json:"startup,omitempty"`
@@ -138,12 +140,9 @@ func (d *updateDelivery) attempt(ctx context.Context, id string) (updateAttempt,
 	return attempt, err
 }
 
-func (d *updateDelivery) attempts(ctx context.Context, active bool) ([]updateAttempt, error) {
-	query := "SELECT record FROM update_attempts WHERE server_path = ?"
-	if active {
-		query += " AND status IN ('publishing', 'queued', 'installed-unconfirmed')"
-	}
-	rows, err := d.db.QueryContext(ctx, query+" ORDER BY created DESC", d.pluginsDir)
+func (d *updateDelivery) attempts(ctx context.Context, clause string, args ...any) ([]updateAttempt, error) {
+	query := "SELECT record FROM update_attempts WHERE server_path = ? " + clause
+	rows, err := d.db.QueryContext(ctx, query, append([]any{d.pluginsDir}, args...)...)
 	if err != nil {
 		return nil, err
 	}

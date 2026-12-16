@@ -50,6 +50,7 @@
     <nav class="sidebar-nav" aria-label="Main navigation">
       <a class="nav-link" id="nav-dashboard" href="/"{{if eq .Page "dashboard"}} aria-current="page"{{end}}>Dashboard</a>
       <a class="nav-link" id="nav-updates" href="/updates"{{if eq .Page "updates"}} aria-current="page"{{end}}>Updates</a>
+      <a class="nav-link" id="nav-history" href="/updates/history"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "history"}} aria-current="page"{{end}}>Install history</a>
       <a class="nav-link" id="nav-sources" href="/sources"{{if eq .Page "sources"}} aria-current="page"{{end}}>Sources</a>
       <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "console"}} aria-current="page"{{end}}>Console</a>
       <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}>Files</a>
@@ -149,6 +150,7 @@
       <a href="/sources" id="tracked-count">View sources</a>
       <p id="updates-lookups" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
       <a href="#update-history" id="delivery-summary" hidden></a>
+      <a href="/updates/history" id="install-history-link" hidden>Install history →</a>
     </div>
     <p id="updates-scan-error" class="notice error" role="alert" hidden></p>
     <p id="updates-source-error" class="notice" role="status" hidden></p>
@@ -180,6 +182,37 @@
     <section id="update-history" class="inventory" aria-labelledby="update-history-heading" hidden>
       <div class="inventory-toolbar"><h2 id="update-history-heading" tabindex="-1">Update history</h2></div>
       <div id="update-attempts"></div>
+    </section>
+  </main>
+  <main id="history-view" class="layout"{{if ne .Page "history"}} hidden{{end}}>
+    <div class="page-heading">
+      <div>
+        <h1>Install history</h1>
+        <p class="directory">Verified installs and rollbacks stay on Updates for 14 days. They remain searchable here.</p>
+      </div>
+      <a href="/updates">Back to updates</a>
+    </div>
+    <p id="history-feedback" class="notice" role="status" hidden></p>
+    <section class="inventory" aria-labelledby="history-heading">
+      <div class="inventory-toolbar">
+        <h2 id="history-heading" tabindex="-1">Verified installs</h2>
+        <input type="search" id="history-search" aria-label="Search install history" placeholder="Plugin, JAR, version or provider…">
+        <select id="history-view-filter" aria-label="Filter install history">
+          <option value="installs">All verified installs</option>
+          <option value="archive">Archived only</option>
+        </select>
+        <select id="history-order" aria-label="Sort install history">
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+      </div>
+      <div id="history-results"></div>
+      <p id="history-empty" class="empty" role="status">Loading install history…</p>
+      <div class="inventory-toolbar" id="install-pages" hidden>
+        <button id="install-prev" type="button">Previous</button>
+        <span id="history-range" role="status"></span>
+        <button id="install-next" type="button">Next</button>
+      </div>
     </section>
   </main>
   <main id="sources-view" class="layout"{{if ne .Page "sources"}} hidden{{end}}>

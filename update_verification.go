@@ -199,15 +199,19 @@ func (d *updateDelivery) reconcile(ctx context.Context, attempt updateAttempt, c
 	if startup := d.firstStartup(attempt, current, archives); startup.id != "" {
 		attempt.Startup = startup.id
 		attempt.Status, attempt.Evidence = startupOutcome(startup.lines, attempt)
+		if attempt.Status == "verified" {
+			now := time.Now().UTC()
+			attempt.VerifiedAt = &now
+		}
 	}
 	return attempt
 }
 
-func (d *updateDelivery) monitor(ctx context.Context) {
+func (app *dashboard) monitorUpdates(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
-		if err := d.refreshAttempts(ctx); err != nil && ctx.Err() == nil {
+		if err := app.refreshAttempts(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("Verify plugin updates: %v", err)
 		}
 		select {
@@ -218,12 +222,43 @@ func (d *updateDelivery) monitor(ctx context.Context) {
 	}
 }
 
-func (d *updateDelivery) refreshAttempts(ctx context.Context) error {
+// Publish the installed descriptor immediately. Readers may still be using the
+// old snapshot, and its release checks belong to the old JAR's hashes.
+func (app *dashboard) refreshInstalled(ctx context.Context, attempt updateAttempt) bool {
+	installed, err := inspectUpdateFile(ctx, app.delivery.pluginsDir, attempt.Filename)
+	if err != nil || installed.SHA256 != attempt.ReplacementHash {
+		return true // A scan can reconcile a concurrent change or removal.
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	for i, old := range app.state.Plugins {
+		if old.Filename != installed.Filename {
+			continue
+		}
+		if old.SHA256 == installed.SHA256 {
+			return false
+		}
+		if installed.Key == old.Key {
+			installed.Choice = old.Choice
+		}
+		installed.Duplicate = old.Duplicate
+		installed.Suggestions = suggestedSources(installed)
+		installed.Sources = sourceListings(installed, nil, nil)
+		plugins := slices.Clone(app.state.Plugins)
+		plugins[i] = installed
+		app.state.Plugins = plugins
+		break
+	}
+	return true
+}
+
+func (app *dashboard) refreshAttempts(ctx context.Context) error {
+	d := app.delivery
 	if !d.mu.TryLock() {
 		return nil
 	}
 	defer d.mu.Unlock()
-	attempts, err := d.attempts(ctx, true)
+	attempts, err := d.attempts(ctx, "AND status IN ('publishing', 'queued', 'installed-unconfirmed') ORDER BY created DESC")
 	if err != nil || len(attempts) == 0 {
 		return err
 	}
@@ -232,9 +267,29 @@ func (d *updateDelivery) refreshAttempts(ctx context.Context) error {
 	if archiveErr != nil {
 		current = startupLog{}
 	}
+	// Batch installations from the same restart. A scan already in progress
+	// may have read the old JARs, so discard its result and scan again.
+	rescan := false
+	defer func() {
+		if rescan {
+			app.mu.Lock()
+			app.startScanLocked(true)
+			app.mu.Unlock()
+		}
+	}()
 	for _, attempt := range attempts {
 		next := d.reconcile(ctx, attempt, current, archives)
 		if next.Status != attempt.Status || next.Startup != attempt.Startup || len(next.Evidence) != len(attempt.Evidence) {
+			if next.Status != attempt.Status {
+				switch next.Status {
+				case "installed-unconfirmed", "verified", "startup-failed":
+					if app.refreshInstalled(ctx, next) {
+						rescan = true
+					}
+				case "installed-changed":
+					rescan = true
+				}
+			}
 			if err := d.save(ctx, next); err != nil {
 				return err
 			}

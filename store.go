@@ -53,7 +53,13 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		PRIMARY KEY (server_path, id)
 	);
 	CREATE UNIQUE INDEX IF NOT EXISTS active_update_per_plugin ON update_attempts (server_path, plugin)
-		WHERE status IN ('publishing', 'queued')`)
+		WHERE status IN ('publishing', 'queued');
+	-- Older records lack a confirmation time. Start their two weeks once,
+	-- without treating the queue date as evidence of successful startup.
+	UPDATE update_attempts SET record = CAST(json_set(CAST(record AS TEXT),
+		'$.observedAt', strftime('%Y-%m-%dT%H:%M:%SZ','now')) AS BLOB)
+		WHERE status = 'verified' AND json_extract(CAST(record AS TEXT), '$.verifiedAt') IS NULL
+		AND json_extract(CAST(record AS TEXT), '$.observedAt') IS NULL`)
 	if err != nil {
 		db.Close()
 		return nil, err

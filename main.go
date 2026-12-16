@@ -135,7 +135,7 @@ func run() error {
 		app.provider = newModrinth()
 		app.catalog = newSourceCatalog()
 	}
-	app.worker.Go(func() { delivery.monitor(ctx) })
+	app.worker.Go(func() { app.monitorUpdates(ctx) })
 	app.startScan()
 	if *interval > 0 {
 		go func() {

@@ -256,6 +256,9 @@ td button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
 .badge.change-Minor { background: var(--review-bg); color: var(--review-text); }
 .badge.change-Patch { background: light-dark(#e1ebff,#223451); color: light-dark(#214f9e,#aaccff); }
 #update-history { margin-top: 20px; }
+#history-view .inventory-toolbar { flex-wrap: wrap; }
+#history-view input { width: min(100%, 300px); }
+#install-pages { justify-content: center; border-top: 1px solid var(--border); }
 .update-attempt:target { background: var(--highlight-bg); }
 .update-attempt { overflow-wrap: anywhere; }
 #update-review { margin: 0 0 0 auto; max-width: 100%; max-height: 100dvh; height: 100dvh; width: min(560px,100%); border-radius: 0; }

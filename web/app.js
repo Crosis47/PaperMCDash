@@ -543,13 +543,18 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
   return section;
 }
 
-async function refreshUpdateHistory() {
+async function refreshUpdateHistory(refreshReleases = false) {
   let next;
   try {
-    next = await request('/api/update-history');
+    next = await request('/api/update-history?view=recent');
+    $('install-history-link').hidden = false;
+    // Fetch offers after verification so a newly installed release cannot
+    // become selectable between the history and release list renders.
+    if (refreshReleases) await refreshUpdates();
   } catch (error) {
     historyReady = false;
     renderUpdates();
+    if (refreshReleases && !next) await refreshUpdates();
     throw error;
   }
   if (historyReady && JSON.stringify(next) === JSON.stringify(updateHistory)) return;
@@ -569,6 +574,52 @@ async function refreshUpdateHistory() {
   if (location.hash === '#update-history' && next.length) $('update-history').scrollIntoView();
 }
 
+function setupInstallHistory() {
+  const search = $('history-search');
+  const filter = $('history-view-filter');
+  const order = $('history-order');
+  let offset = 0;
+  let nextOffset = 0;
+  let timer;
+  let sequence = 0;
+  async function load(start, moveFocus = false) {
+    clearTimeout(timer);
+    const current = ++sequence;
+    const query = new URLSearchParams({ view: filter.value, search: search.value.trim(), order: order.value, offset: start });
+    const empty = $('history-empty');
+    $('install-pages').hidden = true;
+    $('history-results').replaceChildren();
+    empty.hidden = false;
+    empty.textContent = 'Loading install history…';
+    try {
+      const { items, more } = await request(`/api/update-history?${query}`);
+      if (current !== sequence) return;
+      offset = start;
+      nextOffset = start + items.length;
+      $('history-results').replaceChildren(...items.map(item => renderUpdateAttempt(item, false)));
+      empty.hidden = Boolean(items.length);
+      empty.textContent = search.value.trim() ? 'No matching installs.' :
+        filter.value === 'archive' ? 'No archived installs yet.' : 'No verified installs yet.';
+      $('install-pages').hidden = !items.length && !start;
+      $('install-prev').disabled = !start;
+      $('install-next').disabled = !more;
+      $('history-range').textContent = items.length ? `Showing ${start + 1}–${nextOffset}` : 'No more installs';
+      if (moveFocus) $('history-heading').focus();
+    } catch (error) {
+      if (current === sequence) empty.textContent = error.message;
+    }
+  }
+  search.addEventListener('input', () => {
+    sequence++;
+    clearTimeout(timer);
+    timer = setTimeout(() => load(0), 200);
+  });
+  for (const select of [filter, order]) select.addEventListener('change', () => load(0));
+  $('install-prev').addEventListener('click', () => load(Math.max(0, offset - 20), true));
+  $('install-next').addEventListener('click', () => load(nextOffset, true));
+  load(0);
+}
+
 function renderUpdateAttempt(attempt, expanded) {
   const article = element('article', '', 'update-attempt');
   article.id = `attempt-${attempt.id}`;
@@ -582,12 +633,16 @@ function renderUpdateAttempt(attempt, expanded) {
     'publication-interrupted': 'Queue file missing · Original JAR still installed',
     'installed-changed': 'Installed JAR missing or changed outside this attempt',
   }[attempt.status];
-  article.append(element('p', `${status} · ${date.format(new Date(attempt.queuedAt || attempt.created))}`, 'directory'));
+  const when = date.format(new Date(attempt.verifiedAt || attempt.queuedAt || attempt.created));
+  const label = attempt.observedAt ? 'Queued ' : '';
+  article.append(element('p', `${status} · ${label}${when}`, 'directory'));
   const details = element('details');
   details.dataset.attempt = attempt.id;
   details.open = expanded;
   const metadata = element('dl', '', 'metadata');
   metadataField(metadata, 'Artifact', attempt.artifact, true);
+  if (attempt.verifiedAt && attempt.queuedAt) metadataField(metadata, 'Queued', date.format(new Date(attempt.queuedAt)));
+  if (attempt.observedAt) metadataField(metadata, 'First observed as verified', date.format(new Date(attempt.observedAt)));
   metadataField(metadata, 'Release provider', attempt.release?.provider);
   metadataField(metadata, 'Compatibility', attempt.release ? releaseCompatibility(attempt.release)[0] : rollback ? 'Previously installed' : 'Compatibility unknown');
   const publishedHashes = [['SHA-512', attempt.release?.sha512], ['SHA-256', attempt.release?.sha256], ['SHA-1', attempt.release?.sha1], ['MD5', attempt.release?.md5]]
@@ -628,10 +683,12 @@ function deliveryButton(attempt, label, rollback) {
     try {
       if (rollback) await request(`/api/update-history/${attempt.id}/rollback`, { method: 'POST' });
       else await queueRequest(attempt);
-      showMessage('updates-feedback', `${attempt.plugin} ${rollback ? 'rollback' : 'update'} queued. Restart Paper to apply it.`);
-      await refreshUpdateHistory();
+      showMessage(page === 'history' ? 'history-feedback' : 'updates-feedback', `${attempt.plugin} ${rollback ? 'rollback' : 'update'} queued. Restart Paper to apply it.`);
+      if (page !== 'history') await refreshUpdateHistory();
+      else $('history-feedback').scrollIntoView();
     } catch (error) {
-      showMessage('updates-feedback', error.message);
+      showMessage(page === 'history' ? 'history-feedback' : 'updates-feedback', error.message);
+      if (page === 'history') $('history-feedback').scrollIntoView();
     } finally {
       button.disabled = false;
     }
@@ -1087,24 +1144,24 @@ async function refresh() {
       state = next;
       render();
     }
-    if (page === 'dashboard' || page === 'updates') {
+    if (page === 'updates' && !readOnly && state.canStage) {
+      await refreshUpdateHistory(true).catch((error) => {
+        showMessage('updates-feedback', error.message);
+      });
+    } else if (page === 'dashboard' || page === 'updates') {
       try {
         await refreshUpdates();
       } catch (error) {
         showMessage(page === 'updates' ? 'updates-feedback' : sourceError, error.message);
       }
     }
-    if (page === 'updates' && !readOnly && state.canStage) {
-      await refreshUpdateHistory().catch((error) => {
-        if (updates.some((update) => update.canStage)) showMessage('updates-feedback', error.message);
-      });
-    }
   } catch (error) {
     scanButton.disabled = false;
     scanStatus.textContent = 'Dashboard connection unavailable';
     showMessage(scanError, error.message);
   } finally {
-    pollTimer = setTimeout(refresh, state.scanning ? 1000 : 15000);
+    const queued = updateHistory.some(item => ['publishing', 'queued'].includes(item.status));
+    pollTimer = setTimeout(refresh, state.scanning ? 1000 : queued ? 3000 : 15000);
   }
 }
 
@@ -1692,5 +1749,7 @@ if (page === 'console') {
   refreshConsole();
 } else if (page === 'files') {
   setupFileManager();
+} else if (page === 'history') {
+  setupInstallHistory();
 } else setInterval(refreshLookupCountdowns, 1000);
-if (page !== 'files') refresh();
+if (page !== 'files' && page !== 'history') refresh();

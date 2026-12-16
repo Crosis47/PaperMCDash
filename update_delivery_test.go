@@ -32,7 +32,8 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &dashboard{db: db, delivery: delivery, state: snapshot{Directory: plugins, Plugins: inventory}}
+	app := &dashboard{ctx: t.Context(), db: db, delivery: delivery, state: snapshot{Directory: plugins, Plugins: inventory}}
+	defer app.worker.Wait()
 	checksumRelease := &Release{SHA512: strings.Repeat("0", 128)}
 	withChecksum := pluginUpdate{plugin: inventory[0], Filename: filename, Release: checksumRelease}
 	if _, err := delivery.stage(t.Context(), withChecksum, "publisher.jar", bytes.NewReader(replacement)); err == nil || !strings.Contains(err.Error(), "published SHA-512") {
@@ -92,7 +93,7 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 	if err := os.Remove(attempt.Destination); err != nil {
 		t.Fatal(err)
 	}
-	if err := delivery.refreshAttempts(t.Context()); err != nil {
+	if err := app.refreshAttempts(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	applied, err := delivery.attempt(t.Context(), attempt.ID)
@@ -102,6 +103,87 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 	call("/api/update-history/"+attempt.ID+"/rollback", "", nil, http.StatusOK)
 	assertBytes(attempt.Destination, original)
 	assertBytes(filepath.Join(plugins, filename), replacement)
+	app.worker.Wait()
+	if app.state.Plugins[0].SHA256 != applied.ReplacementHash {
+		t.Fatal("inventory did not refresh after installation without startup logs")
+	}
+	writeFile(t, plugins, filename, original)
+	if err := os.Remove(attempt.Destination); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.refreshAttempts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app.worker.Wait()
+	if app.state.Plugins[0].SHA256 != applied.OriginalHash {
+		t.Fatal("inventory did not refresh after rollback")
+	}
+}
+
+func TestVerifiedUpdateLeavesEligibleListDuringScan(t *testing.T) {
+	ctx := t.Context()
+	dir, data := t.TempDir(), t.TempDir()
+	db, err := openStore(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	delivery, err := newUpdateDelivery(db, dir, data, "", filepath.Join(data, "latest.log"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const filename = "VoidGen-2.3.9.jar"
+	install := func(version string) Plugin {
+		t.Helper()
+		writeFile(t, dir, filename, jarBytes(t, map[string]string{
+			"plugin.yml": "name: VoidGen\nmain: test.VoidGen\nversion: " + version + "\n",
+		}))
+		plugin, err := inspectUpdateFile(ctx, dir, filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plugin
+	}
+	old := install("2.3.9")
+	old.Choice = &Source{Provider: "Modrinth", Project: "VoidGen"}
+	old.Sources = []SourceListing{{Source: *old.Choice, Tracked: true,
+		Release: &Release{Version: "2.4.0"}, ReleaseState: "newer-release"}}
+	other := old
+	other.Name, other.Key, other.Filename = "Other", "other", "other.jar"
+	snapshotBefore := []Plugin{old, other}
+	app := dashboard{ctx: ctx, db: db, delivery: delivery, state: snapshot{
+		Directory: dir, Plugins: snapshotBefore, Scanning: true,
+	}}
+	if rows, _ := app.updateCandidates(); len(rows) != 2 {
+		t.Fatalf("expected two initial offers, got %+v", rows)
+	}
+	installed := install("2.4.0")
+	queued := time.Now().Add(-time.Minute)
+	attempt := updateAttempt{ID: "voidgen", Plugin: old.Name, Filename: filename, Status: "queued",
+		Created: queued, QueuedAt: &queued, Destination: filepath.Join(delivery.updateDir, filename),
+		OriginalHash: old.SHA256, ReplacementHash: installed.SHA256,
+		OriginalVersion: old.Version, ReplacementVersion: installed.Version}
+	if err := delivery.save(ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, data, "latest.log", []byte("Initializing plugins...\nEnabling VoidGen v2.4.0\n[Server thread/INFO]: Done (3s)! For help\n"))
+	if err := app.refreshAttempts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := delivery.attempt(ctx, attempt.ID); err != nil || got.Status != "verified" || got.VerifiedAt == nil {
+		t.Fatalf("history: %+v, %v", got, err)
+	}
+	if rows, _ := app.updateCandidates(); len(rows) != 1 || rows[0].Name != "Other" {
+		t.Fatalf("expected only the unrelated offer, got %+v", rows)
+	}
+	got := app.state.Plugins[0]
+	if !app.pending || got.Version != "2.4.0" || got.SHA256 != installed.SHA256 || got.Choice != old.Choice || snapshotBefore[0].Version != "2.3.9" {
+		t.Fatalf("incorrect inventory refresh: %+v, pending=%v", got, app.pending)
+	}
+	app.pending = false
+	if err := app.refreshAttempts(ctx); err != nil || app.pending {
+		t.Fatalf("unchanged history triggered another scan: %v", err)
+	}
 }
 
 func TestStageForRestart(t *testing.T) {
