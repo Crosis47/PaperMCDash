@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.17] - 2026-12-17
+
 ### Added
 
 - Track public Jenkins jobs and direct JAR downloads from plugin details. Saved Jenkins and JAR publisher links are recognized automatically. SHA-256 comparisons distinguish snapshot builds with identical version labels.
@@ -182,7 +184,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.16...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.17...HEAD
+[0.2.0-beta.17]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.16...v0.2.0-beta.17
 [0.2.0-beta.16]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.15...v0.2.0-beta.16
 [0.2.0-beta.15]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.14...v0.2.0-beta.15
 [0.2.0-beta.14]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.13...v0.2.0-beta.14
