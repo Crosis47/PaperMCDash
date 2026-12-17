@@ -103,6 +103,10 @@ func TestLogHistory(t *testing.T) {
 	if got := get("/"+name+"?search=SHUTDOWN", true, 200); !strings.Contains(got, "shutdown") || strings.Contains(got, "startup") {
 		t.Fatal("search did not reach the end of the compressed log")
 	}
+	if got := get("/"+name+"?rule=line:like:%25SHUTDOWN&rule=line:not-like:start", true, 200); !strings.Contains(got, "shutdown") || strings.Contains(got, "startup") {
+		t.Fatal("archive filters did not reach the last page")
+	}
+	get("/"+name+"?rule=message:invalid:text", true, 400)
 	const live = "[12:10:00] [Server thread/INFO]: Spawn loaded\n[12:10:01] [Server thread/WARN]: Spawn delayed\n[12:10:02] [Server thread/ERROR]: Spawn failed\n"
 	writeFile(t, dir, "latest.log", []byte(strings.Repeat("old line\n", historyPageSize/8)+live))
 	get("/latest.log", false, 403)
@@ -128,6 +132,14 @@ func TestLogHistory(t *testing.T) {
 	if filtered.Output != "[12:10:02] [Server thread/ERROR]: Spawn failed\n" || filtered.More {
 		t.Fatalf("wrong filtered result %+v", filtered)
 	}
+	check("tail=1&rule=level:equal:ERROR&rule=message:equal:spawn+loaded&match=any&hide=WARN")
+	if filtered.Output != "[12:10:00] [Server thread/INFO]: Spawn loaded\n[12:10:02] [Server thread/ERROR]: Spawn failed\n" {
+		t.Fatalf("wrong match-any result %q", filtered.Output)
+	}
+	check("rule=message:like:spawn&rule=level:not-equal:INFO&rule=message:not-ends:delayed")
+	if filtered.Output != "[12:10:02] [Server thread/ERROR]: Spawn failed\n" {
+		t.Fatalf("wrong match-all result %q", filtered.Output)
+	}
 	check("hide=WARN&hide=ERROR")
 	if !filtered.More || filtered.Next == 0 {
 		t.Fatal("missing next page")
@@ -135,5 +147,32 @@ func TestLogHistory(t *testing.T) {
 	check(fmt.Sprintf("hide=WARN&hide=ERROR&offset=%d", filtered.Next))
 	if filtered.More || !strings.HasSuffix(filtered.Output, "Spawn loaded\n") {
 		t.Fatal("invalid filtered cursor")
+	}
+}
+
+func TestLogRuleOperators(t *testing.T) {
+	const line = "[12:34:56.123] [Server thread/INFO]: [VoidGen] World: spawn loaded.\r\n"
+	for encoded, want := range map[string]bool{
+		"line:equal:" + strings.TrimSpace(line): true,
+		"plugin:equal:VOIDGEN":                  true,
+		"plugin:not-equal:voidgen":              false,
+		"message:equal:World: spawn loaded.":    true,
+		"message:equal:spawn":                   false,
+		"message:not-equal:spawn":               true,
+		"message:like:SPAWN":                    true,
+		"message:like:world%sp_wn%":             true,
+		"message:not-like:%sp_wn%":              false,
+		"message:not-like:failed":               true,
+		"message:like:%[a-z]%":                  false,
+		"message:starts:world:":                 true,
+		"message:not-starts:world":              false,
+		"message:ends:loaded.":                  true,
+		"message:not-ends:loaded.":              false,
+		"level:equal:info":                      true,
+	} {
+		rules, err := parseLogRules([]string{encoded})
+		if err != nil || (logFilter{rules: rules}).matches([]byte(line)) != want {
+			t.Errorf("rule %q, expected %v, err %v", encoded, want, err)
+		}
 	}
 }

@@ -127,6 +127,9 @@ function renderConsoleOutput(text) {
 function setupLogHistory() {
   const search = $('log-search');
   const exclude = $('log-exclude');
+  const rules = $('log-rule-list');
+  const match = $('log-match');
+  const addRule = $('log-add-rule');
   const follow = $('log-follow');
   const levels = Array.from(document.querySelectorAll('[data-level]'));
   let debounce;
@@ -226,6 +229,11 @@ function setupLogHistory() {
       const query = new URLSearchParams({ offset: positions[index], search: search.value.trim() });
       for (const button of levels) if (button.getAttribute('aria-pressed') === 'false') query.append('hide', button.dataset.level);
       for (const term of exclude.value.split(',').map(t => t.trim()).filter(Boolean)) query.append('exclude', term);
+      query.set('match', match.value);
+      for (const row of rules.children) {
+        const value = row.querySelector('.rule-value').value;
+        if (value.trim()) query.append('rule', [row.querySelector('.rule-field').value, row.querySelector('.rule-operator').value, value].join(':'));
+      }
       if (following()) query.set('tail', '1');
       const url = '/api/console/logs/' + encodeURIComponent(selected) + '?' + query;
       const result = await request(url, { signal: controller.signal });
@@ -321,12 +329,34 @@ function setupLogHistory() {
     clearTimeout(debounce);
     if (selected) selectFile(selected);
   }
-  for (const input of [search, exclude]) input.addEventListener('input', () => {
-    if (input === search && search.value.trim()) follow.checked = false;
+  function scheduleApply(event) {
+    if (event.target === search && search.value.trim()) follow.checked = false;
     pending?.abort();
     clearTimeout(debounce);
     debounce = setTimeout(apply, 250);
+  }
+  function updateRules() {
+    $('log-rules').hidden = !rules.childElementCount;
+    addRule.disabled = rules.childElementCount >= 12;
+  }
+  addRule.addEventListener('click', () => {
+    const row = $('log-rule-template').content.firstElementChild.cloneNode(true);
+    rules.append(row);
+    updateRules();
+    const input = row.querySelector('.rule-value');
+    row.querySelector('.rule-field').addEventListener('change', event => {
+      input.placeholder = { level: 'INFO, WARN, ERROR…', plugin: 'Plugin name', line: 'Full log line…' }[event.target.value] || 'Enter text…';
+    });
+    row.querySelector('button').addEventListener('click', () => {
+      row.remove();
+      updateRules();
+      apply();
+      addRule.focus();
+    });
+    input.focus();
   });
+  for (const input of [search, exclude, rules]) input.addEventListener('input', scheduleApply);
+  match.addEventListener('change', apply);
   for (const button of levels) button.addEventListener('click', () => {
     button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
     apply();
@@ -334,6 +364,9 @@ function setupLogHistory() {
   follow.addEventListener('change', apply);
   $('log-reset').addEventListener('click', () => {
     search.value = exclude.value = '';
+    rules.replaceChildren();
+    match.value = 'all';
+    updateRules();
     for (const button of levels) button.setAttribute('aria-pressed', 'true');
     apply();
   });

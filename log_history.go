@@ -117,7 +117,12 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 				offset += int64(len(first)) - 1
 			}
 		}
-		filter := logFilter{search: strings.ToLower(q.Get("search")), hidden: q["hide"], exclude: q["exclude"]}
+		rules, err := parseLogRules(q["rule"])
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		filter := logFilter{search: strings.ToLower(q.Get("search")), hidden: q["hide"], exclude: q["exclude"], rules: rules, anyRule: q.Get("match") == "any"}
 		for i, term := range filter.exclude {
 			filter.exclude[i] = strings.ToLower(term)
 		}
@@ -182,6 +187,8 @@ func archiveTimes(ctx context.Context, reader io.Reader, compressed bool) (logTi
 type logFilter struct {
 	search          string
 	hidden, exclude []string
+	rules           []logRule
+	anyRule         bool
 }
 
 var logLevel = regexp.MustCompile(`(?i)(?:/|\[)(INFO|WARN(?:ING)?|ERROR|FATAL|SEVERE|DEBUG|TRACE)\]`)
@@ -208,7 +215,7 @@ func (f logFilter) matches(line []byte) bool {
 			return false
 		}
 	}
-	return strings.Contains(text, f.search)
+	return strings.Contains(text, f.search) && (len(f.rules) == 0 || f.matchesRules(text, level))
 }
 
 func readArchivePage(ctx context.Context, file *os.File, offset int64, compressed bool, filter logFilter) ([]byte, int64, bool, error) {
@@ -235,7 +242,7 @@ func readArchivePage(ctx context.Context, file *os.File, offset int64, compresse
 	} else if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		return nil, 0, false, err
 	}
-	if filter.search != "" || len(filter.hidden)+len(filter.exclude) > 0 {
+	if filter.search != "" || len(filter.hidden)+len(filter.exclude)+len(filter.rules) > 0 {
 		// The cursor counts uncompressed input bytes, including hidden lines.
 		lines := bufio.NewReaderSize(reader, historyPageSize)
 		var out []byte

@@ -48,6 +48,12 @@ func TestSpigotDirectDownloadRequiresFreeMirroredJar(t *testing.T) {
 			if listing.Release == nil || canDownloadUpdate(listing.Release) != test.download {
 				t.Fatalf("unexpected artifact: %+v", listing.Release)
 			}
+			if listing.Release.Premium != (test.name == "premium") {
+				t.Fatalf("wrong premium status: %+v", listing.Release)
+			}
+			if listing.Release.Premium && (listing.Release.URL != source.URL || listing.Release.NotesURL != source.URL+"/updates" || listing.Release.Download != "") {
+				t.Fatalf("premium release must link to the resource without a direct download: %+v", listing.Release)
+			}
 		})
 	}
 }

@@ -313,6 +313,9 @@ tbody tr:hover { background: var(--row-bg); }
 .badge.good { background: var(--success-bg); color: var(--success-text); }
 .badge.review { background: var(--review-bg); color: var(--review-text); }
 .badge.issue { background: var(--error-bg); color: var(--error-text); }
+.badge.premium { margin-top: 4px; background: var(--review-bg); color: var(--review-text); }
+.jar-drop { border: 1px dashed var(--accent); color: var(--accent); background: transparent; }
+.jar-dragging { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--highlight-bg); }
 .empty { padding: 32px 18px; text-align: center; color: var(--muted); border-top: 1px solid var(--border); }
 dialog { border: 1px solid var(--strong-border); border-radius: 14px; background: var(--panel); color: inherit; width: min(650px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 22px; }
 dialog::backdrop { background: var(--overlay, rgb(0 0 0 / 55%)); }
@@ -783,6 +786,20 @@ body { --pane-width: clamp(392px, 30vw, 570px); }
 .history-body > * { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
 .log-filters, .log-levels { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
 .log-filters input { flex: 1 1 190px; min-width: 0; }
+#log-rules { max-height: 26dvh; overflow: auto; flex: none; padding: 8px; border-radius: 8px; background: var(--page-bg); }
+.log-rule-header, .log-rule { display: flex; align-items: center; gap: 8px; }
+.log-rule-header small { color: var(--muted); }
+.log-rule { margin-top: 8px; }
+.log-rule input { flex: 1; min-width: 0; }
+.log-rule select { min-width: 0; max-width: 32%; }
+.history-body > section { overflow: auto; }
+#history-output { min-height: 150px; }
+@media (max-width: 1050px) {
+  .log-rule { display: grid; grid-template-columns: 1fr 1fr auto; }
+  .log-rule select { max-width: 100%; }
+  .log-rule input { grid-column: 1 / 3; width: 100%; }
+  .log-rule button { grid-column: 3; grid-row: 1 / 3; }
+}
 .log-levels button { font-size: 13px; padding: 5px 9px; min-height: 30px; }
 .log-levels [aria-pressed=true] { background: var(--highlight-bg); color: var(--accent); border-color: var(--highlight-border); }
 .log-levels [aria-pressed=false] { text-decoration: line-through; color: var(--muted); }

@@ -107,6 +107,10 @@ function releaseEntry(release, caption, linked) {
   const entry = element('div', '', 'release-entry');
   if (caption) entry.append(element('small', caption));
   entry.append(linked ? link(release.version, release.url) : element('span', release.version, 'version'));
+  if (release.premium) {
+    entry.append(element('span', 'Premium', 'badge premium'));
+    if (linked) entry.append(actionLink('Download from Spigot ↗', release.url));
+  }
   const [compatibility, style] = releaseCompatibility(release);
   entry.append(element('small', compatibility, `source-release ${style}`));
   if (linked && release.download) {
@@ -350,6 +354,7 @@ function releasePageAction(release, notesLabel = 'Release notes') {
 }
 
 function updateDownload(update) {
+  if (update.release.premium) return actionLink('Download from Spigot ↗', update.release.url);
   return update.status === 'newer-release' && actionLink('Download JAR', update.release.download);
 }
 
@@ -400,7 +405,7 @@ function openUpdateReview(update) {
   if (Number.isFinite(published) && !release.published.startsWith('0001-')) {
     metadataField(metadata, 'Published', date.format(published));
   }
-  metadataField(metadata, 'Tracked source', release.provider);
+  metadataField(metadata, 'Tracked source', release.premium ? 'SpigotMC · Premium' : release.provider);
   metadataField(metadata, 'Upstream artifact', release.artifact, true);
   const hashes = element('dl', '', 'metadata');
   metadataField(hashes, 'Published SHA-256', release.sha256, true);
@@ -475,6 +480,9 @@ function queueRequest(attempt) {
 }
 
 function queuePrompt(attempt) {
+  if (attempt.release?.premium) {
+    return `Queue ${attempt.artifact} for ${attempt.plugin} ${attempt.replacementVersion} at ${attempt.destination}?\n\nThe plugin name and version match. No publisher checksum is available. Confirm that you downloaded this JAR from the trusted publisher and checked compatibility.`;
+  }
   return `Queue ${attempt.artifact} (${attempt.plugin} ${attempt.replacementVersion}) at ${attempt.destination}?${attempt.needsReview ? ' Confirm that you accept the release or artifact uncertainty.' : ''}`;
 }
 
@@ -489,6 +497,26 @@ async function stageForRestart(path, file) {
   if (attempt.status !== 'staged') throw new Error('Check Update history for the queue status.');
   if (attempt.needsReview && !window.confirm(queuePrompt(attempt))) return attempt;
   return queueRequest(attempt);
+}
+
+async function submitReplacement(path, file, dialogID, feedbackID = 'updates-feedback') {
+  const dialog = dialogID && $(dialogID);
+  showMessage(feedbackID, 'Verifying and queuing the replacement JAR…');
+  try {
+    const attempt = await stageForRestart(path, file);
+    if (page !== 'dashboard') {
+      location.assign('/updates#update-history');
+      return;
+    }
+    dialog?.close();
+    const outcome = attempt.status === 'queued' ? 'queued. Restart Paper to apply it.' : 'staged only. You can queue it later in Update history.';
+    showMessage('updates-feedback', `${attempt.plugin} ${attempt.replacementVersion} ${outcome}`);
+    await refreshUpdateHistory();
+    if (dialog) $('update-history-heading').focus();
+  } catch (error) {
+    if (page === 'dashboard') await refreshUpdateHistory().catch(err => showMessage('updates-feedback', err.message));
+    showMessage(dialog?.open ? feedbackID : 'updates-feedback', error.message);
+  }
 }
 
 function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts) {
@@ -520,22 +548,9 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
   input.addEventListener('change', () => { upload.disabled = !input.files.length; });
   async function stage(file) {
     input.disabled = upload.disabled = download.disabled = choose.disabled = true;
-    showMessage(feedbackID, 'Verifying and queuing the replacement JAR…');
     try {
       const path = !file && artifacts?.length ? `${endpoint}?artifact=${encodeURIComponent(choose.value)}` : endpoint;
-      const attempt = await stageForRestart(path, file);
-      if (page !== 'dashboard') {
-        location.assign('/updates#update-history');
-        return;
-      }
-      $(dialogID).close();
-      const outcome = attempt.status === 'queued' ? 'queued. Restart Paper to apply it.' : 'staged only. You can queue it later in Update history.';
-      showMessage('updates-feedback', `${attempt.plugin} ${attempt.replacementVersion} ${outcome}`);
-      await refreshUpdateHistory();
-      $('update-history-heading').focus();
-    } catch (error) {
-      if (page === 'dashboard') await refreshUpdateHistory().catch(err => showMessage('updates-feedback', err.message));
-      showMessage($(dialogID).open ? feedbackID : 'updates-feedback', error.message);
+      await submitReplacement(path, file, dialogID, feedbackID);
     } finally {
       choose.disabled = input.disabled = false;
       download.disabled = Boolean(artifacts?.length && !choose.value);
@@ -805,6 +820,62 @@ $('stage-selected').addEventListener('click', async () => {
   renderUpdates();
 });
 
+const uploadingReleases = new Set();
+
+// Prevent the browser from navigating away if a JAR misses its row.
+if (page === 'dashboard') {
+  for (const type of ['dragover', 'drop']) document.addEventListener(type, event => {
+    if (event.dataTransfer?.types.includes('Files') && !event.target.closest('input[type=file]')) event.preventDefault();
+  });
+}
+
+function premiumUpload(row, update) {
+  const file = element('input');
+  file.type = 'file';
+  file.accept = '.jar';
+  file.hidden = true;
+  const busy = uploadingReleases.has(update.id);
+  const choose = element('button', busy ? 'Verifying JAR…' : 'Drop or choose JAR', 'jar-drop');
+  choose.type = 'button';
+  choose.disabled = busy || stagingBatch;
+  choose.setAttribute('aria-label', `Choose a purchased JAR for ${update.name || update.filename} ${update.release.version}`);
+  choose.addEventListener('click', () => file.click());
+  file.addEventListener('change', () => upload(file.files));
+  row.addEventListener('dragover', event => {
+    if (choose.disabled || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    row.classList.add('jar-dragging');
+  });
+  row.addEventListener('dragleave', event => {
+    if (!row.contains(event.relatedTarget)) row.classList.remove('jar-dragging');
+  });
+  row.addEventListener('drop', event => {
+    row.classList.remove('jar-dragging');
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    upload(event.dataTransfer.files);
+  });
+  async function upload(files) {
+    if (choose.disabled || uploadingReleases.has(update.id)) return;
+    const jar = files[0];
+    if (files.length !== 1 || !jar.name.endsWith('.jar') || !jar.size || jar.size > 512 * 1024 * 1024) {
+      showMessage('updates-feedback', 'Choose one non-empty .jar file up to 512 MiB.');
+      file.value = '';
+      return;
+    }
+    uploadingReleases.add(update.id);
+    renderUpdates();
+    try {
+      await submitReplacement(`/api/updates/${update.id}/stage`, jar);
+    } finally {
+      uploadingReleases.delete(update.id);
+      renderUpdates();
+    }
+  }
+  return [choose, file];
+}
+
 function releaseRow(update, attempt) {
   const { filename, release, latest } = update;
   const name = update.name || filename;
@@ -827,6 +898,7 @@ function releaseRow(update, attempt) {
   const source = element('small', release.provider);
   if (Date.parse(release.published) > 0) source.append(` · ${new Date(release.published).toLocaleDateString()}`);
   info.append(element('strong', name), source);
+  if (release.premium) info.append(element('span', 'Premium', 'badge premium'));
   info.title = filename;
   identity.append(info);
   row.insertCell().append(identity);
@@ -837,7 +909,7 @@ function releaseRow(update, attempt) {
   row.insertCell().append(change ? element('span', change, `badge change-${change}`) : '—');
   const status = row.insertCell();
   const key = updateCategory(update);
-  if (!attempt || key !== 'available') {
+  if (!attempt || key === 'skipped') {
     status.append(element('span', releaseLabels[key], 'badge ' + ({available: 'good', review: 'review'}[key] || '')));
   }
   const [compatibility, style] = releaseCompatibility(release);
@@ -852,10 +924,15 @@ function releaseRow(update, attempt) {
   const review = element('button', 'Review');
   review.dataset.update = update.id;
   review.dataset.file = filename;
-  review.disabled = stagingBatch;
+  review.disabled = stagingBatch || uploadingReleases.has(update.id);
   review.setAttribute('aria-label', `Review ${name} update`);
   review.addEventListener('click', () => openUpdateReview(update));
   controls.append(review);
+  if (release.premium && !attempt && !update.skipped) {
+    const download = updateDownload(update);
+    if (download) controls.append(download);
+    if (historyReady && update.canStage && !readOnly) controls.append(...premiumUpload(row, update));
+  }
   if (attempt && attempt.status !== 'publishing') controls.append(unstageButton(attempt));
   const notes = releasePageAction(release, 'Notes ↗');
   if (notes) controls.append(notes);

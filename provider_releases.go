@@ -141,7 +141,9 @@ func (c *sourceCatalog) spigotRelease(ctx context.Context, source Source) (*Rele
 		if err := c.get(ctx, source.Provider, spigetAPI, endpoint, &resource); err == nil && strconv.FormatInt(resource.ID, 10) == source.Project {
 			switch {
 			case resource.Premium:
-				release.DownloadNote = "This SpigotMC resource requires a purchase or sign-in."
+				release.Premium = true
+				release.NotesURL, release.URL = release.URL, source.URL
+				release.DownloadNote = "Sign in to SpigotMC in your browser, download the purchased JAR, then select it here or drop it on the dashboard row."
 			case resource.External:
 				release.DownloadNote = "The publisher hosts this file elsewhere. Choose its repository as the tracked source if available."
 			case resource.Version.ID == version.ID && resource.File.Type == ".jar":

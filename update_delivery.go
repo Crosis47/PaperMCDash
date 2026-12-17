@@ -187,13 +187,12 @@ func (d *updateDelivery) stage(ctx context.Context, update pluginUpdate, artifac
 	if replacement.SHA256 == installed.SHA256 {
 		return updateAttempt{}, errors.New("this JAR is already installed")
 	}
-	if update.Release != nil && update.Release.Provider == "SpigotMC" && update.Release.Download != "" {
-		version := func(value string) string { return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), "v") }
-		if version(replacement.Version) != version(update.Release.Version) {
+	if update.Release != nil && update.Release.Provider == "SpigotMC" && (update.Release.Download != "" || update.Release.Premium) {
+		if !sameVersion(replacement.Version, update.Release.Version) {
 			return updateAttempt{}, fmt.Errorf("the SpigotMC download declares version %q, expected %q. Review the current upstream file", replacement.Version, update.Release.Version)
 		}
 	}
-	approvedArtifact := update.Release != nil && update.Release.Compatibility == "compatible" &&
+	approvedArtifact := update.Release != nil && !update.Release.Premium && update.Release.Compatibility == "compatible" &&
 		artifact == update.Release.Artifact && (update.Release.SHA256 != "" || update.Release.SHA512 != "")
 	attempt := updateAttempt{
 		ID: id, Plugin: installed.Name, Filename: installed.Filename, Artifact: artifact,

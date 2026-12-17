@@ -64,7 +64,7 @@ func artifactURL(provider, value string) bool {
 }
 
 func canDownloadUpdate(release *Release) bool {
-	return release != nil && validUpdateFilename(release.Artifact) &&
+	return release != nil && !release.Premium && validUpdateFilename(release.Artifact) &&
 		(artifactURL(release.Provider, release.Download) || release.Provider == "GitHub" && artifactURL("GitHub", release.githubAsset))
 }
 

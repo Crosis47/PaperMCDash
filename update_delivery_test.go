@@ -13,6 +13,78 @@ import (
 	"time"
 )
 
+func TestPremiumSpigotUpload(t *testing.T) {
+	ctx := t.Context()
+	dir, data := t.TempDir(), t.TempDir()
+	db, err := openStore(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	d, err := newUpdateDelivery(db, dir, data, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar := func(name, version string) []byte {
+		return jarBytes(t, map[string]string{"plugin.yml": strings.NewReplacer("Example", name, "1.12", version).Replace(bukkitFixture)})
+	}
+	original, replacement := jar("Example", "1.12"), jar("Example", "2.0")
+	writeFile(t, dir, "custom.jar", original)
+	plugins, err := scanPlugins(ctx, dir)
+	if err != nil || len(plugins) != 1 {
+		t.Fatalf("scan: %v %+v", err, plugins)
+	}
+	catalog := fakeCatalog(t, "", map[string]string{
+		"api.spiget.org/v2/resources/25/versions/latest": `{"id":10,"name":"v2.0","releaseDate":1760000000}`,
+		"api.spiget.org/v2/resources/25":                 `{"id":25,"premium":true,"version":{"id":10},"file":{"type":".jar"}}`,
+	})
+	listing := SourceListing{Source: sourceFromResource(25), Tracked: true}
+	catalog.checkRelease(ctx, plugins[0], &listing, "26.3")
+	plugins[0].Sources = []SourceListing{listing}
+	now := time.Now()
+	app := &dashboard{ctx: ctx, db: db, delivery: d, state: snapshot{Directory: dir, Plugins: plugins, ScannedAt: &now}}
+	handler := app.routes("")
+	rows, _ := app.updateCandidates()
+	if len(rows) != 1 || !rows[0].Release.Premium {
+		t.Fatalf("missing premium offer: %+v", rows)
+	}
+	post := func(path, kind string, body []byte, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest("POST", "http://localhost"+path, bytes.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:49999"
+		req.Header.Set("Content-Type", kind)
+		req.Header.Set("X-Queue-For-Restart", "true")
+		req.Header.Set("X-Artifact-Filename", "Purchased.jar")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s returned %d: %s", path, rec.Code, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+	path := "/api/updates/" + rows[0].ID + "/stage"
+	const mime = "application/java-archive"
+	post(path, "", nil, 400)
+	post(path, mime, jar("Different", "2.0"), 422)
+	post(path, mime, jar("Example", "1.13"), 422)
+	post(path, mime, []byte("not a jar"), 422)
+	var attempt updateAttempt
+	if err := json.Unmarshal(post(path, mime, replacement, 201), &attempt); err != nil || !attempt.NeedsReview || attempt.Status != "staged" || attempt.PublishedChecksum {
+		t.Fatalf("expected review: %+v %v", attempt, err)
+	}
+	queue := "/api/update-history/" + attempt.ID + "/queue"
+	post(queue, "application/json", []byte("{}"), 409)
+	if _, err := os.Stat(attempt.Destination); !os.IsNotExist(err) {
+		t.Fatal("queued without approval")
+	}
+	post(queue, "application/json", []byte(`{"approveReview":true}`), 200)
+	for path, want := range map[string][]byte{filepath.Join(dir, "custom.jar"): original, filepath.Join(d.backupsDir, attempt.ID+".jar"): original, attempt.Destination: replacement} {
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("unexpected bytes at %s: %v", path, err)
+		}
+	}
+}
+
 func TestManualUpdateQueueAndRollback(t *testing.T) {
 	plugins, data, updateDir := t.TempDir(), t.TempDir(), t.TempDir()
 	const filename = "renamed.jar"

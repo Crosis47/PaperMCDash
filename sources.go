@@ -50,6 +50,7 @@ type Release struct {
 	SHA1          string               `json:"sha1,omitempty"`
 	MD5           string               `json:"md5,omitempty"`
 	DownloadNote  string               `json:"downloadNote,omitempty"`
+	Premium       bool                 `json:"premium,omitempty"`
 	Artifacts     []repositoryDownload `json:"artifacts,omitempty"`
 	githubAsset   string
 	Compatibility string `json:"compatibility"`

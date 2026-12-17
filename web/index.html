@@ -284,8 +284,41 @@
           <div class="log-filters">
             <input type="search" id="log-search" maxlength="512" placeholder="Search log…" aria-label="Search log">
             <input type="search" id="log-exclude" maxlength="1024" placeholder="Hide text, comma separated…" aria-label="Hide lines containing any of these terms">
+            <button id="log-add-rule" type="button">+ Add filter</button>
             <button id="log-reset" type="button">Reset</button>
           </div>
+          <div id="log-rules" hidden>
+            <div class="log-rule-header">
+              <select id="log-match" aria-label="Combine log filters">
+                <option value="all">Match all</option>
+                <option value="any">Match any</option>
+              </select>
+              <small>Case insensitive. Like finds text anywhere. Use % for any number of characters or _ for one.</small>
+            </div>
+            <div id="log-rule-list"></div>
+          </div>
+          <template id="log-rule-template">
+            <div class="log-rule">
+              <select aria-label="Log field" class="rule-field">
+                <option value="message">Message</option>
+                <option value="line">Full line</option>
+                <option value="plugin">Plugin tag</option>
+                <option value="level">Level</option>
+              </select>
+              <select aria-label="Comparison" class="rule-operator">
+                <option value="like">Like</option>
+                <option value="not-like">Not like</option>
+                <option value="equal">Equal</option>
+                <option value="not-equal">Not equal</option>
+                <option value="starts">Starts with</option>
+                <option value="not-starts">Does not start with</option>
+                <option value="ends">Ends with</option>
+                <option value="not-ends">Does not end with</option>
+              </select>
+              <input class="rule-value" type="search" aria-label="Filter value" maxlength="256" placeholder="Enter text…">
+              <button class="close" type="button" aria-label="Remove filter">×</button>
+            </div>
+          </template>
           <div class="log-levels" role="group" aria-label="Visible log levels">
             <button data-level="INFO" aria-pressed="true">Info</button>
             <button data-level="WARN" aria-pressed="true">Warnings</button>

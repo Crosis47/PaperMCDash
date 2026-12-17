@@ -245,6 +245,14 @@ The companion checks the online player list again immediately before requesting 
 
 Open **Logs** to follow the configured live log under `latest.log` or browse dated Paper rotations, including compressed archives. Search scans the entire selected file and pauses live following. Toggle severity buttons to hide levels, or enter comma-separated text in the exclusion field to hide matching lines. Filters ignore case. **Previous** and **Next** page through results. Use **Refresh logs** after a rotation.
 
+Choose **+ Add filter** to compare a message, full line, plugin tag or level. **Message** skips the Paper timestamp, thread, level and leading bracketed plugin tag. **Full line** keeps them. Choose **Match all** to require every rule or **Match any** to accept one or more. Quick search, exclusions and the severity buttons still apply to both modes.
+
+- **Equal** and **Not equal** compare the entire selected field.
+- **Like** and **Not like** find plain text anywhere. When a pattern includes wildcards, it matches the whole field. Use `%` for zero or more characters and `_` for one character.
+- **Starts with** and **Ends with** also have negative options.
+
+For example, use **Match all** with **Plugin tag → Equal → VoidGen** and **Message → Not like → loaded** to show tagged VoidGen lines without “loaded”. With **Follow latest** enabled, rules apply to the live tail. Turn it off to filter the entire current log.
+
 Open **Console** to view recent Paper log output and, when RCON is configured, send commands. The updater reads the last 64 KiB of the configured log and refreshes every two seconds while the console is open. It opens the file again on each refresh so it can follow Paper's new `latest.log` after a restart.
 
 ```sh
@@ -376,7 +384,13 @@ The dashboard keeps successful installs and rollbacks visible for 14 days after 
 
 Open **Install history** to search all verified installs by plugin, JAR, version or provider. Choose **Archived only** to see entries that have left the dashboard. Archiving keeps startup evidence and backups available under the same rollback checks.
 
-Direct staging covers Modrinth, free JARs mirrored by Spiget for SpigotMC, GitHub Releases, hosted Hangar JARs, BukkitDev, CurseForge, GitLab.com, Codeberg, GeyserMC, LuckPerms, Guizhan Resources, Blob Builds, and the supported Jenkins and Maven hosts when the release supplies a usable artifact. SpigotMC's published version must match the descriptor version from the mirror. When a provider supplies only a listing, hands off to an unsupported host, or requires a purchase, open the upstream release and use **Queue selected JAR for restart** in release review or plugin details.
+Direct staging covers Modrinth, free JARs mirrored by Spiget for SpigotMC, GitHub Releases, hosted Hangar JARs, BukkitDev, CurseForge, GitLab.com, Codeberg, GeyserMC, LuckPerms, Guizhan Resources, Blob Builds, and the supported Jenkins and Maven hosts when the release supplies a usable artifact. SpigotMC's published version must match the descriptor version from the mirror. When a provider supplies only a listing or hands off to an unsupported host, open the upstream release and use **Queue selected JAR for restart** in release review or plugin details.
+
+### Premium SpigotMC updates
+
+1. For a tracked SpigotMC release marked **Premium** by Spiget, click **Download from Spigot**. Sign in on SpigotMC and download your purchase. PaperMCDash never needs your Spigot password or session cookies.
+2. Drop one JAR onto that update row or click **Drop or choose JAR**. If the download is a ZIP, extract the plugin JAR first.
+3. PaperMCDash checks the plugin name and advertised version. These checks cannot authenticate the publisher. Confirm the source, compatibility and destination before approving the restart queue. The dashboard backs up the installed JAR and queues the replacement under its existing filename. Declining leaves the JAR staged until you queue it or choose **Unstage**.
 
 The Paper update folder defaults to `plugins/update`. If Paper uses a custom folder, point `PPU_UPDATE_DIR` or `-update-dir` at that same directory as seen by the updater. Paper and the dashboard must both have access to the queue directory. The queue filesystem must support hard links so the updater can publish a complete file without replacing an existing queue entry.
 

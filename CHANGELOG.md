@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Combine log filters with **Match all** or **Match any**. Compare messages, full lines, plugin tags and levels using exact matches, wildcard patterns, prefixes, suffixes or their opposites.
+- Premium SpigotMC updates link to the resource in your browser. Drop the purchased JAR on its dashboard row or choose it from disk. PaperMCDash checks the plugin name and version, then asks for confirmation before backing up and queuing the update.
+
 ## [0.2.0-beta.14] - 2026-12-17
 
 ### Added
