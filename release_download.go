@@ -30,7 +30,7 @@ var releaseDownloadHosts = map[string][]string{
 	"LuckPerms":         {"download.luckperms.net"},
 	"Guizhan Resources": {"resources.guizhanss.com"},
 	"Blob Builds":       {"blob.build"},
-	"Jenkins":           {"ci.ender.zone", "ci.codemc.io", "ci.athion.net"},
+	"Jenkins":           {"ci.ender.zone", "ci.codemc.io", "ci.athion.net", "ci.lucko.me"},
 	"Maven":             {"repo.maven.apache.org", "repo.essentialsx.net"},
 }
 

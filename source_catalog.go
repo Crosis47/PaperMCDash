@@ -29,17 +29,26 @@ const (
 
 type sourceCatalog struct {
 	client            *http.Client
+	publicClient      *http.Client
+	directJars        map[string]cacheEntry[directJar]
 	credentials       credentialValues
 	hangarSession     cacheEntry[string]
 	mu                sync.Mutex
 	responses         map[string]cacheEntry[json.RawMessage]
+	jenkinsHashes     map[string]cacheEntry[string]
 	unavailable       map[string]error
 	transientFailures map[string]int
 	failed            map[lookupIssue]lookupIssue
 }
 
 func newSourceCatalog() *sourceCatalog {
-	return &sourceCatalog{client: newProviderClient(), responses: make(map[string]cacheEntry[json.RawMessage])}
+	return &sourceCatalog{
+		client:        newProviderClient(),
+		publicClient:  newPublicSourceClient(),
+		directJars:    make(map[string]cacheEntry[directJar]),
+		responses:     make(map[string]cacheEntry[json.RawMessage]),
+		jenkinsHashes: make(map[string]cacheEntry[string]),
+	}
 }
 
 func (c *sourceCatalog) configureCredentials(values credentialValues) {
@@ -81,6 +90,8 @@ func (c *sourceCatalog) beginScan() {
 	c.transientFailures = make(map[string]int)
 	c.failed = make(map[lookupIssue]lookupIssue)
 	now := time.Now()
+	maps.DeleteFunc(c.directJars, func(_ string, entry cacheEntry[directJar]) bool { return !now.Before(entry.expires) })
+	maps.DeleteFunc(c.jenkinsHashes, func(_ string, entry cacheEntry[string]) bool { return !now.Before(entry.expires) })
 	for key, cached := range c.responses {
 		if !now.Before(cached.expires) {
 			delete(c.responses, key)

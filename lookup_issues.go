@@ -85,6 +85,12 @@ func describeLookupIssue(provider string, err error, credentials credentialValue
 	hasRateLimit := errors.As(err, &rateLimit)
 	issue.Status = int(status)
 	switch {
+	case errors.Is(err, errInvalidDownload):
+		issue.Reason = "The download was not a readable plugin JAR under the size limit."
+		issue.Guidance = "Use a public link that serves a Paper or Bukkit JAR up to 128 MiB."
+	case errors.Is(err, errDifferentPlugin):
+		issue.Reason = "The downloaded plugin name or main class differs from the installed JAR."
+		issue.Guidance = "Check the download URL and plugin edition."
 	case status == http.StatusTooManyRequests || hasRateLimit:
 		issue.Reason = "Rate limit reached."
 		issue.RateLimited = true

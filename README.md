@@ -325,6 +325,7 @@ Open a UTF-8 file of up to 1 MiB. The language selector starts with the filename
 | `.yml`, `.yaml`, `.json`, `.mcmeta`, `.jsonc`, `.toml`, `.xml` | Live syntax checks and validation on save. Minecraft metadata uses JSON. JSONC accepts comments and trailing commas. |
 | `.ini`, `.properties` | INI checks section headers and key/value assignments. Java Properties permits bare keys and checks Unicode escapes. |
 | `.conf`, `.hocon` | HOCON syntax checks skip standalone include directives and leave substitutions unresolved. |
+| `.sh`, `.bash`, `.profile`, `.bashrc`, `.bash_profile`, `.bash_logout`, `.bash_aliases` | Shell and Bash highlighting and syntax checks without running scripts. A Bash shebang selects Bash for `.sh` files. Otherwise `.sh` defaults to POSIX shell. Change the language in the editor if needed. |
 | `.md`, `.markdown`, `.txt` | Markdown highlighting or plain text editing without syntax checks. |
 | `.log` | Read-only preview with severity colors. |
 
@@ -422,11 +423,16 @@ When a rate-limited response includes a retry time, the Sources page and source 
 | Guizhan Resources | Finds Paper-family plugins, checks Minecraft compatibility and published SHA-256 or SHA-512 hashes, and links to hosted JARs. |
 | LuckPerms | Reads the official version and links to the matching Bukkit download. |
 | Blob Builds | Accepts a project channel URL such as `https://blob.build/project/Slimefun4/Dev`, previews its latest build, and checks its published SHA-256. |
-| Jenkins | Accepts a confirmed job URL on CodeMC, Athion, or Ender Zone. Reports the latest successful build and links the JAR when one artifact matches the plugin's name. |
+| Jenkins | Confirm a public job, build or artifact URL to follow the latest successful build, including jobs inside folders. When there is one matching JAR or a single candidate and the installed file is at most 32 MiB, the dashboard compares SHA-256 and caches the digest for 24 hours per build. Direct staging is limited to matching artifacts on CodeMC, Athion, Ender Zone and ci.lucko.me. |
+| Direct JAR | Reads the plugin descriptor and compares SHA-256 for a public download up to 128 MiB. The plugin name and main class must match. A changed file with the same version goes to review. The temporary JAR is removed after inspection and the result is cached for 15 minutes. |
 | Maven | Accepts a confirmed artifact directory URL on Maven Central or the EssentialsX releases repository. Shows the published release version. |
 | BuiltByBit, MineBBS, HiMCBBS, MCModels, and ModRepo | Keeps a link to the listing or download page in Details. |
 
-If Spiget lacks a release version, the updater tries SpigotMC's public version endpoint for the same resource. You can also confirm an HTTPS publisher URL as a source. The updater displays arbitrary publisher links without fetching them.
+If Spiget lacks a release version, the updater tries SpigotMC's public version endpoint for the same resource.
+
+In **Plugins → Track a source**, paste a project, Jenkins job or `.jar` link. Recognized projects use their provider's release feed. Choose **Direct JAR download** to check the exact URL instead, including CI download endpoints without a file extension. Use a moving link such as `latest` to follow future releases. A pinned download can only track changes at that address. Other publisher pages remain links only.
+
+Custom checks use public HTTPS on port 443 without repository credentials. Use links without secrets because dashboard users can see saved URLs. For custom hosts, review the release and upload the JAR manually to stage it.
 
 The scanner reads top-level JARs, including those with duplicate declared plugin names. It skips subdirectories such as `update` and `.paper-remapped`. Online discovery sends JAR hashes to Modrinth, searches plugin names in public catalogs including Voxel and Guizhan Resources, and uses declared authors to look up Codeberg repositories. The updater compares published GeyserMC, Guizhan Resources, and Blob Builds checksums locally. Use `-offline` to disable provider requests.
 

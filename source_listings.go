@@ -9,7 +9,7 @@ import (
 )
 
 func sourceID(source Source, modrinthIDs map[string]string) string {
-	if slices.Contains([]string{"Publisher website", "Jenkins", "Maven"}, source.Provider) {
+	if slices.Contains([]string{"Publisher website", "Jenkins", "Maven", "Direct JAR"}, source.Provider) {
 		return source.Provider + ":" + source.URL
 	}
 	project := strings.ToLower(source.Project)

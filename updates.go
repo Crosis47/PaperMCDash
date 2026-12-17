@@ -82,7 +82,7 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 		}
 		switch status {
 		case "newer-release":
-		case "compatibility-unknown", "comparison-unknown", "version-required", "no-release", "build-channel":
+		case "compatibility-unknown", "comparison-unknown", "version-required", "no-release", "build-channel", "changed-jar":
 			if release == nil {
 				release, latest = latest, nil
 			}

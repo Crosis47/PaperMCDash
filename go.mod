@@ -12,6 +12,7 @@ require (
 	golang.org/x/mod v0.36.0
 	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.53.0
+	mvdan.cc/sh/v3 v3.13.1
 )
 
 require (

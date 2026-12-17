@@ -10,6 +10,66 @@ import (
 	"testing"
 )
 
+func TestJenkinsSnapshotTracking(t *testing.T) {
+	ctx := t.Context()
+	db, err := openStore(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const job = "ci.lucko.me/job/extracontexts/"
+	legacy := Source{Provider: "Publisher website", Project: "ci.lucko.me", URL: "https://" + job + "21/artifact/target/"}
+	if err := saveChoice(ctx, db, "server", "extracontexts", &legacy); err != nil {
+		t.Fatal(err)
+	}
+	choices, err := sourceChoices(ctx, db, "server")
+	source := choices["extracontexts"]
+	if err != nil || source.Provider != "Jenkins" || source.URL != "https://"+job {
+		t.Fatalf("saved choice: %+v, %v", source, err)
+	}
+	hash, err := fileSHA256(ctx, strings.NewReader("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Plugin{Key: "extracontexts", Name: "ExtraContexts", Main: "me.lucko.extracontexts.ExtraContextsPlugin", Filename: "ExtraContexts.jar", Version: "2.0-SNAPSHOT", Size: 3, SHA256: hash}
+	p.Suggestions = suggestedSources(p)
+	p.Sources = sourceListings(p, nil, nil)
+	if len(p.Sources) != 1 || p.Sources[0].URL != source.URL {
+		t.Fatalf("suggestions: %+v", p.Sources)
+	}
+	fixtures := map[string]string{}
+	c := fakeCatalog(t, "", fixtures)
+	c.beginScan()
+	c.checkRelease(ctx, p, &p.Sources[0], "")
+	if p.Sources[0].ReleaseState != "listing-only" {
+		t.Fatal("unconfirmed job was checked")
+	}
+	p.Choice = &source
+	const api = job + "lastSuccessfulBuild/api/json"
+	const artifact = "/artifact/target/ExtraContexts.jar"
+	fixtures[api] = `{"number":21,"result":"SUCCESS","timestamp":1710534139831,"artifacts":[{"fileName":"ExtraContexts.jar","relativePath":"target/ExtraContexts.jar"}]}`
+	fixtures[job+"21"+artifact] = "old"
+	check := func() SourceListing {
+		p.Sources = sourceListings(p, nil, nil)
+		c.checkRelease(ctx, p, &p.Sources[0], "")
+		return p.Sources[0]
+	}
+	if l := check(); l.ReleaseState != "current" || l.Match == nil || l.Match.Version != "Build #21" || len(availableUpdates([]Plugin{p})) != 0 {
+		t.Fatalf("matching JAR: %+v", l)
+	}
+	delete(fixtures, job+"21"+artifact)
+	if check().ReleaseState != "current" {
+		t.Fatal("cached build was lost")
+	}
+	clear(c.responses)
+	fixtures[api] = strings.Replace(fixtures[api], "21,", "22,", 1)
+	fixtures[job+"22"+artifact] = "new"
+	check()
+	if updates := availableUpdates([]Plugin{p}); len(updates) != 1 || updates[0].Status != "review" || updates[0].Release.Version != "Build #22" {
+		t.Fatalf("changed snapshot: %+v", updates)
+	}
+}
+
 func TestSupportedSourceLinks(t *testing.T) {
 	for _, test := range []struct{ input, provider, project string }{
 		{"https://www.spigotmc.org/resources/luckperms.28140/updates", "SpigotMC", "28140"},

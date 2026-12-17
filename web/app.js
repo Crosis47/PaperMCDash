@@ -90,6 +90,7 @@ function releaseStatus(item) {
     case 'prerelease-only': return ['Prerelease only', 'review'];
     case 'no-published-release': return ['No stable JAR release found', ''];
     case 'build-channel': return ['Build channel', 'review'];
+    case 'changed-jar': return ['Same version, different JAR', 'review'];
     case 'listing-only': return ['Open listing for versions', ''];
     case 'api-key-required': return ['CurseForge API key required', 'review'];
     case 'check-failed': return ['Check unavailable', 'review'];
@@ -429,6 +430,7 @@ function openUpdateReview(update) {
   if (update.status === 'review') {
     const reason = ({
       'build-channel': 'This source publishes development builds. Review the build before staging.',
+      'changed-jar': 'The version label is unchanged but the file differs. Verify the build before staging.',
       'comparison-unknown': 'The updater could not verify that this release is newer than the installed JAR.',
       'version-required': 'Set the server’s Minecraft version to check release compatibility.',
       'no-release': 'The provider did not report a compatible stable release for this Minecraft version.',
@@ -1362,7 +1364,13 @@ function renderDetails(plugin) {
 }
 
 function toggleSourceURL() {
-  const show = $('source-kind').value === 'project';
+  const direct = $('source-kind').value === 'download';
+  const show = direct || $('source-kind').value === 'project';
+  $('source-help').hidden = !show;
+  $('source-help').textContent = (direct
+    ? 'Use a moving download link to follow releases. A fixed URL checks only that file.'
+    : 'Jenkins links follow the latest successful build. For links without a .jar extension, choose Direct JAR download.') +
+    ' Use public HTTPS links without tokens. Saved links are visible to dashboard users.';
   $('source-url-label').hidden = !show;
   $('source-url').hidden = !show;
   $('source-url').required = show;
@@ -1370,7 +1378,7 @@ function toggleSourceURL() {
 
 function openDetails(plugin) {
   selectedFile = plugin.filename;
-  $('source-kind').value = plugin.choice?.provider === 'Local' ? 'local' : plugin.choice ? 'project' : 'auto';
+  $('source-kind').value = plugin.choice?.provider === 'Local' ? 'local' : plugin.choice?.provider === 'Direct JAR' ? 'download' : plugin.choice ? 'project' : 'auto';
   $('source-url').value = plugin.choice?.url || '';
   $('form-status').textContent = '';
   toggleSourceURL();

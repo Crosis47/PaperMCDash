@@ -330,7 +330,7 @@ func previewFile(w http.ResponseWriter, r *http.Request, root *os.Root, relative
 		writeError(w, http.StatusUnsupportedMediaType, "Preview is available for UTF-8 text files")
 		return
 	}
-	format := editorFormat(relative)
+	format := scriptFormat(editorFormat(relative), string(content))
 	editable := !truncated && format != "" && format != "log"
 	var version string
 	if editable {

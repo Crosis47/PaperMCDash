@@ -511,6 +511,7 @@
         <option value="yaml">YAML</option><option value="json">JSON</option><option value="jsonc">JSONC</option>
         <option value="ini">INI</option><option value="properties">Java Properties</option><option value="toml">TOML</option>
         <option value="xml">XML</option><option value="hocon">HOCON</option><option value="markdown">Markdown</option>
+        <option value="shell">Shell (sh)</option><option value="bash">Bash</option>
         <option value="text">Plain text</option><option value="log" disabled>Log</option>
       </select>
       <button id="file-find" type="button">Find</button>
@@ -565,11 +566,13 @@
       <label for="source-kind">Source selection</label>
       <select id="source-kind" name="kind">
         <option value="auto">Automatic discovery</option>
-        <option value="project">Confirm a project URL</option>
+        <option value="project">Project, Jenkins job or JAR URL</option>
+        <option value="download">Direct JAR download (any URL path)</option>
         <option value="local">Manage locally</option>
       </select>
-      <label for="source-url" id="source-url-label" hidden>Project URL</label>
-      <input type="url" id="source-url" name="url" placeholder="Paste a project or repository URL" maxlength="500" hidden>
+      <label for="source-url" id="source-url-label" hidden>Source URL</label>
+      <input type="url" id="source-url" name="url" placeholder="https://…" maxlength="2048" aria-describedby="source-help" hidden>
+      <small id="source-help" hidden></small>
       <div class="form-actions"><button id="save-source" class="primary" type="submit">Save source</button><span id="form-status" role="status"></span></div>
     </form>
   </dialog>

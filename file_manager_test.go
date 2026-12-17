@@ -179,6 +179,26 @@ func TestFileManagerRoutes(t *testing.T) {
 	check(send("PUT", "edit", "server.ini", "admin", "[bad", yaml, version(ini), false), 422, "line 1")
 	check(send("PUT", "edit", "server.ini", "admin", "[server]\nport=3000", yaml, version(ini), false), 200, "version")
 	contents("server.ini", "[server]\nport=3000")
+	script := filepath.Join(folder, "start.sh")
+	const initialScript = "#!/usr/bin/env bash\nargs=(--nogui)\n"
+	write(script, initialScript)
+	if err := os.Chmod(script, 0750); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openedScript := send("GET", "preview", "start.sh", "admin", "", "", "", false)
+	check(openedScript, 200, "\"format\":\"bash\"")
+	check(send("PUT", "edit", "start.sh", "admin", "#!/bin/bash\nif true; then\n", yaml, version(openedScript), false), 422, "line 2")
+	contents("start.sh", initialScript)
+	revisedScript := "#!/bin/bash\r\nargs=(--nogui)\r\necho \"$@\"\r\n"
+	check(send("PUT", "edit", "start.sh", "admin", revisedScript, yaml, version(openedScript), false), 200, "version")
+	contents("start.sh", revisedScript)
+	if after, err := os.Stat(script); err != nil || after.Mode().Perm() != before.Mode().Perm() {
+		t.Fatalf("script permissions changed: %v", err)
+	}
 	contents("paper.yml", revised)
 	check(send("PUT", "yaml", "paper.yml", "admin", original, yaml, version(saved), false), 200, "")
 	contents("paper.yml", original)
@@ -220,12 +240,30 @@ func TestEditorRetention(t *testing.T) {
 	}
 }
 
+func TestScriptFormat(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"start.sh", "#!/bin/sh\n", "shell"},
+		{"start.sh", "#!/usr/bin/env -S bash -e\r\n", "bash"},
+		{"scripts/start.SH", "#!/bin/bash -eu\n", "bash"},
+		{"start.bash", "", "bash"},
+		{"home/.bashrc", "", "bash"},
+		{"home/.profile", "", "shell"},
+		{"plugin.jar", "#!/bin/bash\n", ""},
+	} {
+		if got := scriptFormat(editorFormat(tc.name), tc.body); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestEditorSyntax(t *testing.T) {
 	for _, test := range []struct{ format, valid, invalid string }{
 		{"json", `{"x":1}`, `{"x":1,}`},
 		{"jsonc", "// notes\n{\"a\":1,}", "/* incomplete"},
 		{"toml", "[server]\nport = 25565", "[broken"},
 		{"ini", "; config\n[server]\nport=25565", "[broken"},
+		{"shell", "#!/bin/sh\nif test -f paper.jar; then echo ready; fi\n", "args=(one two)"},
+		{"bash", "args=(one two)\n[[ -n \"$1\" ]] && echo ok\n", "args=(one two"},
 		{"xml", "<server/>", "<one/><two/>"},
 		{"hocon", "server { port = 25565 }", "server { port = }"},
 		{"hocon", "include required(file(\"defaults.conf\"))\nport = ${?PORT}", "server {"},

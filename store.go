@@ -80,6 +80,12 @@ func sourceChoices(ctx context.Context, db *sql.DB, serverPath string) (map[stri
 		if err := rows.Scan(&key, &source.Provider, &source.Project, &source.URL); err != nil {
 			return nil, err
 		}
+		// Older versions saved job and JAR links as generic websites.
+		if source.Provider == "Publisher website" {
+			if tracked, ok := customSource(source.URL, false); ok {
+				source = tracked
+			}
+		}
 		choices[key] = source
 	}
 	return choices, rows.Err()

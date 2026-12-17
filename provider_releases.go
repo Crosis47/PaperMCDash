@@ -23,15 +23,21 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 		release, latest, listing.Match, state, err = c.guizhanRelease(ctx, source, plugin, minecraft)
 	case "LuckPerms":
 		release, err = c.luckPermsRelease(ctx, source)
-	case "Jenkins", "Maven":
+	case "Jenkins", "Maven", "Direct JAR":
 		if !listing.Confirmed {
 			listing.ReleaseState = "listing-only"
 			return
 		}
-		if source.Provider == "Jenkins" {
+		switch source.Provider {
+		case "Direct JAR":
+			release, state, err = c.directRelease(ctx, source, plugin)
+		case "Jenkins":
 			release, state, err = c.jenkinsRelease(ctx, source, plugin)
-		} else {
+		default:
 			release, err = c.mavenRelease(ctx, source)
+		}
+		if state == "current" {
+			listing.Match = &Match{Source: source, Version: release.Version, Asset: release.Artifact, Digest: "SHA-256", Date: release.Published}
 		}
 	case "Blob Builds":
 		release, listing.Match, state, err = c.blobRelease(ctx, source, plugin)

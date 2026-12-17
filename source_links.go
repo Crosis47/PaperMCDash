@@ -39,11 +39,12 @@ func projectSource(input string) (Source, bool) {
 	if len(parts) < 2 || !sourceSegment.MatchString(parts[0]) || !sourceSegment.MatchString(parts[1]) {
 		return Source{}, false
 	}
-	switch host {
-	case "ci.ender.zone", "ci.codemc.io", "ci.athion.net":
+	if slices.Contains(releaseDownloadHosts["Jenkins"], host) {
 		if job := jenkinsJob(parts); job != "" {
 			return Source{Provider: "Jenkins", Project: job, URL: "https://" + host + "/" + job + "/"}, true
 		}
+	}
+	switch host {
 	case "repo.maven.apache.org", "repo1.maven.org", "repo.essentialsx.net":
 		base := mavenCentralAPI
 		if host == "repo.essentialsx.net" {
@@ -172,6 +173,9 @@ func confirmedProjectSource(input string) (Source, bool) {
 	if source, ok := projectSource(input); ok {
 		return source, true
 	}
+	if source, ok := customSource(input, false); ok {
+		return source, true
+	}
 	link, err := url.Parse(strings.TrimSpace(input))
 	if err != nil || len(input) > 500 || link.Scheme != "https" || link.User != nil ||
 		link.Port() != "" || link.Opaque != "" || !strings.Contains(link.Hostname(), ".") {
@@ -223,6 +227,11 @@ func suggestedSources(plugin Plugin) []Source {
 	if project := geyserHint(plugin); project != "" {
 		source := geyserSource(project)
 		source.Evidence = "Plugin name and Spigot entry point match GeyserMC's project"
+		sources = appendSuggestion(sources, source)
+	}
+	if normalizedName(plugin.Name) == "extracontexts" && plugin.Main == "me.lucko.extracontexts.ExtraContextsPlugin" {
+		source, _ := projectSource("https://ci.lucko.me/job/extracontexts/")
+		source.Evidence = "ExtraContexts name and Java entry point match Luck's Jenkins job"
 		sources = appendSuggestion(sources, source)
 	}
 	if normalizedName(plugin.Name) == "mcmmo" && plugin.Main == "com.gmail.nossr50.mcMMO" {

@@ -379,6 +379,13 @@ func (app *dashboard) updateSource(w http.ResponseWriter, r *http.Request) {
 	}
 	var source *Source
 	switch input.Kind {
+	case "download":
+		download, ok := customSource(input.URL, true)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "Enter a public HTTPS download URL without credentials")
+			return
+		}
+		source = &download
 	case "project":
 		project, ok := confirmedProjectSource(input.URL)
 		if !ok {

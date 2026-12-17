@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Track public Jenkins jobs and direct JAR downloads from plugin details. Saved Jenkins and JAR publisher links are recognized automatically. SHA-256 comparisons distinguish snapshot builds with identical version labels.
+- The file editor supports Shell (sh) and Bash with syntax highlighting, live syntax checks and Bash shebang detection for `.sh` files.
+
 ## [0.2.0-beta.16] - 2026-12-17
 
 ### Changed

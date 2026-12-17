@@ -8,6 +8,7 @@ import { xml } from '@codemirror/lang-xml';
 import { markdown } from '@codemirror/lang-markdown';
 import { properties } from '@codemirror/legacy-modes/mode/properties';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
+import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { json as jsonComments } from '@codemirror/legacy-modes/mode/javascript';
 import { StreamLanguage, foldGutter, foldKeymap, foldService } from '@codemirror/language';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
@@ -96,7 +97,9 @@ const hocon = StreamLanguage.define({
   indent: (state, after, context) => Math.max(0, state.depth - Number(/^[}\]]/.test(after))) * context.unit,
 });
 
+const shellMode = StreamLanguage.define(shell);
 const modes = {
+  shell: shellMode, bash: shellMode,
   yaml: [yamlMode, yamlColors], json: json(), jsonc: StreamLanguage.define(jsonComments),
   ini: StreamLanguage.define(properties), properties: StreamLanguage.define(properties),
   toml: StreamLanguage.define(toml), xml: xml(), markdown: markdown(), hocon, log, text: [],

@@ -19,16 +19,33 @@ import (
 	"github.com/gurkankaymak/hocon"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tidwall/jsonc"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 var editorFormats = map[string]string{
+	".sh": "shell", ".bash": "bash",
 	".yml": "yaml", ".yaml": "yaml", ".json": "json", ".mcmeta": "json", ".jsonc": "jsonc",
 	".properties": "properties", ".ini": "ini", ".toml": "toml", ".xml": "xml",
 	".conf": "hocon", ".hocon": "hocon", ".txt": "text", ".md": "markdown", ".markdown": "markdown", ".log": "log",
 }
 
 func editorFormat(name string) string {
+	switch path.Base(name) {
+	case ".bashrc", ".bash_profile", ".bash_logout", ".bash_aliases":
+		return "bash"
+	case ".profile":
+		return "shell"
+	}
 	return editorFormats[strings.ToLower(path.Ext(name))]
+}
+
+var bashShebang = regexp.MustCompile(`^#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-S[ \t]+)?)?bash(?:\s|$)`)
+
+func scriptFormat(format, text string) string {
+	if format == "shell" && bashShebang.MatchString(strings.TrimPrefix(text, "\ufeff")) {
+		return "bash"
+	}
+	return format
 }
 
 func (m *fileManager) saveText(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
@@ -65,9 +82,6 @@ func checkedText(w http.ResponseWriter, r *http.Request, relative string) (strin
 		writeError(w, http.StatusBadRequest, "Choose an editable configuration or text file")
 		return "", nil, false
 	}
-	if override := r.URL.Query().Get("format"); override != "" && !strings.HasPrefix(r.URL.Path, "/api/files/yaml") {
-		format = override
-	}
 	if r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
 		writeError(w, http.StatusUnsupportedMediaType, "Expected UTF-8 text")
 		return "", nil, false
@@ -82,6 +96,10 @@ func checkedText(w http.ResponseWriter, r *http.Request, relative string) (strin
 		writeError(w, http.StatusBadRequest, "Expected UTF-8 text without null bytes")
 		return "", nil, false
 	}
+	format = scriptFormat(format, text)
+	if override := r.URL.Query().Get("format"); override != "" && !strings.HasPrefix(r.URL.Path, "/api/files/yaml") {
+		format = override
+	}
 	return text, syntaxErrorFor(format, strings.TrimPrefix(text, "\ufeff")), true
 }
 
@@ -91,6 +109,20 @@ func syntaxErrorFor(format, text string) error {
 	switch format {
 	case "text", "markdown":
 		return nil
+	case "shell", "bash":
+		dialect := syntax.LangPOSIX
+		if format == "bash" {
+			dialect = syntax.LangBash
+		}
+		// Parsing only. Never invoke a shell or evaluate commands in a draft.
+		_, err := syntax.NewParser(syntax.Variant(dialect)).Parse(strings.NewReader(strings.ReplaceAll(text, "\r\n", "\n")), "")
+		switch e := err.(type) {
+		case syntax.ParseError:
+			return fmt.Errorf("line %d, column %d: %s", e.Pos.Line(), e.Pos.Col(), e.Text)
+		case syntax.LangError:
+			return fmt.Errorf("line %d, column %d: %s", e.Pos.Line(), e.Pos.Col(), strings.TrimPrefix(e.Error(), e.Pos.String()+": "))
+		}
+		return err
 	case "yaml":
 		return yamlSyntaxError(text)
 	case "properties", "ini":
