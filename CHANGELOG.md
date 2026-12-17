@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- SpigotMC discovery searches up to 100 listings and compares titles, project websites, authors and Java packages. The official mcMMO resource is suggested when the plugin name and Java entry point match. Existing source choices are preserved.
+
 ## [0.2.0-beta.15] - 2026-12-17
 
 ### Added

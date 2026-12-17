@@ -411,7 +411,7 @@ When a rate-limited response includes a retry time, the Sources page and source 
 | Source | Discovery and release previews |
 | --- | --- |
 | Modrinth | Checks SHA-512, then previews stable releases for the configured Minecraft version and a Paper-family loader. |
-| SpigotMC | Searches resource titles through Spiget and previews the current listing version for confirmed sources. |
+| SpigotMC | Searches up to 100 Spiget results. Ranks project names using website and publisher evidence, including author and Java package matches. Titles with subtitles require supporting evidence. |
 | BukkitDev | Searches project names and slugs through the ServerMods API and previews published JARs for confirmed sources. |
 | CurseForge | Tracks Minecraft Bukkit Plugins and Mods links. Bukkit Plugins use ServerMods without a key. Add a key in **Repositories** to use CurseForge's current API and preview Mods listings. |
 | GitLab.com and Codeberg.org | Recognizes repository links and suggests public repositories when the repository name and owner match the plugin name and author. Previews releases with JAR assets from confirmed repositories. |

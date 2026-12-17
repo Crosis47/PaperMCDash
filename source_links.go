@@ -225,6 +225,11 @@ func suggestedSources(plugin Plugin) []Source {
 		source.Evidence = "Plugin name and Spigot entry point match GeyserMC's project"
 		sources = appendSuggestion(sources, source)
 	}
+	if normalizedName(plugin.Name) == "mcmmo" && plugin.Main == "com.gmail.nossr50.mcMMO" {
+		source := sourceFromResource(64348)
+		source.Evidence = "mcMMO name and Java entry point match the official SpigotMC project"
+		sources = appendSuggestion(sources, source)
+	}
 	return sources
 }
 

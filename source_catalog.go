@@ -225,20 +225,8 @@ func (c *sourceCatalog) discover(ctx context.Context, plugin *Plugin, mirror *Ma
 	if !hasSuggestion(*plugin, "Guizhan Resources") {
 		c.discoverGuizhan(ctx, plugin, name)
 	}
-	var resources []struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-	}
 	if !hasSuggestion(*plugin, "SpigotMC") {
-		query := url.Values{"size": {"15"}, "field": {"name"}, "fields": {"id,name"}}
-		path := "/search/resources/" + url.PathEscape(strings.TrimSpace(plugin.Name)) + "?" + query.Encode()
-		if c.get(ctx, "SpigotMC", spigetAPI, path, &resources) == nil {
-			for _, resource := range resources {
-				if resource.ID > 0 && normalizedName(resource.Name) == name {
-					addEvidence(plugin, sourceFromResource(resource.ID), "SpigotMC resource title matches the plugin name")
-				}
-			}
-		}
+		c.discoverSpigot(ctx, plugin, name)
 	}
 	if !hasSuggestion(*plugin, "BukkitDev", "CurseForge") {
 		projects, err := c.bukkitProjects(ctx, name)
