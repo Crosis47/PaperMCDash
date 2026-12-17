@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Dashboard now opens with plugin updates and server health. Select a row on Plugins or Repositories to inspect details and manage sources or credentials in a side panel.
+- The Logs page lists the live Paper log and dated archives with severity highlighting, full-file search, level filters and custom text exclusions.
+- Use **Unstage** to withdraw a staged update or cancel a queued update or rollback before Paper applies it. Installed JARs and backups are preserved.
+
+### Fixed
+
+- Version comparisons ignore a leading `v` or `V` on numeric release tags, so `1.4` and `v1.4` no longer trigger an update review.
+- The dashboard no longer offers older semantic versions for review. For example, RustBeds 1.12.1-SNAPSHOT is newer than 1.12.0 and can still upgrade to 1.12.1.
+
 ## [0.2.0-beta.13] - 2026-12-16
 
 ### Added

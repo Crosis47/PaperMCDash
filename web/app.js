@@ -4,7 +4,7 @@ const number = new Intl.NumberFormat();
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const page = document.body.dataset.page;
 const [scanID, statusID, scanError, sourceError] = ({
-  updates: ['check-updates', 'updates-status', 'updates-scan-error', 'updates-source-error'],
+  dashboard: ['check-updates', 'updates-status', 'updates-scan-error', 'updates-source-error'],
   sources: ['scan-sources', 'sources-status', 'sources-scan-error', 'sources-error'],
 })[page] || ['scan', 'scan-status', 'scan-error', 'source-error'];
 const scanButton = $(scanID);
@@ -81,8 +81,9 @@ function sourceStatus(plugin) {
 function releaseStatus(item) {
   switch (item.releaseState) {
     case 'current': return ['Matches installed JAR', ''];
+    case 'same-version': return ['Same version installed', ''];
     case 'newer-release': return ['Newer release', 'good'];
-    case 'installed-newer': return ['Installed build is newer by date', ''];
+    case 'installed-newer': return ['Installed build is newer', ''];
     case 'comparison-unknown': return ['Installed build unverified', 'review'];
     case 'version-required': return ['Set a Minecraft version', ''];
     case 'no-release': return item.release ? [] : ['No matching stable release', ''];
@@ -197,6 +198,7 @@ function renderTable() {
     button.dataset.file = plugin.filename;
     button.setAttribute('aria-label', `Details for ${name}`);
     button.addEventListener('click', () => openDetails(plugin));
+    selectableRow(row, button, selectedFile === plugin.filename);
     action.append(button);
     row.append(title, installed, source, upstream, action);
     rows.append(row);
@@ -251,7 +253,7 @@ function lookupMessage(issue, showProvider = false) {
   if (issue.credential && !readOnly) {
     const button = element('button', 'Source credentials');
     button.type = 'button';
-    button.addEventListener('click', () => openCredentialSettings(issue.credential, button));
+    button.addEventListener('click', () => location.assign('/repositories?provider=' + encodeURIComponent(issue.credential)));
     group.append(button);
   }
   return group;
@@ -327,8 +329,9 @@ function render() {
   for (const [id, filter] of [['all', filters.all], ['exact', filters.exact], ['review', needsSourceReview]]) {
     $(`count-${id}`).textContent = state.scannedAt ? number.format(state.plugins.filter(filter).length) : '—';
   }
-  if (page === 'dashboard') renderTable();
-  if (page === 'updates') renderUpdates();
+  $('plugin-total').textContent = state.scannedAt ? number.format(state.plugins.length) : '';
+  if (page === 'plugins') renderTable();
+  if (page === 'dashboard') renderUpdates();
   if (page === 'sources') renderSources();
   if ($('details').open) {
     const plugin = state.plugins.find((item) => item.filename === selectedFile);
@@ -425,6 +428,8 @@ function openUpdateReview(update) {
       'version-required': 'Set the server’s Minecraft version to check release compatibility.',
       'no-release': 'The provider did not report a compatible stable release for this Minecraft version.',
       'current': 'The installed JAR already matches the compatible release.',
+      'same-version': 'The compatible version is already installed. Check Minecraft compatibility before staging this newer release.',
+      'installed-newer': 'The compatible release is older than your installed version. Check Minecraft compatibility before staging this newer release.',
     })[update.reason] || 'The provider did not report compatibility for this release.';
     content.push(element('p', reason, 'notice'));
   }
@@ -442,6 +447,7 @@ function openUpdateReview(update) {
       requestAnimationFrame(() => $(`attempt-${pending.id}`)?.focus());
     });
     content.push(jump);
+    if (pending.status !== 'publishing') content.push(unstageButton(pending));
   } else if (update.canStage && !update.skipped) {
     content.push(stagingControls(`/api/updates/${update.id}/stage`, update.canDownload, 'update-review', 'review-feedback', release.artifacts));
   }
@@ -518,7 +524,7 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
     try {
       const path = !file && artifacts?.length ? `${endpoint}?artifact=${encodeURIComponent(choose.value)}` : endpoint;
       const attempt = await stageForRestart(path, file);
-      if (page !== 'updates') {
+      if (page !== 'dashboard') {
         location.assign('/updates#update-history');
         return;
       }
@@ -528,7 +534,7 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
       await refreshUpdateHistory();
       $('update-history-heading').focus();
     } catch (error) {
-      if (page === 'updates') await refreshUpdateHistory().catch(err => showMessage('updates-feedback', err.message));
+      if (page === 'dashboard') await refreshUpdateHistory().catch(err => showMessage('updates-feedback', err.message));
       showMessage($(dialogID).open ? feedbackID : 'updates-feedback', error.message);
     } finally {
       choose.disabled = input.disabled = false;
@@ -664,11 +670,39 @@ function renderUpdateAttempt(attempt, expanded) {
   if (['staged', 'publication-interrupted'].includes(attempt.status)) {
     actions.append(deliveryButton(attempt, 'Queue for restart', false));
   }
+  if (['staged', 'publication-interrupted', 'queued'].includes(attempt.status)) {
+    actions.append(unstageButton(attempt));
+  }
   if (['installed-unconfirmed', 'verified', 'startup-failed'].includes(attempt.status)) {
     actions.append(deliveryButton(attempt, 'Queue previous JAR', true));
   }
   if (actions.childElementCount) article.append(actions);
   return article;
+}
+
+function unstageButton(attempt) {
+  const button = element('button', 'Unstage');
+  button.type = 'button';
+  const target = `${attempt.plugin} ${attempt.replacementVersion}${attempt.rollbackOf ? ' rollback' : ''}`;
+  button.setAttribute('aria-label', `Unstage ${target}`);
+  button.addEventListener('click', async () => {
+    if (stagingBatch || !window.confirm(`Unstage ${target}? This keeps the installed JAR and backups. Any scheduled restart will still run.`)) return;
+    button.disabled = true;
+    try {
+      await request(`/api/update-history/${attempt.id}/unstage`, { method: 'POST' });
+      for (const update of updates) {
+        if (update.filename === attempt.filename) selection.delete(update.id);
+      }
+      if ($('update-review').open) $('update-review').close();
+      await refreshUpdateHistory();
+      showMessage('updates-feedback', `${target} unstaged.`);
+    } catch (error) {
+      showMessage($('update-review').open ? 'review-feedback' : 'updates-feedback', error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
 }
 
 function deliveryButton(attempt, label, rollback) {
@@ -822,6 +856,7 @@ function releaseRow(update, attempt) {
   review.setAttribute('aria-label', `Review ${name} update`);
   review.addEventListener('click', () => openUpdateReview(update));
   controls.append(review);
+  if (attempt && attempt.status !== 'publishing') controls.append(unstageButton(attempt));
   const notes = releasePageAction(release, 'Notes ↗');
   if (notes) controls.append(notes);
   if (update.skipped && !readOnly) controls.append(skipUpdateButton(update));
@@ -889,20 +924,16 @@ function setupHealth() {
     $('health-rating').className = 'badge ' + (slow ? 'issue' : warning ? 'review' : 'good');
     const age = `${Math.floor(uptime / 3600)}h ${Math.floor(uptime / 60) % 60}m`;
     const status = pending ? (p.online ? 'Waiting for players to leave' : `Restart in ~${remaining}s`) : '';
-    const subtitle = page === 'updates'
-      ? `${p.online} online · ${p.tps.toFixed(1)} TPS · ${p.mspt.toFixed(1)} MSPT`
-      : `Paper ${report.minecraft} · Uptime ${age} · ${new Date(p.time).toLocaleTimeString()}`;
+    const subtitle = `Paper ${report.minecraft} · Uptime ${age} · ${new Date(p.time).toLocaleTimeString()}`;
     summary.textContent = [subtitle, status].filter(Boolean).join(' · ');
-    if (page === 'dashboard') {
-      const gib = bytes => (bytes / 1073741824).toFixed(1);
-      values.replaceChildren(
-        metric('Players online', String(p.online), `/ ${capacity}`, samples, 'online', Math.max(1, capacity)),
-        metric('Average ping', p.ping == null ? '—' : String(Math.round(p.ping)), p.ping == null ? 'No players' : 'ms', samples, 'ping', 200),
-        metric('TPS', p.tps.toFixed(1), '1 min', samples, 'tps', 20),
-        metric('MSPT', p.mspt.toFixed(1), 'ms / tick', samples, 'mspt', 50),
-        metric('Heap used', gib(p.heap), `/ ${gib(maxHeap)} GiB`, samples, 'heap', maxHeap)
-      );
-    } else values.hidden = true;
+    const gib = bytes => (bytes / 1073741824).toFixed(1);
+    values.replaceChildren(
+      metric('Players online', String(p.online), `/ ${capacity}`, samples, 'online', Math.max(1, capacity)),
+      metric('Average ping', p.ping == null ? '—' : String(Math.round(p.ping)), p.ping == null ? 'No players' : 'ms', samples, 'ping', 200),
+      metric('TPS', p.tps.toFixed(1), '1 min', samples, 'tps', 20),
+      metric('MSPT', p.mspt.toFixed(1), 'ms / tick', samples, 'mspt', 50),
+      metric('Heap used', gib(p.heap), `/ ${gib(maxHeap)} GiB`, samples, 'heap', maxHeap)
+    );
     if (requested && (pending === (requested === 'wait-empty') || Date.now() > deadline)) {
       feedback.textContent = pending === (requested === 'wait-empty') ? '' : 'No confirmation received. Check Console before retrying.';
       requested = null;
@@ -1119,7 +1150,7 @@ async function refreshUpdates() {
     releasesLoaded = true;
     const previousReview = updates.find((item) => item.id === reviewedUpdate);
     updates = next;
-    if (page === 'updates') renderUpdates();
+    if (page === 'dashboard') renderUpdates();
     if ($('update-review').open) {
       const currentReview = updates.find((item) => item.id === reviewedUpdate);
       if (!currentReview) {
@@ -1144,15 +1175,15 @@ async function refresh() {
       state = next;
       render();
     }
-    if (page === 'updates' && !readOnly && state.canStage) {
+    if (page === 'dashboard' && !readOnly && state.canStage) {
       await refreshUpdateHistory(true).catch((error) => {
         showMessage('updates-feedback', error.message);
       });
-    } else if (page === 'dashboard' || page === 'updates') {
+    } else if (page === 'plugins' || page === 'dashboard') {
       try {
         await refreshUpdates();
       } catch (error) {
-        showMessage(page === 'updates' ? 'updates-feedback' : sourceError, error.message);
+        showMessage(page === 'dashboard' ? 'updates-feedback' : sourceError, error.message);
       }
     }
   } catch (error) {
@@ -1267,14 +1298,16 @@ function openDetails(plugin) {
   $('form-status').textContent = '';
   toggleSourceURL();
   renderDetails(plugin);
-  $('details').showModal();
+  openPane($('details'));
+  for (const row of $('rows').children) row.classList.toggle('selected', row.querySelector('button[data-file]')?.dataset.file === selectedFile);
 }
 
 $('details').addEventListener('close', () => {
-  const rows = $(page === 'updates' ? 'update-rows' : page === 'sources' ? 'source-rows' : 'rows');
+  const rows = $(page === 'dashboard' ? 'update-rows' : page === 'sources' ? 'source-rows' : 'rows');
   const button = Array.from(rows.querySelectorAll('button')).find((item) => item.dataset.file === selectedFile);
-  (button || $(page === 'updates' ? 'update-filter' : page === 'sources' ? 'source-search' : 'search')).focus();
+  (button || $(page === 'dashboard' ? 'update-filter' : page === 'sources' ? 'source-search' : 'search')).focus();
   selectedFile = undefined;
+  $('rows').querySelector('.selected')?.classList.remove('selected');
 });
 
 function credentialRow(provider) {
@@ -1345,6 +1378,8 @@ function credentialRow(provider) {
       const { state: status } = result.providers.find((item) => item.id === provider.id);
       input.value = '';
       showState(status);
+      provider.state = status;
+      renderRepositories();
       feedback.textContent = method === 'PUT' ? 'Saved.' : status === 'environment'
         ? `Using ${provider.environment}.` : 'Removed.';
     } catch (error) {
@@ -1395,7 +1430,7 @@ narrowNavigation.addEventListener('change', () => {
 sidebar.addEventListener('keydown', (event) => {
   if (!document.body.classList.contains('sidebar-open')) return;
   const first = $('close-navigation');
-  const last = $('settings');
+  const last = Array.from(sidebar.querySelectorAll('a, button, select, input:checked')).filter(el => el.getClientRects().length).at(-1);
   if (event.key === 'Escape') {
     event.preventDefault();
     setNavigationOpen(false);
@@ -1408,34 +1443,106 @@ sidebar.addEventListener('keydown', (event) => {
   }
 });
 
-let settingsLoad;
-let settingsOpener;
-async function openCredentialSettings(provider, opener) {
-  settingsOpener = opener;
-  if (document.body.classList.contains('sidebar-open')) setNavigationOpen(false, false);
-  const load = new AbortController();
-  settingsLoad = load;
-  showMessage('credential-loading', 'Loading provider settings…');
-  $('credential-settings').showModal();
-  try {
-    const { providers } = await request('/api/credentials', { signal: load.signal });
-    if (load.signal.aborted) return;
-    $('credential-list').replaceChildren(...providers.map(credentialRow));
-    showMessage('credential-loading', '');
-    if (provider) $(`credential-${provider}`)?.focus();
-  } catch (error) {
-    if (!load.signal.aborted) showMessage('credential-loading', error.message);
-  }
+function selectableRow(row, button, selected) {
+  row.classList.add('selectable');
+  row.classList.toggle('selected', selected);
+  row.addEventListener('click', event => {
+    if (!event.target.closest('a,button,input,select') && !window.getSelection().toString()) button.click();
+  });
 }
 
-$('settings').addEventListener('click', () => openCredentialSettings(null, narrowNavigation.matches ? menuButton : $('settings')));
+function openPane(dialog) {
+  if (!dialog.open) {
+    if (matchMedia('(max-width: 1100px)').matches) dialog.showModal();
+    else dialog.show();
+  }
+  dialog.scrollTop = 0;
+  dialog.querySelector('.close').focus({ preventScroll: true });
+}
 
-$('credential-settings').addEventListener('close', () => {
-  settingsLoad?.abort();
-  $('credential-list').replaceChildren();
-  settingsOpener?.focus();
-  settingsOpener = undefined;
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || document.querySelector('dialog:modal')) return;
+  document.querySelector('dialog[open]')?.close();
 });
+
+let repositories = [];
+let selectedRepository;
+function renderRepositories() {
+  const query = $('repo-search').value.trim().toLowerCase();
+  const shown = repositories.filter(repo => [repo.name, ...repo.plugins].some(name => name.toLowerCase().includes(query)));
+  $('repo-count').textContent = '(' + shown.length + ')';
+  $('repo-empty').hidden = !!shown.length;
+  $('repo-rows').replaceChildren(...shown.map(repo => {
+    const row = element('tr');
+    const name = element('button', repo.name, 'repo-name');
+    name.dataset.provider = repo.id;
+    name.addEventListener('click', () => openRepository(repo));
+    selectableRow(row, name, selectedRepository === repo);
+    const title = row.insertCell();
+    title.append(name);
+    if (repo.endpoint) title.append(element('small', repo.endpoint));
+    const access = { environment: 'Environment', saved: 'Saved credential' }[repo.state] || (repo.kind ? 'No credential' : 'Public');
+    row.insertCell().append(element('span', access, 'badge' + (repo.state === 'saved' || repo.state === 'environment' ? ' good' : '')));
+    row.insertCell().textContent = repo.plugins.length;
+    row.insertCell().append(element('span', repo.issue?.reason || (repo.plugins.length ? 'Tracked' : '—'), repo.issue ? 'badge review' : ''));
+    return row;
+  }));
+}
+
+function openRepository(repo) {
+  selectedRepository = repo;
+  $('credential-heading').textContent = repo.name;
+  const info = $('repo-info');
+  info.replaceChildren();
+  if (repo.endpoint) info.append(element('h3', repo.kind ? 'API endpoint' : 'Website'), element('p', repo.endpoint, 'directory'));
+  info.append(element('h3', 'Tracked plugins'));
+  const list = element('ul');
+  for (const name of repo.plugins) list.append(element('li', name));
+  info.append(repo.plugins.length ? list : element('p', 'No plugins track this provider.', 'directory'));
+  if (repo.issue) info.append(lookupMessage({...repo.issue, credential: null}));
+  $('credential-list').replaceChildren(repo.kind ? credentialRow(repo) : element('p', 'This provider does not require a saved credential.'));
+  renderRepositories();
+  openPane($('credential-settings'));
+}
+
+async function setupRepositories() {
+  $('repo-search').addEventListener('input', renderRepositories);
+  $('credential-settings').addEventListener('close', () => {
+    const id = selectedRepository?.id;
+    selectedRepository = undefined;
+    $('credential-list').replaceChildren();
+    renderRepositories();
+    (Array.from($('repo-rows').querySelectorAll('button')).find(button => button.dataset.provider === id) || $('repo-search')).focus();
+  });
+  showMessage('credential-loading', 'Loading repositories…');
+  try {
+    const [inventory, { providers }] = await Promise.all([request('/api/inventory'), request('/api/credentials')]);
+    $('server-version').textContent = inventory.minecraft ? 'Paper · Minecraft ' + inventory.minecraft : 'Paper server';
+    const byID = new Map(providers.map(provider => [provider.id, {...provider, plugins: []}]));
+    const key = name => name.toLowerCase().replace(/^gitlab\.com$/, 'gitlab');
+    for (const plugin of inventory.plugins || []) {
+      for (const source of plugin.sources || []) {
+        if (!source.provider || source.provider === 'Local') continue;
+        const id = key(source.provider);
+        if (!byID.has(id)) byID.set(id, { id, name: source.provider, plugins: [] });
+        const repo = byID.get(id);
+        if (!repo.endpoint && source.url?.startsWith('https://')) {
+          try { repo.endpoint = new URL(source.url).origin; } catch { /* No usable provider URL. */ }
+        }
+        if (source.tracked) repo.plugins.push(plugin.name || plugin.filename);
+      }
+    }
+    repositories = [...byID.values()].sort((a,b) => a.name.localeCompare(b.name));
+    for (const repo of repositories) repo.issue = inventory.lookupIssues?.find(issue => key(issue.provider) === repo.id);
+    showMessage('credential-loading', '');
+    renderRepositories();
+    const selected = byID.get(new URLSearchParams(location.search).get('provider'));
+    if (selected) openRepository(selected);
+    setInterval(refreshLookupCountdowns, 1000);
+  } catch (error) {
+    showMessage('credential-loading', error.message);
+  }
+}
 
 $('search').addEventListener('input', renderTable);
 $('filter').addEventListener('change', renderTable);
@@ -1741,15 +1848,18 @@ $('console-form').addEventListener('submit', async (event) => {
   }
 });
 
-if (page === 'updates' || page === 'dashboard') setupHealth();
-if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent} · ${document.title}`;
+if (page === 'dashboard') setupHealth();
+if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent.trim()} · ${document.title}`;
 if (page === 'console') {
-  setupLogHistory();
   setupConsoleCompletions($('console-command'), $('console-suggestions'), () => request('/api/console/completions'));
   refreshConsole();
+} else if (page === 'logs') {
+  setupLogHistory();
+} else if (page === 'repositories') {
+  setupRepositories();
 } else if (page === 'files') {
   setupFileManager();
 } else if (page === 'history') {
   setupInstallHistory();
 } else setInterval(refreshLookupCountdowns, 1000);
-if (page !== 'files' && page !== 'history') refresh();
+if (!['files', 'history', 'logs', 'repositories'].includes(page)) refresh();

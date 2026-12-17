@@ -164,7 +164,13 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth) {
 	}
 	for route, name := range map[string]string{
 		"GET /updates/history": "history",
-		"GET /{$}":             "dashboard", "GET /updates": "updates", "GET /sources": "sources", "GET /console": "console",
+		"GET /{$}":             "dashboard",
+		"GET /updates":         "dashboard",
+		"GET /plugins":         "plugins",
+		"GET /repositories":    "repositories",
+		"GET /logs":            "logs",
+		"GET /sources":         "sources",
+		"GET /console":         "console",
 	} {
 		pageData := data
 		pageData.Page = name

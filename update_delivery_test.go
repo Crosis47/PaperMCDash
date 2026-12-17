@@ -73,6 +73,50 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 	}
 	queuePath := "/api/update-history/" + attempt.ID + "/queue"
 	approved := []byte(`{"approveReview":true}`)
+	// Cancel a second staged copy without affecting the first.
+	stageAnother := func() updateAttempt {
+		t.Helper()
+		var other updateAttempt
+		response := call(stagePath, "application/java-archive", replacement, http.StatusCreated)
+		if err := json.Unmarshal(response.Body.Bytes(), &other); err != nil {
+			t.Fatal(err)
+		}
+		return other
+	}
+	assertMissing := func(path string) {
+		t.Helper()
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be removed: %v", path, err)
+		}
+	}
+	cancel := func(other updateAttempt, status int) {
+		t.Helper()
+		call("/api/update-history/"+other.ID+"/unstage", "", nil, status)
+		if status != http.StatusOK {
+			return
+		}
+		got, err := delivery.attempt(t.Context(), other.ID)
+		if err != nil || got.Status != "unstaged" {
+			t.Fatalf("unstage: %+v %v", got, err)
+		}
+		assertMissing(filepath.Join(delivery.stagingDir, other.ID+".jar"))
+	}
+	other := stageAnother()
+	cancel(other, http.StatusOK)
+	cancel(other, http.StatusConflict)
+	call("/api/update-history/"+other.ID+"/queue", "application/json", approved, http.StatusConflict)
+	assertBytes(filepath.Join(delivery.stagingDir, attempt.ID+".jar"), replacement)
+
+	other = stageAnother()
+	call("/api/update-history/"+other.ID+"/queue", "application/json", approved, http.StatusOK)
+	writeFile(t, updateDir, filename, original)
+	cancel(other, http.StatusConflict)
+	assertBytes(other.Destination, original)
+	writeFile(t, updateDir, filename, replacement)
+	cancel(other, http.StatusOK)
+	assertMissing(other.Destination)
+	assertBytes(filepath.Join(delivery.backupsDir, other.ID+".jar"), original)
+	assertBytes(filepath.Join(plugins, filename), original)
 	call(queuePath, "application/json", []byte("{}"), http.StatusConflict)
 	conflict := filepath.Join(updateDir, "another-name")
 	writeFile(t, updateDir, "another-name", replacement)
@@ -93,6 +137,7 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 	if err := os.Remove(attempt.Destination); err != nil {
 		t.Fatal(err)
 	}
+	cancel(attempt, http.StatusConflict)
 	if err := app.refreshAttempts(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +145,16 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 	if err != nil || applied.Status != "installed-unconfirmed" {
 		t.Fatalf("post-restart outcome: %+v, %v", applied, err)
 	}
-	call("/api/update-history/"+attempt.ID+"/rollback", "", nil, http.StatusOK)
+	cancel(applied, http.StatusConflict)
+	rollbackPath := "/api/update-history/" + attempt.ID + "/rollback"
+	var rollback updateAttempt
+	if err := json.Unmarshal(call(rollbackPath, "", nil, http.StatusOK).Body.Bytes(), &rollback); err != nil {
+		t.Fatal(err)
+	}
+	cancel(rollback, http.StatusOK)
+	assertMissing(attempt.Destination)
+	assertBytes(filepath.Join(delivery.backupsDir, attempt.ID+".jar"), original)
+	call(rollbackPath, "", nil, http.StatusOK)
 	assertBytes(attempt.Destination, original)
 	assertBytes(filepath.Join(plugins, filename), replacement)
 	app.worker.Wait()

@@ -109,6 +109,7 @@ func newCredentialStore(db *sql.DB, directory string) *credentialStore {
 }
 
 type credentialStatus struct {
+	Endpoint          string `json:"endpoint"`
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	Kind              string `json:"kind"`
@@ -152,7 +153,7 @@ func (store *credentialStore) statuses(ctx context.Context) ([]credentialStatus,
 		}
 		statuses = append(statuses, credentialStatus{
 			ID: provider.id, Name: provider.name, Kind: provider.kind, Environment: provider.environment, State: state,
-			CreationURL: provider.creationURL, WithoutCredential: provider.withoutCredential, WithCredential: provider.withCredential,
+			Endpoint: provider.base, CreationURL: provider.creationURL, WithoutCredential: provider.withoutCredential, WithCredential: provider.withCredential,
 		})
 	}
 	return statuses, nil

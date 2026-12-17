@@ -9,7 +9,40 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
+
+// Strip a tag prefix for comparison only. Keep the provider's original tag
+// for links, downloads and skipped release identities.
+func versionLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 1 && (value[0] == 'v' || value[0] == 'V') && value[1] >= '0' && value[1] <= '9' {
+		return value[1:]
+	}
+	return value
+}
+
+func sameVersion(a, b string) bool {
+	return strings.EqualFold(versionLabel(a), versionLabel(b))
+}
+
+// Compare dotted versions only. Single build numbers and custom version
+// labels still need provider evidence or manual review.
+func compareReleaseVersion(installed, candidate string) int {
+	normalize := func(value string) string {
+		value = versionLabel(value)
+		if !strings.Contains(value, ".") || !semver.IsValid("v"+value) {
+			return ""
+		}
+		return "v" + value
+	}
+	a, b := normalize(installed), normalize(candidate)
+	if a == "" || b == "" {
+		return 0
+	}
+	return semver.Compare(a, b)
+}
 
 type pluginUpdate struct {
 	plugin      Plugin
@@ -42,27 +75,31 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 		}
 		source := plugin.Sources[index]
 		release, latest, status := source.Release, source.LatestRelease, source.ReleaseState
+		if release != nil && latest != nil && (sameVersion(plugin.Version, release.Version) || compareReleaseVersion(plugin.Version, release.Version) > 0) &&
+			compareReleaseVersion(plugin.Version, latest.Version) < 0 {
+			// A newer release for another Minecraft version can still be reviewed.
+			release, latest, status = latest, nil, "comparison-unknown"
+		}
 		switch status {
 		case "newer-release":
 		case "compatibility-unknown", "comparison-unknown", "version-required", "no-release", "build-channel":
 			if release == nil {
 				release, latest = latest, nil
 			}
-			if release == nil || strings.EqualFold(strings.TrimSpace(release.Version), strings.TrimSpace(plugin.Version)) ||
-				source.Match != nil && (release.Version == source.Match.Version ||
-					!source.Match.Date.IsZero() && !release.Published.IsZero() && !release.Published.After(source.Match.Date)) {
+			if release == nil || source.Match != nil && (sameVersion(release.Version, source.Match.Version) ||
+				!source.Match.Date.IsZero() && !release.Published.IsZero() && !release.Published.After(source.Match.Date)) {
 				continue
 			}
 			status = "review"
 		default:
 			// A newer published release can require review even when the compatible
 			// release is already installed.
-			if status != "current" || latest == nil || strings.EqualFold(latest.Version, plugin.Version) {
+			if status != "current" || latest == nil {
 				continue
 			}
 			release, latest, status = latest, nil, "review"
 		}
-		if release == nil {
+		if release == nil || sameVersion(plugin.Version, release.Version) || compareReleaseVersion(plugin.Version, release.Version) > 0 {
 			continue
 		}
 		identity, _ := json.Marshal([]string{plugin.Key, sourceID(source.Source, nil), release.Version, release.URL})

@@ -100,4 +100,40 @@ func TestLogHistory(t *testing.T) {
 	if result.String() != content {
 		t.Fatal("archive changed across pages")
 	}
+	if got := get("/"+name+"?search=SHUTDOWN", true, 200); !strings.Contains(got, "shutdown") || strings.Contains(got, "startup") {
+		t.Fatal("search did not reach the end of the compressed log")
+	}
+	const live = "[12:10:00] [Server thread/INFO]: Spawn loaded\n[12:10:01] [Server thread/WARN]: Spawn delayed\n[12:10:02] [Server thread/ERROR]: Spawn failed\n"
+	writeFile(t, dir, "latest.log", []byte(strings.Repeat("old line\n", historyPageSize/8)+live))
+	get("/latest.log", false, 403)
+	if got := get("", true, 200); !strings.HasPrefix(got, `["latest.log",`) {
+		t.Fatal(got)
+	}
+	var filtered struct {
+		Output string
+		Next   int
+		More   bool
+	}
+	check := func(query string) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(get("/latest.log?"+query, true, 200)), &filtered); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("tail=1")
+	if !strings.HasSuffix(filtered.Output, live) || filtered.More || len(filtered.Output) > historyPageSize {
+		t.Fatal("latest tail missing")
+	}
+	check("search=spawn&hide=INFO&exclude=DELAYED")
+	if filtered.Output != "[12:10:02] [Server thread/ERROR]: Spawn failed\n" || filtered.More {
+		t.Fatalf("wrong filtered result %+v", filtered)
+	}
+	check("hide=WARN&hide=ERROR")
+	if !filtered.More || filtered.Next == 0 {
+		t.Fatal("missing next page")
+	}
+	check(fmt.Sprintf("hide=WARN&hide=ERROR&offset=%d", filtered.Next))
+	if filtered.More || !strings.HasSuffix(filtered.Output, "Spawn loaded\n") {
+		t.Fatal("invalid filtered cursor")
+	}
 }

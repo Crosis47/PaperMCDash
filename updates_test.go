@@ -31,6 +31,63 @@ func TestAvailableUpdatesRespectsTrackedSourceAndCompatibility(t *testing.T) {
 	}
 }
 
+func TestGitHubVersionTags(t *testing.T) {
+	for _, tc := range []struct{ name, installed, tag, latest, want string }{
+		{"BlueMapDeathMarkers", "1.4", "v1.4", "", ""},
+		{"BlueMapPlayerControl", "1.6", "v1.6", "", ""},
+		{"RustBeds", "1.12.1-SNAPSHOT", "v1.12.0", "", ""},
+		{"SmartPack", "2.2.0", "v2.2.0", "", ""},
+		{"Reverse", " V2.2.0 ", "2.2.0", "", ""},
+		{"Patch", "1.4", "v1.4.1", "", "v1.4.1"},
+		{"Stable", "1.12.1-SNAPSHOT", "v1.12.1", "", "v1.12.1"},
+		{"Alternate", "1.4", "v1.4", "v1.5", "v1.5"},
+		{"Custom", "vanilla", "anilla", "", "anilla"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := SourceListing{Source: Source{Provider: "GitHub", Project: tc.name}, Tracked: true,
+				Release: &Release{Version: tc.tag}, ReleaseState: "compatibility-unknown"}
+			if tc.latest != "" {
+				source.LatestRelease = &Release{Version: tc.latest}
+			}
+			rows := availableUpdates([]Plugin{{Key: tc.name, Version: tc.installed, Sources: []SourceListing{source}}})
+			if tc.want == "" {
+				if len(rows) > 0 {
+					t.Fatalf("unexpected offer %s → %s", tc.installed, rows[0].Release.Version)
+				}
+			} else if len(rows) != 1 || rows[0].Release.Version != tc.want {
+				t.Fatalf("expected tag %s, got %+v", tc.want, rows)
+			}
+		})
+	}
+}
+
+func TestSnapshotUpdateComparison(t *testing.T) {
+	for _, test := range []struct{ installed, release, latest, state, want string }{
+		{"1.12.1-SNAPSHOT", "1.12.0", "", "comparison-unknown", ""},
+		{"1.12.1-snapshot", "v1.12.0", "", "newer-release", ""},
+		{"1.12.1-SNAPSHOT", "1.12.1", "", "comparison-unknown", "1.12.1"},
+		{"1.12.1-SNAPSHOT", "1.12.2", "", "newer-release", "1.12.2"},
+		{"1.12.10-SNAPSHOT", "1.12.9", "", "no-release", ""},
+		{"1.12.1-SNAPSHOT", "1.12.0", "1.13.0", "comparison-unknown", "1.13.0"},
+		{"1.12.1-SNAPSHOT", "1.12.0", "1.11.0", "current", ""},
+		{"custom-build", "1.12.0", "", "comparison-unknown", "1.12.0"},
+	} {
+		source := SourceListing{Source: Source{Provider: "Modrinth", Project: "rustbeds"}, Tracked: true,
+			Release: &Release{Version: test.release}, ReleaseState: test.state}
+		if test.latest != "" {
+			source.LatestRelease = &Release{Version: test.latest}
+		}
+		rows := availableUpdates([]Plugin{{Key: "rustbeds", Version: test.installed, Sources: []SourceListing{source}}})
+		if test.want == "" {
+			if len(rows) != 0 {
+				t.Errorf("%+v offered a downgrade", test)
+			}
+		} else if len(rows) != 1 || rows[0].Release.Version != test.want || test.latest != "" && rows[0].Status != "review" {
+			t.Errorf("%+v got %+v", test, rows)
+		}
+	}
+}
+
 func TestSkipAndRestoreUpdate(t *testing.T) {
 	db, err := openStore(t.Context(), t.TempDir())
 	if err != nil {

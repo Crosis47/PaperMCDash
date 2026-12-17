@@ -374,6 +374,82 @@ func (d *updateDelivery) queue(ctx context.Context, attempt updateAttempt, repla
 	return attempt, nil
 }
 
+// Caller holds d.mu across loading the attempt and withdrawing it.
+func (d *updateDelivery) unstage(ctx context.Context, attempt *updateAttempt) error {
+	queued := attempt.Status == "queued"
+	if !queued && attempt.Status != "staged" && attempt.Status != "publication-interrupted" {
+		return errors.New("only staged or queued updates can be unstaged")
+	}
+	if !validUpdateFilename(attempt.Filename) || !validUpdateFilename(attempt.ID+".jar") {
+		return errors.New("invalid update file name")
+	}
+	staged := filepath.Join(d.stagingDir, attempt.ID+".jar")
+	path := staged
+	if queued {
+		path = filepath.Join(d.updateDir, attempt.Filename)
+		if path != attempt.Destination {
+			return errors.New("the Paper update directory changed since this update was queued")
+		}
+		if hash, err := updateFileHash(ctx, filepath.Join(d.pluginsDir, attempt.Filename)); err != nil || hash != attempt.OriginalHash {
+			return errors.New("the installed JAR changed. Paper may already have applied this update")
+		}
+	} else if attempt.RollbackOf != "" {
+		// An interrupted rollback references a backup, never a staged copy.
+		path = ""
+	}
+	var held string
+	if path != "" {
+		hash, err := updateFileHash(ctx, path)
+		if !queued && errors.Is(err, os.ErrNotExist) {
+			path = ""
+		} else if err != nil || hash != attempt.ReplacementHash {
+			return errors.New("the replacement JAR is missing or changed. Refresh update history before retrying")
+		}
+	}
+	if path != "" {
+		// Withdraw atomically from Paper's search path, then check the bytes
+		// we actually moved in case another process replaced the file.
+		dir, err := os.MkdirTemp(filepath.Dir(path), ".papermcdash-")
+		if err != nil {
+			return errors.New("could not create a temporary directory to unstage the JAR")
+		}
+		defer os.Remove(dir)
+		held = filepath.Join(dir, "withdrawn")
+		if err := os.Rename(path, held); err != nil {
+			return errors.New("could not withdraw the JAR. Paper may already be restarting")
+		}
+		defer func() {
+			if held != "" {
+				_ = os.Remove(held)
+			}
+		}()
+	}
+	restore := func(reason string) error {
+		// Never overwrite another file that appeared during withdrawal.
+		if held != "" && os.Link(held, path) != nil {
+			saved := held
+			held = ""
+			return fmt.Errorf("%s. Could not restore the JAR. Preserved it at %s", reason, saved)
+		}
+		return errors.New(reason)
+	}
+	if held != "" {
+		if hash, err := updateFileHash(ctx, held); err != nil || hash != attempt.ReplacementHash {
+			return restore("the replacement changed while unstaging")
+		}
+	}
+	attempt.Status = "unstaged"
+	if err := d.save(context.WithoutCancel(ctx), *attempt); err != nil {
+		return restore("could not save the unstaged update")
+	}
+	if queued && attempt.RollbackOf == "" {
+		if hash, err := updateFileHash(context.WithoutCancel(ctx), staged); err == nil && hash == attempt.ReplacementHash {
+			_ = os.Remove(staged)
+		}
+	}
+	return nil
+}
+
 func (d *updateDelivery) backup(ctx context.Context, installedPath string, attempt updateAttempt) error {
 	final := filepath.Join(d.backupsDir, attempt.ID+".jar")
 	if existing, err := updateFileHash(ctx, final); err == nil && existing == attempt.OriginalHash {

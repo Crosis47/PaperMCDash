@@ -48,12 +48,14 @@
       <button id="close-navigation" class="close" type="button" aria-label="Close navigation">×</button>
     </div>
     <nav class="sidebar-nav" aria-label="Main navigation">
-      <a class="nav-link" id="nav-dashboard" href="/"{{if eq .Page "dashboard"}} aria-current="page"{{end}}>Dashboard</a>
-      <a class="nav-link" id="nav-updates" href="/updates"{{if eq .Page "updates"}} aria-current="page"{{end}}>Updates</a>
-      <a class="nav-link" id="nav-history" href="/updates/history"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "history"}} aria-current="page"{{end}}>Install history</a>
-      <a class="nav-link" id="nav-sources" href="/sources"{{if eq .Page "sources"}} aria-current="page"{{end}}>Sources</a>
-      <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "console"}} aria-current="page"{{end}}>Console</a>
-      <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}>Files</a>
+      <a class="nav-link" id="nav-dashboard" href="/"{{if eq .Page "dashboard"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Dashboard</a>
+      <a class="nav-link" id="nav-plugins" href="/plugins"{{if eq .Page "plugins"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7L12 2zM2 7l10 5 10-5M12 12v10M7 5l10 5"/></svg>Plugins <span id="plugin-total"></span></a>
+      <a class="nav-link" id="nav-history" href="/updates/history"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "history"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2"/></svg>Install history</a>
+      <a class="nav-link" id="nav-sources" href="/sources"{{if eq .Page "sources"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 15l6-6M7 11l-3 3a5 5 0 0 0 7 7l3-3M17 13l3-3a5 5 0 0 0-7-7l-3 3"/></svg>Sources</a>
+      <a class="nav-link" id="nav-repositories" href="/repositories"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "repositories"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0"/></svg>Repositories</a>
+      <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "console"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v16H2zM6 9l3 3-3 3M12 15h5"/></svg>Console</a>
+      <a class="nav-link" id="nav-logs" href="/logs"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "logs"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20H5zM9 7h6M9 12h6M9 17h4"/></svg>Logs</a>
+      <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 11h20"/></svg>Files</a>
     </nav>
     <div class="sidebar-footer">
       <div class="appearance">
@@ -80,25 +82,23 @@
           </select>
         </div>
       </div>
-      <button class="nav-link" id="settings" type="button" aria-haspopup="dialog"{{if .ReadOnly}} hidden{{end}}>Settings</button>
       {{if .OIDC}}<form method="post" action="/auth/logout"><button class="nav-link" type="submit">Sign out</button></form>{{end}}
       <span id="server-version" class="server-version">Paper server</span>
     </div>
   </aside>
-  <main id="inventory-view" class="layout"{{if ne .Page "dashboard"}} hidden{{end}}>
+  <main id="inventory-view" class="layout"{{if ne .Page "plugins"}} hidden{{end}}>
     <div class="page-heading">
       <div>
-        <h1>Plugin dashboard</h1>
+        <h1>Plugins</h1>
         <p id="directory" class="directory"></p>
       </div>
       <button id="scan" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Scan plugins</button>
     </div>
-    {{if eq .Page "dashboard"}}{{template "health" .}}{{end}}
     <div class="overview" aria-label="Inventory summary">
       <div><span>JARs found</span><strong id="count-all">—</strong></div>
       <div><span>Exact file matches</span><strong id="count-exact">—</strong></div>
       <div><a href="/sources">Sources to review <span aria-hidden="true">↗</span></a><strong id="count-review">—</strong></div>
-      <div><a href="/updates">Available updates <span aria-hidden="true">↗</span></a><strong id="count-newer">—</strong></div>
+      <div><a href="/">Available updates <span aria-hidden="true">↗</span></a><strong id="count-newer">—</strong></div>
     </div>
     <p id="scan-status" class="scan-status" role="status">Loading inventory…</p>
     <p id="scan-error" class="notice error" role="alert" hidden></p>
@@ -129,17 +129,17 @@
       <p id="empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
-  <main id="updates-view" class="layout"{{if ne .Page "updates"}} hidden{{end}}>
+  <main id="updates-view" class="layout"{{if ne .Page "dashboard"}} hidden{{end}}>
     <div class="page-heading">
       <div>
-        <h1>Plugin updates</h1>
+        <h1>Dashboard</h1>
         <p id="updates-status" class="directory" role="status">Loading release checks…</p>
       </div>
       <div class="update-actions"{{if .ReadOnly}} hidden{{end}}>
         <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
       </div>
     </div>
-    {{if eq .Page "updates"}}{{template "health" .}}{{end}}
+    {{if eq .Page "dashboard"}}{{template "health" .}}{{end}}
     <div id="release-summary" role="group" aria-label="Filter releases">
       <button data-category="all" aria-pressed="true">All releases<strong>—</strong></button>
       <button data-category="available" aria-pressed="false">Available<strong>—</strong></button>
@@ -157,7 +157,7 @@
     <p id="updates-feedback" class="notice" role="status" hidden></p>
     <section class="inventory" aria-labelledby="update-table-heading">
       <div class="inventory-toolbar">
-        <h2 id="update-table-heading">Releases <span id="release-count" aria-live="polite"></span></h2>
+        <h2 id="update-table-heading">Plugin updates <span id="release-count" aria-live="polite"></span></h2>
         <input type="search" id="update-filter" aria-label="Search releases" placeholder="Plugin, JAR or version…">
         <select id="update-provider" aria-label="Filter by provider"><option value="">All providers</option></select>
         <select id="update-order" aria-label="Sort releases">
@@ -188,9 +188,9 @@
     <div class="page-heading">
       <div>
         <h1>Install history</h1>
-        <p class="directory">Verified installs and rollbacks stay on Updates for 14 days. They remain searchable here.</p>
+        <p class="directory">Verified installs and rollbacks stay on the dashboard for 14 days. They remain searchable here.</p>
       </div>
-      <a href="/updates">Back to updates</a>
+      <a href="/">Back to dashboard</a>
     </div>
     <p id="history-feedback" class="notice" role="status" hidden></p>
     <section class="inventory" aria-labelledby="history-heading">
@@ -250,22 +250,26 @@
       <p id="source-empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
-  <main id="console-view" class="layout"{{if ne .Page "console"}} hidden{{end}}>
-    <div class="page-heading">
-      <h1 id="console-heading" tabindex="-1">Server console</h1>
-      <div class="log-actions">
-        <button id="open-history" type="button" aria-haspopup="dialog" hidden>Log history</button>
-        <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
+  <main id="repositories-view" class="layout"{{if ne .Page "repositories"}} hidden{{end}}>
+    <div class="page-heading"><h1>Repositories</h1><a href="/sources">Manage plugin sources →</a></div>
+    <p id="credential-loading" class="notice" role="status" hidden></p>
+    <section class="inventory" aria-label="Repository access">
+      <div class="inventory-toolbar">
+        <h2>Providers <span id="repo-count"></span></h2>
+        <input type="search" id="repo-search" placeholder="Provider or plugin…" aria-label="Search repositories">
       </div>
-    </div>
-    <dialog id="log-history" aria-labelledby="history-title">
-      <div class="dialog-heading">
-        <h2 id="history-title">Log history</h2>
-        <form method="dialog"><button type="submit" class="close" aria-label="Close log history">×</button></form>
+      <div class="table-scroll">
+        <table><thead><tr><th>Repository</th><th>Access</th><th>Tracked plugins</th><th>Status</th></tr></thead>
+        <tbody id="repo-rows"></tbody></table>
       </div>
+      <p class="empty" id="repo-empty" hidden>No matching repositories.</p>
+    </section>
+  </main>
+  <main id="logs-view" class="layout"{{if ne .Page "logs"}} hidden{{end}}>
+    <div class="page-heading"><h1>Logs</h1><button id="reload-logs" type="button">Refresh logs</button></div>
       <div class="history-body">
-        <aside aria-label="Archived logs">
-          <input id="history-filter" type="search" placeholder="Filter by date or filename" aria-label="Filter by date or filename" autofocus>
+        <aside aria-label="Paper logs">
+          <input id="history-filter" type="search" placeholder="Filter by date or filename" aria-label="Filter by date or filename">
           <div id="history-files"></div>
         </aside>
         <section aria-label="Log viewer">
@@ -277,11 +281,32 @@
               <button type="button" id="history-next">Next</button>
             </div>
           </div>
+          <div class="log-filters">
+            <input type="search" id="log-search" maxlength="512" placeholder="Search log…" aria-label="Search log">
+            <input type="search" id="log-exclude" maxlength="1024" placeholder="Hide text, comma separated…" aria-label="Hide lines containing any of these terms">
+            <button id="log-reset" type="button">Reset</button>
+          </div>
+          <div class="log-levels" role="group" aria-label="Visible log levels">
+            <button data-level="INFO" aria-pressed="true">Info</button>
+            <button data-level="WARN" aria-pressed="true">Warnings</button>
+            <button data-level="ERROR" aria-pressed="true">Errors</button>
+            <button data-level="DEBUG" aria-pressed="true">Debug</button>
+            <button data-level="OTHER" aria-pressed="true">Other</button>
+            <label id="log-follow-label"><input type="checkbox" id="log-follow" checked> Follow latest</label>
+          </div>
           <p class="directory" id="history-status" role="status"></p>
-          <pre id="history-output" tabindex="0" aria-label="Archived Paper log" hidden></pre>
+          <pre id="history-output" tabindex="0" aria-label="Paper log" hidden></pre>
         </section>
       </div>
-    </dialog>
+  </main>
+  <main id="console-view" class="layout"{{if ne .Page "console"}} hidden{{end}}>
+    <div class="page-heading">
+      <h1 id="console-heading" tabindex="-1">Server console</h1>
+      <div class="log-actions">
+        <a id="open-history" href="/logs" hidden>Logs</a>
+        <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
+      </div>
+    </div>
     <section class="console-panel" id="server-banner" aria-label="Paper server controls" hidden>
       <div class="console-toolbar">
         <div>
@@ -518,12 +543,12 @@
   <dialog id="credential-settings" aria-labelledby="credential-heading">
     <div class="dialog-heading">
       <div>
-        <h2 id="credential-heading">Source credentials</h2>
+        <h2 id="credential-heading">Repository details</h2>
         <p class="directory">Public checks generally work without credentials. Changes apply on the next scan.</p>
       </div>
-      <form method="dialog"><button aria-label="Close settings" class="close" type="submit" autofocus>×</button></form>
+      <form method="dialog"><button aria-label="Close repository details" class="close" type="submit" autofocus>×</button></form>
     </div>
-    <p id="credential-loading" class="notice" role="status" hidden></p>
+    <div id="repo-info"></div>
     <div id="credential-list" class="credential-list"></div>
   </dialog>
 </body>

@@ -207,6 +207,7 @@ func TestDashboardOIDC(t *testing.T) {
 	}
 	viewer := login(response{subject: "read-only-subject"}, "/updates", "/updates")
 	groupViewer := login(response{subject: "other-viewer", groups: []string{"Paper Viewers"}}, "/sources", "/sources")
+	send("GET", "/plugins", 200, groupViewer, "")
 	send("GET", "/api/updates", 200, groupViewer, "")
 	send("GET", "/api/health", 200, viewer, "")
 	if page := send("GET", "/updates", 200, viewer, "").Body.String(); !strings.Contains(page, "data-read-only") {
@@ -215,7 +216,7 @@ func TestDashboardOIDC(t *testing.T) {
 	if strings.Contains(send("GET", "/api/inventory", 200, viewer, "").Body.String(), `"canStage":true`) {
 		t.Fatal("viewer received the staging capability")
 	}
-	for _, path := range []string{"/files", "/console", "/api/files", "/api/files/download", "/api/console", "/api/console/terminal", "/api/console/server", "/api/console/bridge-setup", "/api/credentials", "/api/update-history"} {
+	for _, path := range []string{"/files", "/console", "/logs", "/repositories", "/api/console/logs", "/api/files", "/api/files/download", "/api/console", "/api/console/terminal", "/api/console/server", "/api/console/bridge-setup", "/api/credentials", "/api/update-history"} {
 		send("GET", path, 403, viewer, "")
 	}
 	for _, path := range []string{"/api/scan", "/api/console/command", "/api/console/server", "/api/console/bridge-install", "/api/updates/test/stage", "/api/update-history/test/queue", "/api/update-history/test/rollback"} {

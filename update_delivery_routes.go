@@ -33,6 +33,7 @@ func (app *dashboard) registerDeliveryRoutes(mux *http.ServeMux) {
 		"POST /api/updates/{id}/stage":           app.stageUpdate,
 		"POST /api/plugins/{key}/stage":          app.stageManualUpdate,
 		"POST /api/update-history/{id}/queue":    d.queueUpdate,
+		"POST /api/update-history/{id}/unstage":  d.unstageUpdate,
 		"POST /api/update-history/{id}/rollback": d.queueRollback,
 	} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +150,7 @@ func (d *updateDelivery) listHistory(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("view") {
 	case "": // Preserve the full history API for existing clients.
 	case "recent":
-		clause = "AND (status <> 'verified' OR coalesce(" + confirmationDate + " > julianday(?), 1)) ORDER BY created DESC"
+		clause = "AND status <> 'unstaged' AND (status <> 'verified' OR coalesce(" + confirmationDate + " > julianday(?), 1)) ORDER BY created DESC"
 		args = append(args, cutoff)
 	case "installs", "archive":
 		offset, err := strconv.Atoi(q.Get("offset"))
@@ -187,6 +188,25 @@ func (d *updateDelivery) listHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, attempts)
+}
+
+func (d *updateDelivery) unstageUpdate(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	attempt, err := d.attempt(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "Update attempt not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Could not read the update attempt")
+		return
+	}
+	if err := d.unstage(r.Context(), &attempt); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, attempt)
 }
 
 func (d *updateDelivery) queueUpdate(w http.ResponseWriter, r *http.Request) {

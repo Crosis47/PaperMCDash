@@ -19,7 +19,7 @@ import (
 
 const historyPageSize = 128 << 10
 
-// Only Paper's dated rotations are available through these endpoints.
+// The configured live file is exposed under a fixed alias alongside dated rotations.
 var archiveName = regexp.MustCompile("^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+\\.log(?:\\.gz)?$")
 
 func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
@@ -59,10 +59,16 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 				}
 				return strings.Compare(b, a)
 			})
+			if info, err := root.Lstat(filepath.Base(console.logPath)); err == nil && info.Mode().IsRegular() {
+				names = append([]string{"latest.log"}, names...)
+			}
 			writeJSON(w, 200, names)
 			return
 		}
-		if !archiveName.MatchString(name) || name == filepath.Base(console.logPath) {
+		live := name == "latest.log"
+		if live {
+			name = filepath.Base(console.logPath)
+		} else if !archiveName.MatchString(name) || name == filepath.Base(console.logPath) {
 			writeError(w, 404, "Unknown Paper log.")
 			return
 		}
@@ -100,7 +106,26 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 			writeJSON(w, 200, span)
 			return
 		}
-		data, more, err := readArchivePage(r.Context(), file, offset, compressed)
+		q := r.URL.Query()
+		if live && !compressed && q.Get("tail") == "1" && opened.Size() > historyPageSize {
+			offset = opened.Size() - historyPageSize
+			if _, err := file.Seek(offset-1, io.SeekStart); err != nil {
+				writeError(w, 422, "Could not seek to the latest log lines.")
+				return
+			}
+			if first, err := bufio.NewReaderSize(file, historyPageSize).ReadSlice('\n'); err == nil {
+				offset += int64(len(first)) - 1
+			}
+		}
+		filter := logFilter{search: strings.ToLower(q.Get("search")), hidden: q["hide"], exclude: q["exclude"]}
+		for i, term := range filter.exclude {
+			filter.exclude[i] = strings.ToLower(term)
+		}
+		if len(filter.search) > 2048 || len(filter.exclude) > 32 || len(filter.hidden) > 5 {
+			writeError(w, 400, "Use a shorter search or fewer filters.")
+			return
+		}
+		data, next, more, err := readArchivePage(r.Context(), file, offset, compressed, filter)
 		if err != nil {
 			writeError(w, 422, "Could not read this page. The log may be incomplete or damaged.")
 			return
@@ -109,7 +134,7 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 			Output string `json:"output"`
 			More   bool   `json:"more"`
 			Next   int64  `json:"next"`
-		}{string(data), more, offset + int64(len(data))})
+		}{string(data), more, next})
 	}
 }
 
@@ -154,35 +179,115 @@ func archiveTimes(ctx context.Context, reader io.Reader, compressed bool) (logTi
 	}
 }
 
-func readArchivePage(ctx context.Context, file *os.File, offset int64, compressed bool) ([]byte, bool, error) {
+type logFilter struct {
+	search          string
+	hidden, exclude []string
+}
+
+var logLevel = regexp.MustCompile(`(?i)(?:/|\[)(INFO|WARN(?:ING)?|ERROR|FATAL|SEVERE|DEBUG|TRACE)\]`)
+
+func (f logFilter) matches(line []byte) bool {
+	level := "OTHER"
+	if m := logLevel.FindSubmatch(line); m != nil {
+		level = strings.ToUpper(string(m[1]))
+		switch level {
+		case "WARNING":
+			level = "WARN"
+		case "SEVERE", "FATAL":
+			level = "ERROR"
+		case "TRACE":
+			level = "DEBUG"
+		}
+	}
+	if slices.Contains(f.hidden, level) {
+		return false
+	}
+	text := strings.ToLower(string(line))
+	for _, term := range f.exclude {
+		if term != "" && strings.Contains(text, term) {
+			return false
+		}
+	}
+	return strings.Contains(text, f.search)
+}
+
+func readArchivePage(ctx context.Context, file *os.File, offset int64, compressed bool, filter logFilter) ([]byte, int64, bool, error) {
+	start := offset
 	var reader io.Reader = file
 	if compressed {
 		archive, err := gzip.NewReader(file)
 		if err != nil {
-			return nil, false, err
+			return nil, 0, false, err
 		}
 		defer archive.Close()
 		reader = archive
 		// Seek in uncompressed bytes without retaining earlier pages.
 		for offset > 0 {
 			if err := ctx.Err(); err != nil {
-				return nil, false, err
+				return nil, 0, false, err
 			}
 			n, err := io.CopyN(io.Discard, archive, min(offset, historyPageSize))
 			if err != nil {
-				return nil, false, err
+				return nil, 0, false, err
 			}
 			offset -= n
 		}
 	} else if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil, false, err
+		return nil, 0, false, err
+	}
+	if filter.search != "" || len(filter.hidden)+len(filter.exclude) > 0 {
+		// The cursor counts uncompressed input bytes, including hidden lines.
+		lines := bufio.NewReaderSize(reader, historyPageSize)
+		var out []byte
+		for {
+			if err := ctx.Err(); err != nil {
+				return nil, 0, false, err
+			}
+			// Peek one bounded chunk and consume complete lines, keeping any
+			// partial line in the buffer for the next read.
+			chunk, err := lines.Peek(historyPageSize)
+			if err != nil && err != io.EOF {
+				return nil, 0, false, err
+			}
+			if len(chunk) == 0 {
+				return out, start, false, nil
+			}
+			n := len(chunk)
+			if err == nil {
+				if end := bytes.LastIndexByte(chunk, '\n'); end >= 0 {
+					n = end + 1
+				} else {
+					// A single oversized line must be split at a rune boundary.
+					n--
+					for n > 0 && !utf8.RuneStart(chunk[n]) {
+						n--
+					}
+					if n == 0 {
+						return nil, 0, false, errors.New("invalid log encoding")
+					}
+				}
+			}
+			for line := range bytes.SplitAfterSeq(chunk[:n], []byte{'\n'}) {
+				if len(line) == 0 {
+					continue
+				}
+				if filter.matches(line) {
+					if len(out)+len(line) > historyPageSize {
+						return out, start, true, nil
+					}
+					out = append(out, line...)
+				}
+				start += int64(len(line))
+			}
+			lines.Discard(n)
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, historyPageSize+1))
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	if len(data) <= historyPageSize {
-		return data, false, nil
+		return data, start + int64(len(data)), false, nil
 	}
 	end := bytes.LastIndexByte(data[:historyPageSize], '\n') + 1
 	if end == 0 {
@@ -191,8 +296,8 @@ func readArchivePage(ctx context.Context, file *os.File, offset int64, compresse
 			end--
 		}
 		if end == 0 {
-			return nil, false, errors.New("invalid log encoding")
+			return nil, 0, false, errors.New("invalid log encoding")
 		}
 	}
-	return data[:end], true, nil
+	return data[:end], start + int64(end), true, nil
 }

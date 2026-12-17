@@ -125,7 +125,42 @@ function renderConsoleOutput(text) {
 }
 
 function setupLogHistory() {
-  const dialog = $('log-history');
+  const search = $('log-search');
+  const exclude = $('log-exclude');
+  const follow = $('log-follow');
+  const levels = Array.from(document.querySelectorAll('[data-level]'));
+  let debounce;
+  let lastText;
+  function following() {
+    return selected === 'latest.log' && follow.checked;
+  }
+  function renderLines(text) {
+    const fragment = document.createDocumentFragment();
+    const term = search.value.trim().toLowerCase();
+    for (const line of text.split('\n')) {
+      if (!line) { fragment.append('\n'); continue; }
+      const row = element('span', '', 'log-line');
+      if (/[/\[](ERROR|SEVERE|FATAL)\]/i.test(line)) row.classList.add('log-error');
+      else if (/[/\[]WARN(ING)?\]/i.test(line)) row.classList.add('log-warning');
+      row.append(renderConsoleOutput(line));
+      if (term) {
+        const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        for (const node of nodes) {
+          const lower = node.data.toLowerCase();
+          let start = 0;
+          for (let i = lower.indexOf(term); i >= 0; i = lower.indexOf(term, start)) {
+            node.before(node.data.slice(start, i), element('mark', node.data.slice(i, i + term.length)));
+            start = i + term.length;
+          }
+          if (start) node.data = node.data.slice(start);
+        }
+      }
+      fragment.append(row);
+    }
+    output.replaceChildren(fragment);
+  }
   const filter = $('history-filter');
   const files = $('history-files');
   const status = $('history-status');
@@ -148,7 +183,7 @@ function setupLogHistory() {
 
   // Scan one visible rotation at a time, independently of the log viewer.
   async function loadRanges() {
-    if (scanning || !dialog.open) return;
+    if (scanning) return;
     const controller = new AbortController();
     scanning = controller;
     for (const button of visible) {
@@ -175,19 +210,24 @@ function setupLogHistory() {
 
   function resetViewer() {
     pending?.abort();
+    lastText = undefined;
     output.replaceChildren();
     output.hidden = true;
     $('history-pages').hidden = true;
     status.textContent = '';
   }
 
-  async function loadPage(index) {
-    resetViewer();
+  async function loadPage(index, polling = false) {
+    if (!polling) resetViewer();
     const controller = new AbortController();
     pending = controller;
-    status.textContent = 'Loading log…';
+    if (!polling) status.textContent = 'Loading log…';
     try {
-      const url = '/api/console/logs/' + encodeURIComponent(selected) + '?offset=' + positions[index];
+      const query = new URLSearchParams({ offset: positions[index], search: search.value.trim() });
+      for (const button of levels) if (button.getAttribute('aria-pressed') === 'false') query.append('hide', button.dataset.level);
+      for (const term of exclude.value.split(',').map(t => t.trim()).filter(Boolean)) query.append('exclude', term);
+      if (following()) query.set('tail', '1');
+      const url = '/api/console/logs/' + encodeURIComponent(selected) + '?' + query;
       const result = await request(url, { signal: controller.signal });
       if (controller.signal.aborted) return;
       pageIndex = index;
@@ -197,17 +237,24 @@ function setupLogHistory() {
       $('history-next').disabled = !result.more;
       $('history-page').textContent = 'Page ' + (index + 1);
       $('history-pages').hidden = !result.more && index === 0;
-      output.replaceChildren(renderConsoleOutput(result.output));
-      output.hidden = !result.output;
-      output.scrollTop = 0;
-      status.textContent = result.output ? '' : 'This log is empty.';
+      if (following()) $('history-pages').hidden = true;
+      if (lastText !== result.output) {
+        lastText = result.output;
+        renderLines(result.output);
+        output.hidden = !result.output;
+        output.scrollTop = following() ? output.scrollHeight : 0;
+      }
+      status.textContent = !result.output ? 'No lines to display.' : following() ? 'Following latest lines' : 'Browsing full log';
     } catch (error) {
       if (!controller.signal.aborted) status.textContent = error.message;
+    } finally {
+      if (pending === controller) pending = null;
     }
   }
 
   function selectFile(name) {
     selected = name;
+    $('log-follow-label').hidden = name !== 'latest.log';
     $('history-file').textContent = name;
     for (const button of files.children) {
       button.setAttribute('aria-current', String(button.dataset.name === name));
@@ -224,6 +271,7 @@ function setupLogHistory() {
     files.replaceChildren(...matches.map(name => {
       const button = element('button', name);
       button.dataset.name = name;
+      if (name === 'latest.log') ranges.set(name, 'Current Paper log');
       button.append(element('small', ranges.get(name) || 'Reading times…'));
       if (!ranges.has(name)) observer.observe(button);
       button.type = 'button';
@@ -241,14 +289,16 @@ function setupLogHistory() {
     }
   }
 
-  $('open-history').addEventListener('click', async () => {
+  async function reload() {
+    scanning?.abort();
+    scanning = null;
+    ranges.clear();
     resetViewer();
     selected = '';
     files.replaceChildren();
     $('history-file').textContent = '';
     filter.value = '';
     filter.readOnly = true;
-    dialog.showModal();
     status.textContent = 'Loading log history…';
     const controller = new AbortController();
     pending = controller;
@@ -261,18 +311,35 @@ function setupLogHistory() {
     } catch (error) {
       if (!controller.signal.aborted) status.textContent = error.message;
     }
-  });
+  }
+  $('reload-logs').addEventListener('click', reload);
+  reload();
   filter.addEventListener('input', showFiles);
   $('history-prev').addEventListener('click', () => loadPage(pageIndex - 1));
   $('history-next').addEventListener('click', () => loadPage(pageIndex + 1));
-  dialog.addEventListener('close', () => {
-    resetViewer();
-    observer.disconnect();
-    visible.clear();
-    scanning?.abort();
-    scanning = null;
-    ranges.clear();
+  function apply() {
+    clearTimeout(debounce);
+    if (selected) selectFile(selected);
+  }
+  for (const input of [search, exclude]) input.addEventListener('input', () => {
+    if (input === search && search.value.trim()) follow.checked = false;
+    pending?.abort();
+    clearTimeout(debounce);
+    debounce = setTimeout(apply, 250);
   });
+  for (const button of levels) button.addEventListener('click', () => {
+    button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+    apply();
+  });
+  follow.addEventListener('change', apply);
+  $('log-reset').addEventListener('click', () => {
+    search.value = exclude.value = '';
+    for (const button of levels) button.setAttribute('aria-pressed', 'true');
+    apply();
+  });
+  setInterval(() => {
+    if (!document.hidden && following() && !pending && !window.getSelection().toString()) loadPage(0, true);
+  }, 3000);
 }
 
 function setupConsoleCompletions(input, list, load) {

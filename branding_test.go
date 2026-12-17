@@ -16,10 +16,13 @@ import (
 
 func TestInitialDashboardView(t *testing.T) {
 	handler := (&dashboard{}).routes("")
-	for _, name := range []string{"dashboard", "updates", "sources", "console", "files"} {
+	for _, name := range []string{"dashboard", "plugins", "logs", "repositories", "sources", "console", "files"} {
 		path, view := "/"+name, name
 		if name == "dashboard" {
-			path, view = "/", "inventory"
+			path, view = "/", "updates"
+		}
+		if name == "plugins" {
+			view = "inventory"
 		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
