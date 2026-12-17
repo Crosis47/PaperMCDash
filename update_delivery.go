@@ -19,6 +19,7 @@ import (
 )
 
 type updateDelivery struct {
+	notify                                                 func(context.Context, updateAttempt)
 	db                                                     *sql.DB
 	pluginsDir, updateDir, stagingDir, backupsDir, logPath string
 	authenticated                                          bool
@@ -127,6 +128,9 @@ func (d *updateDelivery) save(ctx context.Context, attempt updateAttempt) error 
 	_, err = d.db.ExecContext(ctx, `INSERT INTO update_attempts (server_path, id, plugin, status, created, record)
 		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (server_path, id) DO UPDATE SET status = excluded.status, record = excluded.record`,
 		d.pluginsDir, attempt.ID, attempt.Plugin, attempt.Status, attempt.Created.UnixNano(), record)
+	if err == nil && d.notify != nil {
+		d.notify(ctx, attempt)
+	}
 	return err
 }
 
@@ -188,7 +192,7 @@ func (d *updateDelivery) stage(ctx context.Context, update pluginUpdate, artifac
 		return updateAttempt{}, errors.New("this JAR is already installed")
 	}
 	if update.Release != nil && update.Release.Provider == "SpigotMC" && (update.Release.Download != "" || update.Release.Premium) {
-		if !sameVersion(replacement.Version, update.Release.Version) {
+		if !sameVersion(replacement.Name, replacement.Version, update.Release.Version) {
 			return updateAttempt{}, fmt.Errorf("the SpigotMC download declares version %q, expected %q. Review the current upstream file", replacement.Version, update.Release.Version)
 		}
 	}

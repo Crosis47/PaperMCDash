@@ -38,6 +38,7 @@ const (
 )
 
 type oidcSession struct {
+	subject   string
 	role      oidcRole
 	renewedAt time.Time
 }
@@ -242,7 +243,7 @@ func (a *oidcAuth) createSession(w http.ResponseWriter, r *http.Request) string 
 	if old, err := r.Cookie(a.config.sessionCookie); err == nil {
 		delete(a.sessions, old.Value)
 	}
-	a.sessions[session] = oidcSession{role: role, renewedAt: now}
+	a.sessions[session] = oidcSession{subject: id.Subject, role: role, renewedAt: now}
 	a.mu.Unlock()
 	a.cookie(w, a.config.sessionCookie, session, int(sessionCookieLifetime/time.Second))
 	return attempt.destination

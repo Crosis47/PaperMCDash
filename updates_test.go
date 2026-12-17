@@ -31,6 +31,42 @@ func TestAvailableUpdatesRespectsTrackedSourceAndCompatibility(t *testing.T) {
 	}
 }
 
+func TestPluginReleaseTitles(t *testing.T) {
+	for _, tc := range []struct{ name, installed, release, want string }{
+		{"mcMMO", "2.3.003", "2.3.002", ""},
+		{"mcMMO", "2.3.003", "2.3.3", ""},
+		{"mcMMO", "2.3.010", "v2.3.009", ""},
+		{"mcMMO", "2.3.009", "2.3.010", "Patch"},
+		{"mcMMO", "2.3.003", "mcMMO v2.4.000", "Minor"},
+		{"mcMMO", "2.3.003-SNAPSHOT", "v2.3.002", ""},
+		{"MyCommand", "5.7.5", "MyCommand v5.7.5", ""},
+		{"MyCommand", "5.7.5", " mycommand - V5.7.005 ", ""},
+		{"MyCommand", "5.7.5", "MyCommand v5.7.4", ""},
+		{"MyCommand", "5.7.5", "MyCommand v5.7.6", "Patch"},
+		{"MyCommand", "5.7.5", "MyCommand v6.0.0", "Major"},
+		{"MyCommand", "5.7.5", "Other v5.7.5", "review"},
+		{"MyCommand", "5.7.5", "MyCommandPlus v5.7.5", "review"},
+		{"MyCommand", "5.7.5", "MyCommand v5.7.5 for MC 1.21", "review"},
+		{"MyCommand", "5.7.5+build1", "MyCommand v5.7.5+build2", "review"},
+		{"MyCommand", "v12", "12", ""},
+	} {
+		t.Run(tc.name+"_"+tc.release, func(t *testing.T) {
+			source := SourceListing{Tracked: true, Release: &Release{Version: tc.release}, ReleaseState: "compatibility-unknown"}
+			p := Plugin{Name: tc.name, Key: tc.name, Version: tc.installed, Sources: []SourceListing{source}}
+			rows := availableUpdates([]Plugin{p})
+			if tc.want == "" {
+				if len(rows) != 0 {
+					t.Fatalf("unexpected update %s → %s", tc.installed, tc.release)
+				}
+				return
+			}
+			if len(rows) != 1 || rows[0].Release.Version != tc.release || rows[0].Status != "review" || (tc.want == "review" && rows[0].Change != "") || (tc.want != "review" && rows[0].Change != tc.want) {
+				t.Fatalf("wanted %s for %s → %s, got %+v", tc.want, tc.installed, tc.release, rows)
+			}
+		})
+	}
+}
+
 func TestGitHubVersionTags(t *testing.T) {
 	for _, tc := range []struct{ name, installed, tag, latest, want string }{
 		{"BlueMapDeathMarkers", "1.4", "v1.4", "", ""},

@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- PaperMCDash Companion can automatically sample the Paper main thread during slowdowns or on demand with `dashprofile`. Server health and overlapping TPS/MSPT alerts show plugin and method counts. Replace the companion JAR and restart Paper to enable profiling.
+- Personal Discord webhook and SMTP email notifications with separate event selections, test messages and delivery status. Alerts cover plugin checks, installation results, server performance, companion connectivity, empty servers and scheduled restarts.
+- Independent low TPS and high MSPT alerts include incident duration, worst readings, player count, average ping, heap usage, uptime and recovery details.
+
+### Fixed
+
+- Padded version numbers such as mcMMO’s `2.3.003` and plugin-prefixed titles such as `MyCommand v5.7.5` now compare correctly in the dashboard and update notifications.
+
 ## [0.2.0-beta.17] - 2026-12-17
 
 ### Added

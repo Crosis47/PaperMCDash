@@ -78,9 +78,9 @@ func (c *sourceCatalog) checkPlugin(ctx context.Context, plugin *Plugin, minecra
 		c.checkRelease(ctx, *plugin, listing, minecraft)
 		if listing.Release != nil && (listing.ReleaseState == "comparison-unknown" || listing.ReleaseState == "newer-release" || listing.ReleaseState == "compatibility-unknown") {
 			switch {
-			case sameVersion(plugin.Version, listing.Release.Version):
+			case sameVersion(plugin.Name, plugin.Version, listing.Release.Version):
 				listing.ReleaseState = "same-version"
-			case compareReleaseVersion(plugin.Version, listing.Release.Version) > 0:
+			case compareReleaseVersion(plugin.Name, plugin.Version, listing.Release.Version) > 0:
 				listing.ReleaseState = "installed-newer"
 			}
 		}

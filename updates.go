@@ -13,25 +13,56 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// Strip a tag prefix for comparison only. Keep the provider's original tag
-// for links, downloads and skipped release identities.
-func versionLabel(value string) string {
+// Normalize only for comparison. Keep the original provider label for display,
+// links, downloads and skipped release identities.
+func versionLabel(name, value string) string {
 	value = strings.TrimSpace(value)
-	if len(value) > 1 && (value[0] == 'v' || value[0] == 'V') && value[1] >= '0' && value[1] <= '9' {
-		return value[1:]
+	original := value
+	// BukkitDev titles may start with the plugin name. Never extract a
+	// version from an unrelated project name or a Minecraft compatibility note.
+	if name != "" && len(value) > len(name) && strings.EqualFold(value[:len(name)], name) {
+		tail := value[len(name):]
+		if rest := strings.TrimLeft(tail, " \t-_:"); rest != tail {
+			value = rest
+		}
 	}
-	return value
+	if len(value) > 1 && (value[0] == 'v' || value[0] == 'V') && value[1] >= '0' && value[1] <= '9' {
+		if original == value {
+			original = value[1:]
+		}
+		value = value[1:]
+	}
+	// mcMMO pads its patch number. Only strip zeros in the numeric core,
+	// leaving prerelease labels and build identifiers intact.
+	core := value
+	if end := strings.IndexAny(value, "-+"); end >= 0 {
+		core = value[:end]
+	}
+	parts := strings.SplitN(core, ".", 4)
+	if len(parts) == 2 || len(parts) == 3 {
+		for i, part := range parts {
+			for len(part) > 1 && part[0] == '0' {
+				part = part[1:]
+			}
+			parts[i] = part
+		}
+		label := strings.Join(parts, ".") + value[len(core):]
+		if semver.IsValid("v" + label) {
+			return label
+		}
+	}
+	return original
 }
 
-func sameVersion(a, b string) bool {
-	return strings.EqualFold(versionLabel(a), versionLabel(b))
+func sameVersion(name, a, b string) bool {
+	return strings.EqualFold(versionLabel(name, a), versionLabel(name, b))
 }
 
 // Compare dotted versions only. Single build numbers and custom version
 // labels still need provider evidence or manual review.
-func compareReleaseVersion(installed, candidate string) int {
+func compareReleaseVersion(name, installed, candidate string) int {
 	normalize := func(value string) string {
-		value = versionLabel(value)
+		value = versionLabel(name, value)
 		if !strings.Contains(value, ".") || !semver.IsValid("v"+value) {
 			return ""
 		}
@@ -44,12 +75,28 @@ func compareReleaseVersion(installed, candidate string) int {
 	return semver.Compare(a, b)
 }
 
+func versionChange(name, installed, candidate string) string {
+	a, b := "v"+versionLabel(name, installed), "v"+versionLabel(name, candidate)
+	if compareReleaseVersion(name, installed, candidate) >= 0 || semver.Prerelease(a) != "" || semver.Prerelease(b) != "" {
+		return ""
+	}
+	switch {
+	case semver.Major(a) != semver.Major(b):
+		return "Major"
+	case semver.MajorMinor(a) != semver.MajorMinor(b):
+		return "Minor"
+	default:
+		return "Patch"
+	}
+}
+
 type pluginUpdate struct {
 	plugin      Plugin
 	ID          string   `json:"id"`
 	Filename    string   `json:"filename"`
 	Name        string   `json:"name"`
 	Current     string   `json:"current"`
+	Change      string   `json:"change,omitempty"`
 	Release     *Release `json:"release"`
 	Latest      *Release `json:"latest,omitempty"`
 	Status      string   `json:"status"`
@@ -75,8 +122,8 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 		}
 		source := plugin.Sources[index]
 		release, latest, status := source.Release, source.LatestRelease, source.ReleaseState
-		if release != nil && latest != nil && (sameVersion(plugin.Version, release.Version) || compareReleaseVersion(plugin.Version, release.Version) > 0) &&
-			compareReleaseVersion(plugin.Version, latest.Version) < 0 {
+		if release != nil && latest != nil && (sameVersion(plugin.Name, plugin.Version, release.Version) || compareReleaseVersion(plugin.Name, plugin.Version, release.Version) > 0) &&
+			compareReleaseVersion(plugin.Name, plugin.Version, latest.Version) < 0 {
 			// A newer release for another Minecraft version can still be reviewed.
 			release, latest, status = latest, nil, "comparison-unknown"
 		}
@@ -86,7 +133,7 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 			if release == nil {
 				release, latest = latest, nil
 			}
-			if release == nil || source.Match != nil && (sameVersion(release.Version, source.Match.Version) ||
+			if release == nil || source.Match != nil && (sameVersion(plugin.Name, release.Version, source.Match.Version) ||
 				!source.Match.Date.IsZero() && !release.Published.IsZero() && !release.Published.After(source.Match.Date)) {
 				continue
 			}
@@ -99,7 +146,7 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 			}
 			release, latest, status = latest, nil, "review"
 		}
-		if release == nil || sameVersion(plugin.Version, release.Version) || compareReleaseVersion(plugin.Version, release.Version) > 0 {
+		if release == nil || sameVersion(plugin.Name, plugin.Version, release.Version) || compareReleaseVersion(plugin.Name, plugin.Version, release.Version) > 0 {
 			continue
 		}
 		identity, _ := json.Marshal([]string{plugin.Key, sourceID(source.Source, nil), release.Version, release.URL})
@@ -108,6 +155,7 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 			plugin: plugin,
 			ID:     hex.EncodeToString(digest[:]), Filename: plugin.Filename, Name: plugin.Name,
 			Current: plugin.Version, Release: release, Latest: latest, Status: status,
+			Change: versionChange(plugin.Name, plugin.Version, release.Version),
 			Reason: source.ReleaseState, Match: source.Match, Confirmed: source.Confirmed, Required: plugin.Required,
 		})
 	}

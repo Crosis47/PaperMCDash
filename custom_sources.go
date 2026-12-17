@@ -168,10 +168,10 @@ func (c *sourceCatalog) directRelease(ctx context.Context, source Source, p Plug
 	switch {
 	case strings.EqualFold(jar.digest, p.SHA256):
 		return r, "current", nil
-	case sameVersion(p.Version, jar.version):
+	case sameVersion(p.Name, p.Version, jar.version):
 		r.Version += " (SHA-256 " + jar.digest[:12] + ")"
 		return r, "changed-jar", nil
-	case compareReleaseVersion(p.Version, jar.version) > 0:
+	case compareReleaseVersion(p.Name, p.Version, jar.version) > 0:
 		return r, "installed-newer", nil
 	default:
 		return r, "compatibility-unknown", nil

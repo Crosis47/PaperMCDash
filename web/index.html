@@ -7,6 +7,11 @@
         <button id="empty-restart" type="button" hidden>Restart when empty</button>
       </div>
       <div id="health-metrics" hidden></div>
+      <details id="tick-profile" hidden>
+        <summary id="profile-summary"></summary>
+        <div id="profile-rows"></div>
+        <p>Each sample counts the innermost plugin on Paper’s main thread, including time spent waiting. Use these percentages to investigate possible causes. CPU usage can differ.</p>
+      </details>
       <p id="health-feedback" role="status"></p>
     </section>
     <dialog id="empty-restart-dialog" aria-labelledby="empty-restart-title">
@@ -56,6 +61,7 @@
       <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "console"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v16H2zM6 9l3 3-3 3M12 15h5"/></svg>Console</a>
       <a class="nav-link" id="nav-logs" href="/logs"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "logs"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20H5zM9 7h6M9 12h6M9 17h4"/></svg>Logs</a>
       <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 11h20"/></svg>Files</a>
+      <a class="nav-link" id="nav-notifications" href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0"/></svg>Notifications</a>
     </nav>
     <div class="sidebar-footer">
       <div class="appearance">
@@ -250,6 +256,35 @@
       <p id="source-empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
+  {{if eq .Page "notifications"}}
+  <main id="notifications-view" class="layout">
+    <div class="page-heading"><div><h1>Notifications</h1>
+      <p class="directory">{{if .OIDC}}These settings belong to your account.{{else}}These settings are shared by everyone using this admin login.{{end}} Select events for each destination. Clear all events to pause delivery.</p>
+    </div></div>
+    <p class="notice" id="notify-loading" role="status">Loading your settings…</p>
+    <div id="notify-grid" hidden>
+      <form id="notify-discord" class="inventory" autocomplete="off" method="post">
+        <div class="inventory-toolbar"><h2>Discord</h2><span class="badge"></span></div>
+        <div class="notify-fields">
+          <label>Webhook URL<input name="webhook" type="password" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/…" required></label>
+          <small>Copy the webhook URL from the channel’s integration settings. Alerts won’t ping users or roles.</small>
+        </div>
+      </form>
+      <form id="notify-smtp" class="inventory" autocomplete="off" method="post">
+        <div class="inventory-toolbar"><h2>Email via SMTP</h2><span class="badge"></span></div>
+        <div class="notify-fields">
+          <label>SMTP host<input name="host" required placeholder="smtp.example.org"></label>
+          <label>Port and encryption<select name="port"><option value="587">587 · STARTTLS</option><option value="465">465 · TLS</option><option value="2525">2525 · STARTTLS</option><option value="25">25 · STARTTLS</option></select></label>
+          <label>Username<input name="username" placeholder="Optional" autocomplete="off"></label>
+          <label>Password<input name="password" type="password" autocomplete="new-password" placeholder="App password"></label>
+          <label>From address<input name="from" type="email" required placeholder="alerts@example.org"></label>
+          <label>Deliver to<input name="to" type="email" required placeholder="you@example.org"></label>
+          <small>Use a public mail server. Re-enter your password if you change the host, port or username.</small>
+        </div>
+      </form>
+    </div>
+  </main>
+  {{end}}
   <main id="repositories-view" class="layout"{{if ne .Page "repositories"}} hidden{{end}}>
     <div class="page-heading"><h1>Repositories</h1><a href="/sources">Manage plugin sources →</a></div>
     <p id="credential-loading" class="notice" role="status" hidden></p>

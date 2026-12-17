@@ -1,0 +1,144 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"net"
+	"net/http"
+	"net/mail"
+	"net/netip"
+	"net/smtp"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var discordHook = regexp.MustCompile("^https://(?:canary\\.|ptb\\.)?discord\\.com/api/(?:v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+$")
+var mailHost = regexp.MustCompile("^[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+$")
+
+func (c notificationConfig) validate() error {
+	if c.Channel == "discord" {
+		if !discordHook.MatchString(c.Webhook) || len(c.Webhook) > 512 {
+			return errors.New("Enter a Discord webhook URL from discord.com.")
+		}
+		return nil
+	}
+	if !mailHost.MatchString(c.Host) || len(c.Host) > 253 || (c.Port != 465 && c.Port != 587 && c.Port != 2525 && c.Port != 25) {
+		return errors.New("Enter a public SMTP hostname and port 465, 587, 2525 or 25.")
+	}
+	if ip, err := netip.ParseAddr(c.Host); err == nil && !publicAddress(ip) || strings.HasSuffix(strings.ToLower(c.Host), ".local") {
+		return errors.New("Use a public SMTP server.")
+	}
+	if (c.Username == "") != (c.Password == "") || strings.ContainsAny(c.Username+c.Password, "\r\n\x00") {
+		return errors.New("Provide both SMTP username and password, or leave both blank. Re-enter the password when changing servers.")
+	}
+	for _, raw := range []string{c.From, c.To} {
+		addr, err := mail.ParseAddress(raw)
+		if err != nil || raw != addr.Address || strings.ContainsAny(raw, "\r\n<>") || len(raw) > 254 {
+			return errors.New("Enter a single plain email address in each address field.")
+		}
+	}
+	return nil
+}
+
+func sendNotification(ctx context.Context, c notificationConfig, body string) error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	if c.Channel == "discord" {
+		client := newPublicSourceClient()
+		defer client.CloseIdleConnections()
+		return sendDiscord(ctx, client, c.Webhook, body)
+	}
+	dialer := net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil || !publicAddress(ap.Addr()) {
+			return errors.New("SMTP requires a public address")
+		}
+		return nil
+	}}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port)))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+	return sendMail(conn, c, body, &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12})
+}
+
+func sendDiscord(ctx context.Context, client *http.Client, hook, body string) error {
+	payload, _ := json.Marshal(map[string]any{"content": body, "allowed_mentions": map[string]any{"parse": []string{}}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook+"?wait=true", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return errors.New("Discord rejected notification")
+	}
+	return nil
+}
+
+func sendMail(conn net.Conn, c notificationConfig, body string, config *tls.Config) error {
+	if c.Port == 465 {
+		conn = tls.Client(conn, config)
+	}
+	client, err := smtp.NewClient(conn, c.Host)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	if c.Port != 465 {
+		if ok, _ := client.Extension("STARTTLS"); !ok {
+			return errors.New("SMTP server requires STARTTLS support")
+		}
+		if err = client.StartTLS(config); err != nil {
+			return err
+		}
+	}
+	if c.Username != "" {
+		if err = client.Auth(smtp.PlainAuth("", c.Username, c.Password, c.Host)); err != nil {
+			return err
+		}
+	}
+	if err = client.Mail(c.From); err != nil {
+		return err
+	}
+	if err = client.Rcpt(c.To); err != nil {
+		return err
+	}
+	w, err := client.Data()
+	if err != nil {
+		return err
+	}
+	subject := []rune(strings.Join(strings.Fields(body), " "))
+	if len(subject) > 90 {
+		subject = append(subject[:89], '…')
+	}
+	_, err = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", c.From, c.To, time.Now().Format(time.RFC1123Z), mime.QEncoding.Encode("UTF-8", string(subject)), body)
+	if err != nil {
+		return err
+	}
+	if err = w.Close(); err != nil {
+		return err
+	}
+	_ = client.Quit()
+	return nil
+}

@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+	"unicode"
 )
 
 type healthPoint struct {
@@ -18,7 +20,39 @@ type healthPoint struct {
 	Heap   int64    `json:"heap"`
 }
 
+type profileEntry struct {
+	Plugin     string `json:"plugin"`
+	Hits       int    `json:"hits"`
+	Method     string `json:"method"`
+	MethodHits int    `json:"methodHits"`
+}
+
+type tickProfile struct {
+	Start   int64          `json:"start"`
+	End     int64          `json:"end"`
+	Running bool           `json:"running"`
+	Manual  bool           `json:"manual"`
+	Samples int            `json:"samples"`
+	Top     []profileEntry `json:"top"`
+}
+
+func (p *tickProfile) valid(last int64) bool {
+	if p.Start <= 0 || p.End < p.Start || p.End > last+3000 || p.Samples < 0 || p.Samples > 400 || len(p.Top) > 5 {
+		return false
+	}
+	left := p.Samples
+	for _, e := range p.Top {
+		if e.Plugin == "" || len(e.Plugin) > 128 || e.Method == "" || len(e.Method) > 384 ||
+			strings.IndexFunc(e.Plugin+e.Method, unicode.IsControl) >= 0 || e.Hits > left || e.MethodHits < 1 || e.MethodHits > e.Hits {
+			return false
+		}
+		left -= e.Hits
+	}
+	return true
+}
+
 type healthReport struct {
+	Profile      *tickProfile  `json:"profile,omitempty"`
 	Schema       int           `json:"schema"`
 	Minecraft    string        `json:"minecraft"`
 	Capacity     int           `json:"capacity"`
@@ -66,6 +100,9 @@ func readHealth(directory string) (healthReport, error) {
 			return healthReport{}, invalid
 		}
 		previous = p.Time
+	}
+	if report.Profile != nil && !report.Profile.valid(previous) {
+		report.Profile = nil
 	}
 	report.Live = report.fresh()
 	return report, nil

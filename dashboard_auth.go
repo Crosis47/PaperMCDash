@@ -52,7 +52,7 @@ func loadDashboardAuth(ctx context.Context) (*oidcAuth, error) {
 
 func dashboardDestination(path string) string {
 	switch path {
-	case "/", "/updates", "/plugins", "/updates/history", "/repositories", "/logs", "/sources", "/console", "/files":
+	case "/", "/updates", "/plugins", "/updates/history", "/repositories", "/logs", "/sources", "/console", "/files", "/notifications":
 		return path
 	default:
 		return "/"
@@ -105,6 +105,9 @@ func (auth *oidcAuth) authorize(w http.ResponseWriter, r *http.Request) bool {
 	case oidcAdmin:
 		return true
 	case oidcViewer:
+		if r.URL.Path == "/api/notifications" || r.URL.Path == "/api/notifications/test" || read && r.URL.Path == "/notifications" {
+			return true
+		}
 		if read {
 			switch r.URL.Path {
 			case "/", "/updates", "/plugins", "/sources", "/app.js", "/files.js", "/console.js", "/api/inventory", "/api/updates", "/api/health", "/api/health/live":

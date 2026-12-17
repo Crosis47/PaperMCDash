@@ -47,20 +47,21 @@ type snapshot struct {
 }
 
 type dashboard struct {
-	branding    branding
-	oidc        *oidcAuth
-	db          *sql.DB
-	credentials *credentialStore
-	console     *paperConsole
-	files       *fileManager
-	delivery    *updateDelivery
-	provider    *modrinth
-	catalog     *sourceCatalog
-	ctx         context.Context
-	worker      sync.WaitGroup
-	mu          sync.Mutex
-	state       snapshot
-	pending     bool
+	branding      branding
+	oidc          *oidcAuth
+	db            *sql.DB
+	credentials   *credentialStore
+	notifications *notifier
+	console       *paperConsole
+	files         *fileManager
+	delivery      *updateDelivery
+	provider      *modrinth
+	catalog       *sourceCatalog
+	ctx           context.Context
+	worker        sync.WaitGroup
+	mu            sync.Mutex
+	state         snapshot
+	pending       bool
 }
 
 func main() {
@@ -135,6 +136,10 @@ func run() error {
 		app.provider = newModrinth()
 		app.catalog = newSourceCatalog()
 	}
+	app.notifications = newNotifier(app, password != "")
+	delivery.notify = app.notifications.attempt
+	app.worker.Go(func() { app.notifications.run(ctx) })
+	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
 	app.worker.Go(func() { app.monitorUpdates(ctx) })
 	app.startScan()
 	if *interval > 0 {
@@ -218,6 +223,9 @@ func (app *dashboard) scan() {
 		}
 		app.state.Scanning = false
 		app.mu.Unlock()
+		if app.notifications != nil {
+			app.notifications.scan(app.ctx, plugins, scanError != "" || sourceError != "" || len(lookupIssues) > 0)
+		}
 		return
 	}
 }
@@ -306,6 +314,11 @@ func (app *dashboard) routes(password string) http.Handler {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 	})
 	api.HandleFunc("PUT /api/source", app.updateSource)
+	if app.notifications != nil {
+		for _, route := range []string{"GET /api/notifications", "PUT /api/notifications", "DELETE /api/notifications", "POST /api/notifications/test"} {
+			api.HandleFunc(route, app.notifications.handle)
+		}
+	}
 	if app.db != nil {
 		api.HandleFunc("GET /api/updates", app.listUpdates)
 		api.HandleFunc("PUT /api/updates/{id}/skip", app.setUpdateSkipped)

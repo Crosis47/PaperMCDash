@@ -1,0 +1,3 @@
+# Sample the main thread for eight seconds after two slow readings.
+# Set false for console-only profiling with dashprofile.
+auto-profile: true

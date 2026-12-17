@@ -129,6 +129,27 @@ Configure at least one group or subject. Group names and subject IDs are case-se
 
 Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To migrate file admins, register the new callback and map the intended dashboard admins using `PPU_OIDC_ADMIN_GROUPS` or `PPU_OIDC_ADMIN_SUBJECTS`. PaperMCDash checks the ID token and group membership at sign-in. Your role stays active until you sign out or the dashboard restarts. The browser keeps a cookie for one year and PaperMCDash renews it during use. Clearing cookies requires a fresh sign-in. Authentik may use its existing SSO session on the next sign-in.
 
+## Personal notifications
+
+Open **Notifications** in the sidebar. Each dashboard OIDC account has its own settings for this server. Basic authentication uses one shared admin profile. Without authentication, only a local loopback connection can manage a separate local profile. No destinations are enabled by default.
+
+1. Paste a Discord channel webhook URL or enter a public SMTP hostname, sender and recipient. Port 465 uses implicit TLS. Ports 587, 2525 and 25 require STARTTLS. Use an app password if your provider requires one. SMTP supports PLAIN authentication over TLS or a relay that needs no login.
+2. Select events separately for each channel. **Send test** sends one message using the current fields without saving changes. **Save changes** applies to that channel only.
+3. Clear all event choices and save to pause. **Remove** deletes the destination and its pending messages. Saved webhook URLs and passwords stay masked. Leave a secret blank to keep it, or re-enter the SMTP password when changing the server, port or username.
+
+| Event group | When alerts arrive |
+| --- | --- |
+| Plugin checks | The next scan reports matching updates and releases needing review once per release. Skipped updates are excluded. Scan problems and recovery are separate from release alerts. |
+| Installation (admins) | Updates and rollbacks queued or unstaged, verified installs, startup failures, interrupted publication and unexpected JAR changes. Verification needs the Paper startup log. |
+| Server activity | The companion heartbeat goes stale or recovers, the last player leaves, or a restart becomes pending. A stale heartbeat means telemetry is unavailable. Paper may be paused. |
+| Performance | Choose low TPS and high MSPT independently. Three consecutive fresh checks below 18 TPS or at least 50 MSPT trigger the corresponding alert. Each metric recovers after three checks back within limits. The dashboard checks the companion every five seconds. |
+
+Performance alerts include the observed duration, current and worst one-minute TPS and average tick time, online players, average ping when available, JVM heap usage and uptime. The recovery message summarizes the incident. At 20 TPS each tick has a 50 ms budget. The one-minute TPS reading may still be low after tick time improves. These measurements cannot identify which plugin caused a slowdown.
+
+With a profiling-capable companion, alerts also include up to three plugins and the leading plugin’s most frequently observed method when a capture overlaps the incident and has at least 20 samples. Expand **Lag profile** under **Server health** for the full breakdown.
+
+Delivery runs in the dashboard while the browser is closed. The dashboard groups pending alerts and retries failures after one and two minutes. Reopen **Notifications** to see the most recent delivery result. Saving changes clears pending messages for that channel. Back up the dashboard encryption key with its database. Subscriptions persist across sign-outs and restarts. Remove subscriptions before retiring an OIDC account because the dashboard does not receive account removal events from the identity provider.
+
 ## Server console
 
 ### Native terminal with tmux on Linux
@@ -218,6 +239,16 @@ The interval accepts positive seconds or `HH:MM`. The optional reason accepts a 
 ### Paper companion
 
 Place one copy of `papermcdash-companion-<version>.jar` in Paper's `plugins/` folder and restart Paper. Use the matching dashboard release. The plugin targets Paper 1.21.11 and newer and was tested on Paper 26.3. To build locally with Java 21 or newer and Maven, run `mvn -f companion/pom.xml package` and use the JAR in `companion/target/`.
+
+#### Main-thread profiling
+
+After two consecutive readings below 18 TPS or at least 50 MSPT, the companion samples Paper’s main thread for eight seconds. Sampling starts before the dashboard’s notification threshold so the alert can include useful evidence. It occurs even without an open dashboard or notification subscription. Three healthy readings rearm automatic capture. Captures start at most once per minute. Set `auto-profile: false` in `plugins/PaperMCDash/config.yml` and restart to disable automatic captures. Run `dashprofile` in the server console for a manual capture with the same cooldown.
+
+The companion samples approximately every 18–32 ms from a background thread. Each stack counts toward at most one plugin, using the innermost frame with a uniquely identifiable plugin class loader. Expand the latest profile in **Server health** to see up to five plugins, each plugin’s share of all samples, and its most frequent method. The remaining samples may include server work, idle time, other plugins or unrecognized loaders. Only the latest aggregate is kept in `health.json`. No raw stacks are sent or uploaded.
+
+A high share can indicate expensive work or time spent waiting inside a plugin call. Use the results as leads for investigation. Sampling cannot establish CPU ownership, diagnose background tasks or capture a freeze that prevents the first slow readings from arriving.
+
+#### Health readings
 
 The Dashboard shows online players and capacity, mean ping of online players, one-minute TPS, average milliseconds per tick (MSPT), JVM heap use and uptime. A dash for ping means no players are online. Updates shows a compact summary. The health rating reflects tick performance at a normal target of 20 TPS.
 

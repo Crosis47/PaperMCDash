@@ -762,18 +762,6 @@ let stagingBatch = false;
 let releasesLoaded = false;
 const selection = new Set();
 
-function versionChange(current, target) {
-  const parse = value => /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:\+[\w.-]+)?$/i.exec(value);
-  const a = parse(current);
-  const b = parse(target);
-  if (!a || !b || (a[3] == null) !== (b[3] == null)) return '';
-  for (const [i, label] of ['Major', 'Minor', 'Patch'].entries()) {
-    const delta = Number(b[i + 1]) - Number(a[i + 1]);
-    if (delta) return delta > 0 ? label : '';
-  }
-  return '';
-}
-
 function updateSelection() {
   const count = selection.size;
   const all = $('select-releases');
@@ -907,7 +895,7 @@ function releaseRow(update, attempt) {
   const versions = row.insertCell();
   versions.append(element('code', update.current || 'Unknown'), ' → ', element('code', release.version, 'target-version'));
   if (latest) versions.append(releaseEntry(latest, 'Newest published', false));
-  const change = versionChange(update.current, release.version);
+  const change = update.change;
   row.insertCell().append(change ? element('span', change, `badge change-${change}`) : '—');
   const status = row.insertCell();
   const key = updateCategory(update);
@@ -983,8 +971,39 @@ function setupHealth() {
     return card;
   }
 
+  function renderProfile(profile) {
+    const panel = $('tick-profile');
+    panel.hidden = !profile;
+    if (!profile) return;
+    const stamp = date.format(profile.start);
+    const top = profile.top || [];
+    const share = hits => Math.round(100 * hits / profile.samples);
+    const lead = top.length ? ` · ${top[0].plugin} ${share(top[0].hits)}%` : '';
+    const title = profile.running ? 'Sampling main thread…' : profile.manual ? 'Manual profile' : 'Lag profile';
+    $('profile-summary').textContent = `${title} · ${stamp} · ${profile.samples} samples${lead}`;
+    const rows = $('profile-rows');
+    rows.replaceChildren();
+    for (const entry of top) {
+      const row = element('div', '', 'profile-row');
+      const bar = document.createElement('progress');
+      bar.max = profile.samples;
+      bar.value = entry.hits;
+      bar.setAttribute('aria-label', entry.plugin + ' share of main-thread samples');
+      row.append(element('strong', entry.plugin), bar,
+        element('span', `${share(entry.hits)}% · ${entry.hits}/${profile.samples}`),
+        element('code', `${entry.method} (${entry.methodHits} hits)`));
+      rows.append(row);
+    }
+    if (!top.length) rows.append(element('span', profile.running ? 'Collecting samples…' : 'No plugin frames identified.'));
+    else {
+      const remaining = profile.samples - top.reduce((n, item) => n + item.hits, 0);
+      if (remaining) rows.append(element('small', `${remaining} samples outside the listed plugins, including any idle time.`));
+    }
+  }
+
   function render(report, error) {
     latest = report?.live ? report : null;
+    renderProfile(latest?.profile);
     panel.hidden = !report && !error;
     values.hidden = !latest;
     button.hidden = readOnly || !latest;
@@ -1933,6 +1952,109 @@ $('console-form').addEventListener('submit', async (event) => {
   }
 });
 
+async function setupNotifications() {
+  const groups = [
+    ['Plugin checks', [
+      ['available', 'Updates available', 'Once per release, excluding skipped updates.'],
+      ['review', 'Releases needing review', 'Includes changed builds with the same version.'],
+      ['scan', 'Scan problems and recovery', 'Includes repository lookup failures.'],
+    ]],
+    ['Server activity', [
+      ['heartbeat', 'Companion disconnected or restored'],
+      ['tps', 'Low TPS and recovery', 'One-minute TPS below 18 for three checks.'],
+      ['mspt', 'High MSPT and recovery', 'Average tick time at or above 50 ms for three checks.'],
+      ['empty', 'Last player left'],
+      ['restart', 'Restart scheduled'],
+    ]],
+  ];
+  if (!readOnly) groups.splice(1, 0, ['Installation', [
+    ['queue', 'Updates queued or unstaged', 'Includes rollbacks.'],
+    ['verified', 'Installed and enabled'],
+    ['failed', 'Install or startup problems'],
+  ]]);
+  const endpoint = '/api/notifications';
+  let settings;
+  try {
+    settings = await request(endpoint);
+  } catch (error) {
+    $('notify-loading').textContent = error.message;
+    return;
+  }
+  for (const channel of ['discord', 'smtp']) {
+    const form = $('notify-' + channel);
+    const fields = form.elements;
+    for (const [heading, events] of groups) {
+      const group = element('fieldset');
+      group.append(element('legend', heading));
+      for (const [value, title, detail] of events) {
+        const label = element('label');
+        const box = document.createElement('input');
+        Object.assign(box, { type: 'checkbox', name: 'events', value });
+        const text = element('span', title);
+        if (detail) text.append(element('small', detail));
+        label.append(box, text);
+        group.append(label);
+      }
+      form.append(group);
+    }
+    const footer = element('div', '', 'notify-footer');
+    const actions = element('div', '', 'form-actions');
+    const result = element('small');
+    const feedback = element('p');
+    feedback.setAttribute('role', 'status');
+    const save = element('button', 'Save changes', 'primary');
+    const test = element('button', 'Send test');
+    const remove = element('button', 'Remove');
+    remove.formNoValidate = true;
+    actions.append(save, test, remove);
+    footer.append(actions, result, feedback);
+    form.append(footer);
+    function render({ saved, config, hasPassword, result: last }) {
+      form.reset();
+      for (const key of ['host', 'port', 'from', 'to', 'username']) {
+        if (config[key]) fields[key].value = config[key];
+      }
+      const secret = fields.webhook || fields.password;
+      secret.value = '';
+      secret.placeholder = (fields.webhook ? saved : hasPassword) ? 'Saved · leave blank to keep' : fields.webhook ? 'https://discord.com/api/webhooks/…' : 'App password';
+      if (fields.webhook) fields.webhook.required = !saved;
+      const events = saved ? config.events || [] : ['available', 'failed', 'heartbeat'];
+      for (const box of form.querySelectorAll('[name=events]')) box.checked = events.includes(box.value);
+      const badge = form.querySelector('.badge');
+      badge.textContent = !saved ? 'Not configured' : !events.length ? 'Paused' : 'Active';
+      badge.classList.toggle('good', saved && events.length > 0);
+      remove.hidden = !saved;
+      result.textContent = last;
+    }
+    render(settings[channel]);
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const deleting = e.submitter === remove;
+      const testing = e.submitter === test;
+      if (deleting && !confirm('Remove this destination and its saved credentials?')) return;
+      const data = new FormData(form);
+      const config = deleting ? { channel } : { ...Object.fromEntries(data), channel, events: data.getAll('events') };
+      if (config.port) config.port = Number(config.port);
+      feedback.textContent = testing ? 'Sending test…' : 'Saving…';
+      for (const control of fields) control.disabled = true;
+      try {
+        await request(endpoint + (testing ? '/test' : ''), {
+          method: deleting ? 'DELETE' : testing ? 'POST' : 'PUT',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config),
+        });
+        if (!testing) render((await request(endpoint))[channel]);
+        feedback.textContent = testing ? 'Test sent. Changes have not been saved.' : deleting ? 'Destination removed.' : 'Settings saved.';
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        for (const control of fields) control.disabled = false;
+      }
+    });
+  }
+  $('notify-loading').hidden = true;
+  $('notify-grid').hidden = false;
+}
+
 if (page === 'dashboard') setupHealth();
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent.trim()} · ${document.title}`;
 if (page === 'console') {
@@ -1940,6 +2062,8 @@ if (page === 'console') {
   refreshConsole();
 } else if (page === 'logs') {
   setupLogHistory();
+} else if (page === 'notifications') {
+  setupNotifications();
 } else if (page === 'repositories') {
   setupRepositories();
 } else if (page === 'files') {
@@ -1947,4 +2071,4 @@ if (page === 'console') {
 } else if (page === 'history') {
   setupInstallHistory();
 } else setInterval(refreshLookupCountdowns, 1000);
-if (!['files', 'history', 'logs', 'repositories'].includes(page)) refresh();
+if (!['files', 'history', 'logs', 'repositories', 'notifications'].includes(page)) refresh();

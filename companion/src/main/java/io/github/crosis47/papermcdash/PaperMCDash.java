@@ -31,16 +31,27 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private boolean waiting;
     private long emptySince;
     private volatile boolean writeFailed;
+    private TickProfiler profiler;
+    private boolean autoProfile;
 
     private record Point(long time, int online, Double ping, double tps, double mspt, long heap) {}
     private record Report(int schema, String minecraft, int capacity, long maxHeap, long uptime,
-                          boolean restartReady, boolean pending, int remaining, List<Point> samples) {}
+                          boolean restartReady, boolean pending, int remaining, List<Point> samples,
+                          TickProfiler.Profile profile) {}
 
     @Override
     public void onEnable() {
         folder = getDataFolder().toPath();
+        saveDefaultConfig();
+        autoProfile = getConfig().getBoolean("auto-profile", true);
+        profiler = new TickProfiler(getLogger());
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 20, 20);
+    }
+
+    @Override
+    public void onDisable() {
+        if (profiler != null) profiler.close();
     }
 
     // Paper's restart command can shut down without relaunching if the script is missing.
@@ -52,6 +63,13 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("dashprofile")) {
+            if (!(sender instanceof ConsoleCommandSender) || args.length != 0) return false;
+            sender.sendMessage(profiler.start(getServer().getPluginManager(), true)
+                    ? "Sampling the main thread for 8 seconds. See Server health on the dashboard."
+                    : "A profile is running or was started in the last minute.");
+            return true;
+        }
         if (!(sender instanceof ConsoleCommandSender) || args.length != 1) return false;
         switch (args[0]) {
             case "wait" -> {
@@ -101,9 +119,11 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
                 ping.isPresent() ? ping.getAsDouble() : null, Math.min(20, server.getTPS()[0]),
                 server.getAverageTickTime(), runtime.totalMemory() - runtime.freeMemory()));
         while (history.size() > 120) history.removeFirst();
+        Point point = history.getLast();
+        var profile = profiler.observe(autoProfile && (point.tps() < 18 || point.mspt() >= 50), server.getPluginManager());
         Report report = new Report(1, server.getMinecraftVersion(), server.getMaxPlayers(),
                 runtime.maxMemory(), ManagementFactory.getRuntimeMXBean().getUptime() / 1000,
-                restartReady(), waiting, Math.max(0, remaining), List.copyOf(history));
+                restartReady(), waiting, Math.max(0, remaining), List.copyOf(history), profile);
         writing.set(true);
         server.getScheduler().runTaskAsynchronously(this, () -> publish(report));
     }

@@ -38,6 +38,18 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		provider TEXT PRIMARY KEY,
 		secret BLOB NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS notification_settings (
+		scope TEXT NOT NULL, owner TEXT NOT NULL, channel TEXT NOT NULL, events TEXT NOT NULL,
+		config BLOB NOT NULL, last_result TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY(scope,owner,channel)
+	);
+	CREATE TABLE IF NOT EXISTS notification_queue (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		scope TEXT NOT NULL, owner TEXT NOT NULL, channel TEXT NOT NULL, event_id TEXT NOT NULL,
+		body TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0,
+		UNIQUE(scope,owner,channel,event_id)
+	);
+	CREATE INDEX IF NOT EXISTS notifications_due ON notification_queue(scope,due) WHERE tries < 3;
 	CREATE TABLE IF NOT EXISTS skipped_updates (
 		server_path TEXT NOT NULL,
 		update_id TEXT NOT NULL,

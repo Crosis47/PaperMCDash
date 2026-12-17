@@ -13,6 +13,38 @@ import (
 	"github.com/Crosis47/PaperMCDash/internal/control"
 )
 
+func TestCompanionProfile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "PaperMCDash"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	p := &tickProfile{Start: now - 8000, End: now, Samples: 310, Top: []profileEntry{{Plugin: "TickProbe", Hits: 305, Method: "TickProbe.simulateWork", MethodHits: 305}}}
+	report := healthReport{Schema: 1, MaxHeap: 1000, Profile: p, Samples: []healthPoint{{Time: now, TPS: 16, MSPT: 78}}}
+	check := func(want bool) {
+		t.Helper()
+		body, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "PaperMCDash", "health.json"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readHealth(dir)
+		if err != nil || !got.Live || (got.Profile != nil) != want {
+			t.Fatalf("health=%+v err=%v", got, err)
+		}
+	}
+	check(true)
+	p.Top[0].Hits = 311
+	check(false)
+	p.Top[0].Hits = 305
+	p.Top[0].Method = "bad\nmethod"
+	check(false)
+	report.Profile = nil
+	check(false)
+}
+
 func TestCompanionHealth(t *testing.T) {
 	dir := t.TempDir()
 	folder := filepath.Join(dir, "PaperMCDash")
