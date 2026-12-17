@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.16] - 2026-12-17
+
 ### Changed
 
 - SpigotMC discovery searches up to 100 listings and compares titles, project websites, authors and Java packages. The official mcMMO resource is suggested when the plugin name and Java entry point match. Existing source choices are preserved.
@@ -175,7 +177,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.15...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.16...HEAD
+[0.2.0-beta.16]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.15...v0.2.0-beta.16
 [0.2.0-beta.15]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.14...v0.2.0-beta.15
 [0.2.0-beta.14]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.13...v0.2.0-beta.14
 [0.2.0-beta.13]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.12...v0.2.0-beta.13
