@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.26] - 2026-12-18
+
 ### Added
 
 - Database sidebar page with 24 hours of local MariaDB history, interactive graphs and read-only maintenance suggestions.
@@ -270,7 +272,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.25...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.26...HEAD
+[0.2.0-beta.26]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.25...v0.2.0-beta.26
 [0.2.0-beta.25]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.24...v0.2.0-beta.25
 [0.2.0-beta.24]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.23...v0.2.0-beta.24
 [0.2.0-beta.23]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.22...v0.2.0-beta.23
