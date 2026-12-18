@@ -329,6 +329,8 @@ func (app *dashboard) routes(password string) http.Handler {
 	if app.notifications != nil {
 		if monitor := app.notifications.maria; monitor != nil {
 			if authenticated {
+				api.Handle("GET /database-report.js", static)
+				api.HandleFunc("GET /api/mariadb/report-context", app.diagnosticContext)
 				api.HandleFunc("GET /api/mariadb/schemas", app.notifications.handleSchemas)
 				api.HandleFunc("GET /api/mariadb/analysis", app.notifications.handleAnalysis)
 			}

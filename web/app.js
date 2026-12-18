@@ -2430,6 +2430,7 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
 }
 
 const mariaLabels = {
+  VERSION: 'MariaDB version',
   INNODB_ADAPTIVE_HASH_INDEX: 'Adaptive hash index',
   INNODB_BUFFER_POOL_SIZE: 'Buffer pool (MiB)',
   INNODB_FLUSH_LOG_AT_TRX_COMMIT: 'Flush at commit',
@@ -2493,6 +2494,7 @@ function analysisTable(parent, headers, rows) {
 }
 
 function setupAnalysis() {
+  const updateReport = setupDatabaseReport();
   const view = $('analysis-view'), range = $('analysis-range'), selector = $('analysis-change');
   const status = $('analysis-status'), comparison = $('analysis-comparison');
   const graph = (title,desc,key,unit='',max=0) => databaseChart(title,desc,r=>r[key],unit,max,'analysis');
@@ -2611,8 +2613,9 @@ function setupAnalysis() {
       const cursor=history.at(-1)?.Time || 0;
       const rows=await request('/api/mariadb/analysis?since='+cursor,{signal:AbortSignal.timeout(12000)});
       history=history.filter(r=>r.Time<cursor && r.Time>Date.now()-30*86400000).concat(rows.map(analysisMetrics));
+      updateReport(history);
       render();
-    } catch {status.textContent='Analysis unavailable. Retrying in one minute.';}
+    } catch {updateReport([]);status.textContent='Analysis unavailable. Retrying in one minute.';}
     finally {loading=false;if(!view.hidden) timer=setTimeout(poll,60000);}
   }
   selector.onchange=compare;

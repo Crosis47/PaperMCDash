@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Compare database load with sampled Paper tick times, CPU, heap, ping, Plan counts and completed profiles. Optionally include installed plugins and selected settings for version-specific AI recommendations.
+- Collect optional per-database statement totals and mean timings with column-level Performance Schema access.
+- Export MariaDB diagnostics from Performance analysis as an AI-ready JSON handoff, structured JSON, offline HTML or CSV. Reports hide database names by default.
+- Analysis now includes companion tick readings, schema storage, MariaDB version, connection peaks, scans, joins, temporary tables and dirty pages when available.
+
 ## [0.2.0-beta.27] - 2026-12-18
 
 ### Added

@@ -201,6 +201,26 @@ The dashboard observes adaptive hashing, buffer pool size, connection limit, tab
 
 Confidence labels are heuristics. Fewer than eight pairs, multiple simultaneous changes, less than 70% directional agreement or a mean difference below 5% are inconclusive. Higher confidence requires 96 pairs and 85% agreement. Workload mix and external load can still affect the result.
 
+### Exporting performance diagnostics
+
+Under **Database → Performance analysis → Export diagnostic report**, choose the last hour, day, week, 30 days or a custom local time range. The export uses the recorded intervals inside that period, with UTC timestamps. Data collection begins on deployment. New metrics are unavailable in older intervals. The readiness indicator measures coverage and activity, not whether tuning is safe.
+
+Choose **AI-ready report** to download a single JSON file with an analysis brief, units, coverage gaps, workload summaries, configuration comparisons, correlations and a compact interval table. Attach it to an agent of your choice and ask it to follow the analysis brief. Use a shorter period if the agent has file size or context limits. Standard JSON contains named fields per interval, HTML is a self-contained summary, and CSV contains interval metrics only.
+
+The browser generates these files locally. Database names are replaced by aliases unless explicitly included. Timestamps, database settings, sizes and aggregate activity remain visible. Review the file before sharing it. Reports exclude credentials, connection strings, player identities and SQL text. All recommendations are advisory. Correlation cannot establish causality or attribute SQL time to individual plugins.
+
+For plugin and Minecraft recommendations, enable **Include installed plugin names, versions, profile labels and selected Minecraft and plugin settings**. This adds a current snapshot, which may differ from the configuration that produced the historical samples. The dashboard reads selected tuning values from supported LuckPerms, CoreProtect, Plan, BlueMap and Geyser-Spigot files when available. Set `PPU_REPORT_SERVER_DIR` to the directory containing the Paper settings to include server.properties, Bukkit, Spigot and Paper defaults. See the optional read-only file mounts in compose.example.yaml. Unavailable or unsupported values are omitted. The export does not run a profiler or change settings.
+
+Collect at least a day including busy periods. Existing companion telemetry supplies tick, CPU, heap and ping samples, Plan counts when available and summaries of completed profiles. For optional statement timing by default database, grant the existing monitoring account access to just three additional columns with Performance Schema enabled. Substitute the host from the account's existing grants.
+
+```sql
+GRANT SELECT (SCHEMA_NAME, COUNT_STAR, SUM_TIMER_WAIT)
+ON performance_schema.events_statements_summary_by_digest
+TO 'papermcdash_monitor'@'YOUR_EXISTING_HOST';
+```
+
+This groups statements by the connection's default database. Statements without a default schema are excluded. Cross-database queries and incomplete digest coverage can skew attribution. The totals do not identify specific queries or measure individual query percentiles.
+
 ## Personal notifications
 
 Open **Notifications** in the sidebar. Each dashboard OIDC account has its own settings for this server. Basic authentication uses one shared admin profile. Without authentication, only a local loopback connection can manage a separate local profile. No destinations are enabled by default.

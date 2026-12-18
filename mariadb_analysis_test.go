@@ -9,6 +9,21 @@ import (
 	"time"
 )
 
+func TestAnalysisDiagnosticCounters(t *testing.T) {
+	start := time.Now().Truncate(time.Hour)
+	prev := analysisSample{start, 100, map[string]string{}, map[string]uint64{"CREATED_TMP_TABLES": 100, "CREATED_TMP_DISK_TABLES": 4}}
+	now := analysisSample{start.Add(time.Minute), 160, map[string]string{}, map[string]uint64{"CREATED_TMP_TABLES": 108, "CREATED_TMP_DISK_TABLES": 6, "INNODB_BUFFER_POOL_PAGES_TOTAL": 200, "INNODB_BUFFER_POOL_PAGES_DIRTY": 4}}
+	var bucket analysisBucket
+	snap := schemaSnapshot{Checked: now.at, Databases: map[string]*schemaStats{"demo": {Data: 48, Index: 12}}}
+	bucket.add(prev, now, mariaReport{Connections: 34}, nil, &snap)
+	if bucket.PeakConnections != 34 || bucket.Storage["demo"] != 60 || bucket.DirtyPercent == nil || *bucket.DirtyPercent != 2 || bucket.Totals["CREATED_TMP_DISK_TABLES"] != 2 {
+		t.Fatal(bucket)
+	}
+	if _, present := bucket.Totals["SELECT_SCAN"]; present {
+		t.Fatal("missing counter recorded as zero")
+	}
+}
+
 func TestAnalysisBuckets(t *testing.T) {
 	var bucket analysisBucket
 	start := time.Now().Truncate(time.Hour)

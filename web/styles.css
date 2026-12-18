@@ -196,6 +196,15 @@ td button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
 #schema-list tr:is(:hover,[aria-selected=true]) { background:var(--input-bg); }
 #schema-list button { border:0; padding:0; color:var(--accent); background:none; }
 #database-view:has(#schema-detail:not([hidden])) :is(.db-advice,#db-charts) { display:none; }
+#report-panel { padding:14px 16px; }
+#report-panel summary { cursor:pointer; font-weight:650; }
+#report-panel .report-controls { display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin:14px 0; }
+.report-controls label { display:grid; gap:5px; min-width:0; }
+#report-panel :is(input, select) { margin:0; max-width:100%; }
+#report-panel p, #report-privacy { font-size:13px; }
+#report-privacy, #report-context-label { display:flex; align-items:center; gap:8px; font-size:13px; margin-top:8px; }
+#report-context-info { color:var(--muted); font-size:13px; }
+#report-description { color:var(--muted); }
 #analysis-tabs { margin-bottom:18px; flex-wrap:wrap; display:flex; }
 #analysis-tabs [aria-pressed=true] { background:var(--accent); color:var(--panel); }
 #analysis-view select { margin-left:auto; max-width:100%; min-width:0; }

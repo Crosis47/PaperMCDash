@@ -6,14 +6,17 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Limit collection to numeric counters and explicitly selected, non-secret settings.
 const analysisSQL = `SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES WHERE VARIABLE_NAME IN
-('INNODB_ADAPTIVE_HASH_INDEX','INNODB_BUFFER_POOL_SIZE','LONG_QUERY_TIME','PERFORMANCE_SCHEMA','TABLE_OPEN_CACHE','INNODB_FLUSH_LOG_AT_TRX_COMMIT','MAX_CONNECTIONS')
+('VERSION','INNODB_ADAPTIVE_HASH_INDEX','INNODB_BUFFER_POOL_SIZE','LONG_QUERY_TIME','PERFORMANCE_SCHEMA','TABLE_OPEN_CACHE','INNODB_FLUSH_LOG_AT_TRX_COMMIT','MAX_CONNECTIONS')
 UNION ALL SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN
-('INNODB_ADAPTIVE_HASH_HASH_SEARCHES','INNODB_ADAPTIVE_HASH_NON_HASH_SEARCHES','INNODB_BUFFER_POOL_READS','INNODB_BUFFER_POOL_READ_REQUESTS','QUESTIONS','SLOW_QUERIES')`
+('INNODB_ADAPTIVE_HASH_HASH_SEARCHES','INNODB_ADAPTIVE_HASH_NON_HASH_SEARCHES','INNODB_BUFFER_POOL_READS','INNODB_BUFFER_POOL_READ_REQUESTS','QUESTIONS','SLOW_QUERIES',
+'CREATED_TMP_TABLES','CREATED_TMP_DISK_TABLES','SELECT_SCAN','SELECT_FULL_JOIN','CONNECTIONS','ABORTED_CONNECTS',
+'INNODB_BUFFER_POOL_PAGES_DIRTY','INNODB_BUFFER_POOL_PAGES_TOTAL','INNODB_DEADLOCKS','INNODB_ROW_LOCK_WAITS')`
 
 const timingSQL = `SELECT COALESCE(SUM(COUNT_STAR),0), COALESCE(SUM(SUM_TIMER_WAIT),0)
  FROM performance_schema.events_statements_summary_global_by_event_name
@@ -27,6 +30,14 @@ type analysisSample struct {
 }
 type workload struct{ Reads, Writes float64 }
 type analysisBucket struct {
+	Minecraft                       *tickEvidence
+	Profiles                        []sampledProfile
+	SQLBySchema                     map[string]schemaTiming
+	TickSamples                     int
+	TPS, MSPT                       float64
+	PeakPlayers, PeakConnections    int64
+	Storage                         map[string]int64
+	DirtyPercent                    *float64
 	Time, Last                      int64
 	Config                          map[string]string
 	Samples, PlayerSamples, Players int
@@ -50,6 +61,8 @@ func (m *mariaMonitor) analysisSample(ctx context.Context, r mariaReport) (analy
 			return s, err
 		}
 		switch key {
+		case "VERSION":
+			s.config[key], _, _ = strings.Cut(v, "-")
 		case "INNODB_ADAPTIVE_HASH_INDEX", "INNODB_BUFFER_POOL_SIZE", "LONG_QUERY_TIME", "PERFORMANCE_SCHEMA", "TABLE_OPEN_CACHE", "INNODB_FLUSH_LOG_AT_TRX_COMMIT", "MAX_CONNECTIONS":
 			s.config[key] = v
 		default:
@@ -81,7 +94,21 @@ func (b *analysisBucket) add(prev, s analysisSample, r mariaReport, players *int
 	b.Last = stamp
 	b.Samples++
 	b.Probe += r.Latency
+	b.PeakConnections = max(b.PeakConnections, r.Connections)
+	if total := s.counts["INNODB_BUFFER_POOL_PAGES_TOTAL"]; total > 0 {
+		if dirty, ok := s.counts["INNODB_BUFFER_POOL_PAGES_DIRTY"]; ok {
+			percent := 100 * float64(dirty) / float64(total)
+			b.DirtyPercent = &percent
+		}
+	}
+	if snap != nil && snap.Checked.Equal(s.at) && snap.Databases != nil {
+		b.Storage = make(map[string]int64, len(snap.Databases))
+		for name, d := range snap.Databases {
+			b.Storage[name] = d.Data + d.Index
+		}
+	}
 	if players != nil {
+		b.PeakPlayers = max(b.PeakPlayers, int64(*players))
 		b.PlayerSamples++
 		b.Players += *players
 	}
@@ -91,6 +118,8 @@ func (b *analysisBucket) add(prev, s analysisSample, r mariaReport, players *int
 	}
 	for _, pair := range [][2]string{
 		{"QUESTIONS", "SLOW_QUERIES"}, {"Statements", "Timer"},
+		{"CREATED_TMP_TABLES", "CREATED_TMP_DISK_TABLES"}, {"SELECT_SCAN", "SELECT_FULL_JOIN"},
+		{"CONNECTIONS", "ABORTED_CONNECTS"}, {"INNODB_DEADLOCKS", "INNODB_ROW_LOCK_WAITS"},
 		{"INNODB_BUFFER_POOL_READS", "INNODB_BUFFER_POOL_READ_REQUESTS"},
 		{"INNODB_ADAPTIVE_HASH_HASH_SEARCHES", "INNODB_ADAPTIVE_HASH_NON_HASH_SEARCHES"},
 	} {
@@ -128,8 +157,9 @@ func (b *analysisBucket) add(prev, s analysisSample, r mariaReport, players *int
 }
 
 type analysisTracker struct {
-	previous analysisSample
-	bucket   analysisBucket
+	lastTimings map[string]schemaTiming
+	previous    analysisSample
+	bucket      analysisBucket
 }
 
 func (n *notifier) collectAnalysis(ctx context.Context, t *analysisTracker, r mariaReport) error {
@@ -138,14 +168,25 @@ func (n *notifier) collectAnalysis(ctx context.Context, t *analysisTracker, r ma
 		return err
 	}
 	var online *int
+	var live healthReport
+	var tps, mspt float64
 	if n.console != nil {
 		h, _ := n.console.currentHealth()
 		if h.Live && len(h.Samples) > 0 {
+			live = h
 			v := int(h.Samples[len(h.Samples)-1].Online)
+			tps, mspt = h.Samples[len(h.Samples)-1].TPS, h.Samples[len(h.Samples)-1].MSPT
 			online = &v
 		}
 	}
 	t.bucket.add(t.previous, s, r, online, n.maria.schemas.Load())
+	if online != nil {
+		t.bucket.addMinecraft(live)
+		t.bucket.TickSamples++
+		t.bucket.TPS += tps
+		t.bucket.MSPT += mspt
+	}
+	n.addSchemaTimes(ctx, t, s)
 	t.previous = s
 	data, err := json.Marshal(t.bucket)
 	if err != nil {
@@ -157,6 +198,59 @@ func (n *notifier) collectAnalysis(ctx context.Context, t *analysisTracker, r ma
 	}
 	_, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO maria_analysis(instance,checked,report) VALUES(?,?,?)", n.maria.instance, t.bucket.Time, string(data))
 	return err
+}
+
+type schemaTiming struct{ Statements, Timer uint64 }
+
+// Only the digest's default schema and aggregate counters. Never query SQL text.
+func (n *notifier) addSchemaTimes(ctx context.Context, t *analysisTracker, s analysisSample) {
+	old := t.lastTimings
+	t.lastTimings = nil
+	snap := n.maria.schemas.Load()
+	if snap == nil || !snap.Checked.Equal(s.at) || len(snap.Databases) == 0 || s.config["PERFORMANCE_SCHEMA"] != "ON" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	rows, err := n.maria.db.QueryContext(ctx, `SELECT SCHEMA_NAME,SUM(COUNT_STAR),SUM(SUM_TIMER_WAIT)
+ FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME IS NOT NULL
+ GROUP BY BINARY SCHEMA_NAME,SCHEMA_NAME`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	totals := map[string]schemaTiming{}
+	for rows.Next() {
+		var name string
+		var v schemaTiming
+		if rows.Scan(&name, &v.Statements, &v.Timer) != nil {
+			return
+		}
+		if snap.Databases[name] != nil {
+			totals[name] = v
+		}
+	}
+	if rows.Err() != nil {
+		return
+	}
+	t.lastTimings = totals
+	elapsed := s.at.Sub(t.previous.at).Seconds()
+	if elapsed <= 0 || elapsed > 90 || float64(s.uptime-t.previous.uptime)+3 < elapsed || !maps.Equal(s.config, t.previous.config) {
+		return
+	}
+	if t.bucket.SQLBySchema == nil {
+		t.bucket.SQLBySchema = map[string]schemaTiming{}
+	}
+	for name, v := range totals {
+		prev, ok := old[name]
+		if !ok || v.Statements <= prev.Statements || v.Timer <= prev.Timer {
+			continue
+		}
+		delta := t.bucket.SQLBySchema[name]
+		delta.Statements += v.Statements - prev.Statements
+		delta.Timer += v.Timer - prev.Timer
+		t.bucket.SQLBySchema[name] = delta
+	}
 }
 
 func (n *notifier) handleAnalysis(w http.ResponseWriter, r *http.Request) {

@@ -20,6 +20,7 @@ services:
       PPU_MARIADB_USERNAME: "${PPU_MARIADB_USERNAME:-}"
       PPU_MARIADB_PASSWORD: "${PPU_MARIADB_PASSWORD:-}"
       PPU_MARIADB_TLS: "${PPU_MARIADB_TLS:-false}"
+      # PPU_REPORT_SERVER_DIR: /report-settings
       PPU_DISCORD_BOT_TOKEN: "${PPU_DISCORD_BOT_TOKEN:-}"
       PPU_DISCORD_GATEWAY_ENABLED: "${PPU_DISCORD_GATEWAY_ENABLED:-false}"
       PPU_DISCORD_GUILD_ID: "${PPU_DISCORD_GUILD_ID:-}"
@@ -66,6 +67,12 @@ services:
           create_host_path: false
       # Optional console and update queue. Create plugins/update first.
       # - "${PAPER_DIR}/logs:/paper-logs:ro"
+      # Optional selected settings for diagnostic exports. Mount only existing files.
+      # - "${PAPER_DIR}/server.properties:/report-settings/server.properties:ro"
+      # - "${PAPER_DIR}/spigot.yml:/report-settings/spigot.yml:ro"
+      # - "${PAPER_DIR}/bukkit.yml:/report-settings/bukkit.yml:ro"
+      # - "${PAPER_DIR}/config/paper-global.yml:/report-settings/config/paper-global.yml:ro"
+      # - "${PAPER_DIR}/config/paper-world-defaults.yml:/report-settings/config/paper-world-defaults.yml:ro"
       # - "${PAPER_DIR}/crash-reports:/paper-crashes:ro"
       # - "/run/paper-terminal:/paper-terminal:ro"
       # - "${PAPER_DIR}/plugins/update:/paper-update:rw"

@@ -95,6 +95,7 @@
   <script src="/console.js" defer></script>
   {{if .EditorNonce}}<script id="yaml-editor-script" src="/yaml-editor.js" nonce="{{.EditorNonce}}" defer></script>{{end}}
   <script src="/files.js" defer></script>
+  {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
   <script src="/app.js" defer></script>
 </head>
 <body data-page="{{.Page}}"{{if .OIDC}} data-oidc{{end}}{{if .ReadOnly}} data-read-only{{end}}>
@@ -208,6 +209,30 @@
       <button type="button" id="db-analysis" aria-pressed="false">Performance analysis</button>
     </div>
     <section id="analysis-view" hidden>
+      <details class="inventory db-advice" id="report-panel">
+        <summary>Export diagnostic report</summary>
+        <div class="report-controls">
+          <label>Format<select id="report-format">
+            <option value="ai">AI-ready report (.json)</option>
+            <option value="json">Structured data (.json)</option>
+            <option value="html">Offline report (.html)</option>
+            <option value="csv">Interval data (.csv)</option>
+          </select></label>
+          <label>Period<select id="report-period">
+            <option value="1">Last hour</option><option value="24">Last 24 hours</option>
+            <option value="168" selected>Last 7 days</option><option value="720">Last 30 days</option>
+            <option value="custom">Custom range</option>
+          </select></label>
+          <label hidden>From (local)<input id="report-from" type="datetime-local"></label>
+          <label hidden>Until (local)<input id="report-to" type="datetime-local"></label>
+          <button type="button" class="primary" id="report-save" disabled>Download</button>
+        </div>
+        <label id="report-privacy"><input type="checkbox" id="report-names"> Include real database names</label>
+          <label id="report-context-label"><input type="checkbox" id="report-context"> Include installed plugin names, versions, profile labels and selected Minecraft and plugin settings</label>
+          <p id="report-context-info">Leave unchecked to use anonymous profile labels. Configuration snapshots reflect the current files.</p>
+        <p id="report-description"></p>
+        <p id="report-ready" role="status"></p>
+      </details>
       <div class="inventory db-advice">
         <div class="health-heading"><h2>Performance analysis</h2>
           <select id="analysis-range" aria-label="Analysis range"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
