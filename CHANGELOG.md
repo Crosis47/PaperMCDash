@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Optional Discord Gateway with guild commands, interactive DM alerts, per-recipient snoozing, update reminders and a live status channel.
+- Link Discord in Notifications with a five-minute code, `/link` and dashboard confirmation. Commands respect dashboard roles and optional Discord ID and role restrictions. Unlinking revokes access and clears that DM subscription.
+- The Discord bot follows Paper's status and rotates player counts, tick performance and pending updates every 30 seconds. It stays connected while appearing offline.
+- Player activity, startup and shutdown, restart countdown, repeated plugin error, memory, latency, disk and daily or weekly health notifications.
+- Restricted tmux bridge commands and manual 30-second companion profiles. Update the bridge for the new console actions and the companion for long captures and first-join reporting.
+
 ## [0.2.0-beta.23] - 2026-12-18
 
 ### Fixed

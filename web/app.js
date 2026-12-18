@@ -2180,6 +2180,7 @@ function setupEmail(form, settings, endpoint) {
   const test = form.querySelector('button');
   const boxes = [...form.querySelectorAll('[name=events]')];
   recipient.value = settings.config.to || '';
+  if (form.elements.playerFilter) form.elements.playerFilter.value = settings.config.playerFilter || '';
   for (const box of boxes) box.checked = settings.config.events?.includes(box.value) || false;
   function status(saved, active) {
     badge.textContent = !saved ? 'Not configured' : active ? 'Active' : 'Paused';
@@ -2196,7 +2197,7 @@ function setupEmail(form, settings, endpoint) {
     }
     if ((to || testing) && !recipient.reportValidity()) return;
     const events = boxes.filter(box => box.checked).map(box => box.value);
-    const config = { channel: 'smtp', to, events };
+    const config = { channel: 'smtp', to, events, playerFilter: form.elements.playerFilter?.value || '' };
     if (testing) test.disabled = true;
     // Serialize saves so a slow response cannot undo a later toggle.
     pending = pending.then(async () => {
@@ -2224,6 +2225,93 @@ function setupEmail(form, settings, endpoint) {
   });
 }
 
+function setupDiscordLink(form, connected, resetDM) {
+  const panel = $('discord-link');
+  const endpoint = '/api/discord/link';
+  const recipient = form.elements.to;
+  const content = element('div');
+  const feedback = element('small');
+  feedback.setAttribute('role', 'status');
+  panel.append(element('small', connected ? 'Gateway connected' : 'Gateway disconnected'), content, feedback);
+  panel.hidden = false;
+  let code = '', timer, generation = 0;
+
+  async function refresh(action, id) {
+    const current = ++generation;
+    clearTimeout(timer);
+    if (action) {
+      feedback.textContent = 'Updating…';
+      for (const b of content.querySelectorAll('button')) b.disabled = true;
+    }
+    try {
+      const state = await request(endpoint, action ? {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, id }),
+      } : undefined);
+      if (current !== generation) return;
+      if (action === 'unlink') resetDM();
+      if (state.code) code = state.code;
+      if (!state.expires || state.candidate) code = '';
+      feedback.textContent = '';
+      const key = JSON.stringify([state.linked, state.candidate, state.expires, state.access]);
+      if (content.dataset.state !== key || action) {
+        content.dataset.state = key;
+        renderLink(state);
+      }
+      if (state.expires) timer = setTimeout(() => refresh(), 3000);
+    } catch (err) {
+      if (current !== generation) return;
+      feedback.textContent = err.message;
+      for (const b of content.querySelectorAll('button')) b.disabled = false;
+      if (!action) timer = setTimeout(() => refresh(), 10000);
+    }
+  }
+
+  function renderLink({ linked, candidate, expires, access }) {
+    const actions = element('div', '', 'form-actions');
+    function control(label, click, primary = false) {
+      const b = element('button', label, primary ? 'primary' : '');
+      b.type = 'button';
+      b.addEventListener('click', click);
+      actions.append(b);
+    }
+    content.replaceChildren();
+    recipient.readOnly = !!linked;
+    recipient.dataset.linked = linked?.id || '';
+    recipient.closest('.notify-fields').hidden = !!linked;
+    if (linked) {
+      recipient.value = linked.id;
+      content.append(element('strong', '@' + linked.name + ' · ' + access),
+        element('small', 'Linked · ' + linked.id + ' · Try /status in Discord. Save event choices separately.'));
+      control('Unlink Discord', () => {
+        if (confirm('Revoke Discord command access and remove this DM subscription and its pending messages?')) refresh('unlink', linked.id);
+      });
+    } else if (candidate) {
+      content.append(element('strong', 'Confirm @' + candidate.name + ' · ' + candidate.id),
+        element('small', 'Only confirm your own account. This grants Discord commands up to your dashboard role.'));
+      control('Confirm link', () => refresh('confirm', candidate.id), true);
+      control('Cancel', () => refresh('cancel'));
+    } else if (expires) {
+      content.append(element('small', 'Run /link in your Discord server and paste this private code. Return here to confirm.'));
+      if (code) {
+        content.append(element('code', code));
+        control('Copy code', async () => {
+          try { await navigator.clipboard.writeText(code); feedback.textContent = 'Copied.'; }
+          catch { feedback.textContent = 'Select the code and copy it manually.'; }
+        }, true);
+      } else control('Generate new code', () => refresh('start'));
+      control('Cancel', () => refresh('cancel'));
+    } else {
+      content.append(element('small', 'Link your account for Discord commands and interactive alerts. You can still receive DMs without linking.'));
+      control('Link Discord account', () => refresh('start'), true);
+    }
+    if (expires) content.append(element('small', 'Expires at ' + new Date(expires).toLocaleTimeString()));
+    if (!connected) content.append(element('small', 'Gateway unavailable when this page loaded. Check the bot connection before linking.'));
+    content.append(actions);
+  }
+  refresh();
+}
+
 async function setupNotifications() {
   const groups = [
     ['Plugin checks', [
@@ -2238,6 +2326,16 @@ async function setupNotifications() {
       ['mspt', 'High MSPT and recovery', 'Average tick time at or above 50 ms for three checks.'],
       ['empty', 'Last player left'],
       ['restart', 'Restart scheduled'],
+      ['countdown', 'Empty restart countdown and completion'],
+      ['lifecycle', 'Paper startup and shutdown', 'Requires latest.log.'],
+    ]],
+    ['Health and reports', [
+      ['memory', 'High heap usage and recovery', 'At least 90% for three checks.'],
+      ['latency', 'High average ping and recovery', 'At least 200 ms for three checks.'],
+      ['disk', 'Low disk space and recovery', 'Less than 10% free on the plugins volume.'],
+      ['exceptions', 'Repeated plugin errors', 'Three matching errors in a minute in latest.log.'],
+      ['daily', 'Daily health summary', 'After midnight UTC.'],
+      ['weekly', 'Weekly health summary', 'Monday after midnight UTC.'],
     ]],
   ];
   if (!readOnly) groups.splice(1, 0, ['Installation', [
@@ -2246,6 +2344,10 @@ async function setupNotifications() {
     ['failed', 'Install or startup problems'],
   ]]);
   const endpoint = '/api/notifications';
+  if (!readOnly) groups.push(['Players', [
+    ['players', 'Player joins and departures'],
+    ['first', 'First-time joins', 'Requires latest.log and the updated companion.'],
+  ]]);
   let settings;
   try {
     settings = await request(endpoint);
@@ -2269,6 +2371,12 @@ async function setupNotifications() {
         label.append(box, text);
         group.append(label);
       }
+      if (heading === 'Players') {
+        const filter = element('input');
+        Object.assign(filter, { name: 'playerFilter', placeholder: 'All players or comma-separated names', maxLength: 512 });
+        filter.setAttribute('aria-label', 'Player filter');
+        group.append(filter);
+      }
       form.append(group);
     }
     if (channel === 'smtp') {
@@ -2291,7 +2399,8 @@ async function setupNotifications() {
     const placeholder = secret?.placeholder;
     function render({ saved, config, result: last }) {
       form.reset();
-      if (fields.to) fields.to.value = config.to || '';
+      if (fields.to) fields.to.value = fields.to.dataset.linked || config.to || '';
+      if (fields.playerFilter) fields.playerFilter.value = config.playerFilter || '';
       if (secret) {
         secret.value = '';
         secret.placeholder = saved ? 'Saved · leave blank to keep' : placeholder;
@@ -2306,6 +2415,12 @@ async function setupNotifications() {
       result.textContent = last;
     }
     render(settings[channel]);
+    if (channel === 'discord_dm' && settings.gatewayConnected !== undefined) {
+      setupDiscordLink(form, settings.gatewayConnected, () => {
+        fields.to.dataset.linked = '';
+        render({ saved: false, config: {}, result: '' });
+      });
+    }
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const deleting = e.submitter === remove;

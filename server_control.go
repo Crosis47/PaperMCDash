@@ -32,6 +32,12 @@ func (console *paperConsole) serverControl(authenticated bool) http.HandlerFunc 
 				writeError(w, 400, "Invalid server action")
 				return
 			}
+			switch req.Action {
+			case "start", "stop", "restart", "wait-empty", "cancel-empty":
+			default:
+				writeError(w, 400, "Invalid server action")
+				return
+			}
 			if err := req.Validate(); err != nil {
 				writeError(w, 400, err.Error())
 				return

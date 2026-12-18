@@ -137,6 +137,14 @@ func run() error {
 		app.catalog = newSourceCatalog()
 	}
 	app.notifications = newNotifier(app, password != "")
+	gateway, err := newDiscordGateway(app)
+	if err != nil {
+		return err
+	}
+	if gateway != nil {
+		app.notifications.gateway = gateway
+		app.worker.Go(func() { gateway.run(ctx) })
+	}
 	delivery.notify = app.notifications.attempt
 	app.worker.Go(func() { app.notifications.run(ctx) })
 	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
@@ -315,6 +323,10 @@ func (app *dashboard) routes(password string) http.Handler {
 	})
 	api.HandleFunc("PUT /api/source", app.updateSource)
 	if app.notifications != nil {
+		if gateway := app.notifications.gateway; gateway != nil {
+			api.HandleFunc("GET /api/discord/link", gateway.handleLink)
+			api.HandleFunc("POST /api/discord/link", gateway.handleLink)
+		}
 		for _, route := range []string{"GET /api/notifications", "PUT /api/notifications", "DELETE /api/notifications", "POST /api/notifications/test"} {
 			api.HandleFunc(route, app.notifications.handle)
 		}

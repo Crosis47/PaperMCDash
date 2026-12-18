@@ -105,7 +105,7 @@ func (auth *oidcAuth) authorize(w http.ResponseWriter, r *http.Request) bool {
 	case oidcAdmin:
 		return true
 	case oidcViewer:
-		if r.URL.Path == "/api/notifications" || r.URL.Path == "/api/notifications/test" || read && r.URL.Path == "/notifications" {
+		if r.URL.Path == "/api/notifications" || r.URL.Path == "/api/notifications/test" || r.URL.Path == "/api/discord/link" || read && r.URL.Path == "/notifications" {
 			return true
 		}
 		if read {

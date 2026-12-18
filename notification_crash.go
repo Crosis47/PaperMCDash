@@ -16,12 +16,15 @@ import (
 var paperServerLine = regexp.MustCompile(`^\[(\d\d:\d\d:\d\d)(?:\.\d+)?\] \[(Server thread|Paper Watchdog Thread|Server Watchdog)/(INFO|ERROR|FATAL)\](?: \[minecraft/MinecraftServer\])?: (.*)$`)
 
 type crashMonitor struct {
-	started  bool
-	file     *os.File
-	info     os.FileInfo
-	offset   int64
-	incident bool
-	last     healthPoint
+	activity   func(string, string)
+	restarting bool
+	errors     map[string]exceptionBurst
+	started    bool
+	file       *os.File
+	info       os.FileInfo
+	offset     int64
+	incident   bool
+	last       healthPoint
 }
 
 func (m *crashMonitor) close() {
@@ -37,6 +40,9 @@ func (m *crashMonitor) observe(line string, emit func(string)) {
 		return
 	}
 	clock, thread, level, text := parts[1], parts[2], parts[3], parts[4]
+	if thread == "Server thread" {
+		m.activityLine(level, strings.TrimSpace(text))
+	}
 	if level == "INFO" {
 		if thread == "Server thread" && strings.HasPrefix(text, "Done (") && strings.Contains(text, "For help") {
 			if m.incident {

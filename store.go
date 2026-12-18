@@ -50,6 +50,18 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		UNIQUE(scope,owner,channel,event_id)
 	);
 	CREATE INDEX IF NOT EXISTS notifications_due ON notification_queue(scope,due) WHERE tries < 3;
+	CREATE TABLE IF NOT EXISTS discord_links (
+		scope TEXT NOT NULL, guild TEXT NOT NULL, owner TEXT NOT NULL, recipient TEXT NOT NULL, identity BLOB NOT NULL,
+		PRIMARY KEY(scope,guild,owner), UNIQUE(scope,guild,recipient)
+	);
+	CREATE TABLE IF NOT EXISTS discord_preferences (
+		scope TEXT NOT NULL, recipient TEXT NOT NULL, setting TEXT NOT NULL, value TEXT NOT NULL,
+		PRIMARY KEY(scope,recipient,setting)
+	);
+	CREATE TABLE IF NOT EXISTS notification_metrics (
+		scope TEXT NOT NULL, minute INTEGER NOT NULL, players INTEGER, tps REAL, mspt REAL,
+		entities INTEGER, chunks INTEGER, PRIMARY KEY(scope,minute)
+	);
 	CREATE TABLE IF NOT EXISTS skipped_updates (
 		server_path TEXT NOT NULL,
 		update_id TEXT NOT NULL,

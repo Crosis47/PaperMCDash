@@ -6,6 +6,7 @@ import org.bukkit.Server;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
+import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -96,14 +97,16 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (!(sender instanceof ConsoleCommandSender || sender instanceof RemoteConsoleCommandSender)) return false;
         if (command.getName().equalsIgnoreCase("dashprofile")) {
-            if (!(sender instanceof ConsoleCommandSender) || args.length != 0) return false;
-            sender.sendMessage(profiler.start(getServer().getPluginManager(), true)
-                    ? "Sampling the main thread for 8 seconds. See Server health on the dashboard."
+            if (args.length > 1 || (args.length == 1 && !args[0].equals("30"))) return false;
+            int seconds = args.length == 1 ? 30 : 8;
+            sender.sendMessage(profiler.start(getServer().getPluginManager(), true, seconds)
+                    ? "Sampling the main thread for " + seconds + " seconds. See Server health on the dashboard."
                     : "A profile is running or was started in the last minute.");
             return true;
         }
-        if (!(sender instanceof ConsoleCommandSender) || args.length != 1) return false;
+        if (args.length != 1) return false;
         switch (args[0]) {
             case "wait" -> {
                 if (!restartReady()) {
@@ -126,6 +129,9 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         emptySince = 0;
+        if (!event.getPlayer().hasPlayedBefore()) {
+            getLogger().info("First join: " + event.getPlayer().getName());
+        }
         updatePlayers(null);
     }
 

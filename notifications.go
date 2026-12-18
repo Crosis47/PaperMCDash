@@ -20,10 +20,13 @@ import (
 )
 
 type notificationConfig struct {
-	Channel string   `json:"channel"`
-	Events  []string `json:"events"`
-	Webhook string   `json:"webhook,omitempty"`
-	Secret  string   `json:"secret,omitempty"`
+	PlayerFilter string `json:"playerFilter,omitempty"`
+	eventID      string
+	card         *botReply
+	Channel      string   `json:"channel"`
+	Events       []string `json:"events"`
+	Webhook      string   `json:"webhook,omitempty"`
+	Secret       string   `json:"secret,omitempty"`
 	// Transport settings never enter the API or per-user storage. This also
 	// ignores legacy server settings when reading existing subscriptions.
 	Host, Username, Password, From string `json:"-"`
@@ -32,6 +35,7 @@ type notificationConfig struct {
 }
 
 type notifier struct {
+	gateway                *discordGateway
 	discordToken           string
 	sms                    *smsGateway
 	smtp                   *notificationConfig
@@ -180,6 +184,9 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
 		configs := map[string]any{}
+		if n.gateway != nil {
+			configs["gatewayConnected"] = n.gateway.connected.Load()
+		}
 		if n.console != nil && n.console.logPath != "" {
 			if f, _ := openCrashLog(n.console.logPath); f != nil {
 				f.Close()
@@ -211,6 +218,24 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	remove := r.Method == "DELETE"
+	if n.gateway != nil && c.Channel == "discord_dm" && !remove {
+		if r.Method == "PUT" {
+			n.gateway.linkMu.Lock()
+			defer n.gateway.linkMu.Unlock()
+		}
+		who, err := n.gateway.linkedIdentity(ctx, owner)
+		if err != nil {
+			fail()
+			return
+		}
+		if who != nil {
+			if strings.TrimSpace(c.To) != "" && strings.TrimSpace(c.To) != who.ID {
+				writeError(w, 400, "Unlink Discord before changing your recipient.")
+				return
+			}
+			c.To = who.ID
+		}
+	}
 	if !remove {
 		c.To = strings.TrimSpace(c.To)
 		if c.Channel != "discord" {
@@ -234,9 +259,13 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Enter an approved SMS number with country code.")
 			return
 		}
-		events := []string{"available", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart"}
+		if len(c.PlayerFilter) > 512 {
+			writeError(w, 400, "Player filter is limited to 512 bytes.")
+			return
+		}
+		events := []string{"available", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly"}
 		if admin {
-			events = append(events, "queue", "verified", "failed")
+			events = append(events, "queue", "verified", "failed", "players", "first")
 		}
 		for _, event := range c.Events {
 			if !slices.Contains(events, event) {
@@ -282,6 +311,13 @@ func (n *notifier) deliver(ctx context.Context, c notificationConfig, body strin
 			return errors.New("Discord bot disabled")
 		}
 		c.Password = n.discordToken
+		if n.gateway != nil && c.card == nil {
+			test := note(n.name + "\n" + body)
+			if linked, _ := n.gateway.linkAccess(ctx, c.To); linked {
+				test.buttons = append(test.buttons, button("Server status", "status", "", 1), button("Alert settings", "alerts-settings", "", 2))
+			}
+			c.card = &test
+		}
 	}
 	if c.Channel == "sms" {
 		if n.sms == nil || !n.sms.allowed[c.To] {

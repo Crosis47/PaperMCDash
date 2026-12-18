@@ -40,9 +40,19 @@ type Status struct {
 
 var intervalPattern = regexp.MustCompile(`^([1-9][0-9]{0,8}|([01]?[0-9]|2[0-3]):[0-5][0-9])$`)
 
+var playerName = regexp.MustCompile(`^\.?[a-zA-Z0-9_]{1,16}$`)
+
 func (r Request) Validate() error {
 	switch r.Action {
-	case "start", "stop", "wait-empty", "cancel-empty":
+	case "kick", "whitelist":
+		if r.Interval != "" || !playerName.MatchString(r.Reason) {
+			return errors.New("invalid player name")
+		}
+	case "broadcast":
+		if r.Interval != "" || strings.TrimSpace(r.Reason) == "" || len(r.Reason) > 256 || strings.IndexFunc(r.Reason, unicode.IsControl) >= 0 || strings.ContainsAny(r.Reason, "@\u2028\u2029") {
+			return errors.New("use plain text without selectors, up to 256 bytes")
+		}
+	case "start", "stop", "wait-empty", "cancel-empty", "cancel-uar", "profile", "profile-long":
 		if r.Interval != "" || r.Reason != "" {
 			return errors.New("unexpected restart parameters")
 		}
@@ -61,6 +71,18 @@ func (r Request) Validate() error {
 
 func (r Request) RestartCommand() string {
 	switch r.Action {
+	case "profile":
+		return "papermcdash:dashprofile"
+	case "profile-long":
+		return "papermcdash:dashprofile 30"
+	case "cancel-uar":
+		return "uar stop"
+	case "kick":
+		return "minecraft:kick " + r.Reason
+	case "whitelist":
+		return "minecraft:whitelist add " + r.Reason
+	case "broadcast":
+		return "minecraft:say " + r.Reason
 	case "wait-empty":
 		return "papermcdash:dashrestart wait"
 	case "cancel-empty":

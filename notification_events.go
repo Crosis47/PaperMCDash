@@ -74,6 +74,7 @@ func (n *notifier) attempt(ctx context.Context, a updateAttempt) {
 }
 
 type notificationHealth struct {
+	activity               activityMonitor
 	seen, missing, pending bool
 	online                 int
 	last, uptime           int64
@@ -88,8 +89,10 @@ type tickIncident struct {
 	minTPS, maxMSPT     float64
 }
 
+const incidentChecks = 3
+
 func (i *tickIncident) check(kind string, breached bool, r healthReport, last int64, emit func(string, string)) {
-	const checks = 3
+	const checks = incidentChecks
 	p := r.Samples[len(r.Samples)-1]
 	active := i.bad >= checks
 	if !breached && !active {
@@ -203,6 +206,7 @@ func (h *notificationHealth) observe(r healthReport, emit func(string, string)) 
 		emit("heartbeat", "Companion heartbeat restored.")
 	}
 	restarted := r.Uptime < h.uptime || p.Time < h.last
+	h.activity.sample(r, restarted || h.missing || p.Time-h.last > 15000, emit)
 	if restarted || p.Time-h.last > 15000 {
 		h.tps, h.mspt = tickIncident{}, tickIncident{}
 	}
@@ -234,26 +238,36 @@ func (n *notifier) monitorHealth(ctx context.Context) {
 }
 
 func (n *notifier) checkHealth(ctx context.Context, health *notificationHealth, crashes *crashMonitor) {
-	var active, watchCrashes bool
+	var active, watchCrashes, summary, disk bool
 	if err := n.store.db.QueryRowContext(ctx, `SELECT
-				count(*) FILTER (WHERE events LIKE '%,heartbeat,%' OR events LIKE '%,tps,%' OR events LIKE '%,mspt,%' OR events LIKE '%,empty,%' OR events LIKE '%,restart,%') > 0,
-				count(*) FILTER (WHERE events LIKE '%,crash,%') > 0
-				FROM notification_settings WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND (channel!='discord_dm' OR ?)`, n.scope, n.smtp != nil, n.sms != nil, n.enabled("discord_dm")).Scan(&active, &watchCrashes); err != nil {
+				count(*) FILTER (WHERE events LIKE '%,heartbeat,%' OR events LIKE '%,tps,%' OR events LIKE '%,mspt,%' OR events LIKE '%,empty,%' OR events LIKE '%,restart,%' OR events LIKE '%,memory,%' OR events LIKE '%,latency,%' OR events LIKE '%,players,%' OR events LIKE '%,countdown,%') > 0,
+				count(*) FILTER (WHERE events LIKE '%,crash,%' OR events LIKE '%,lifecycle,%' OR events LIKE '%,first,%' OR events LIKE '%,exceptions,%' OR events LIKE '%,countdown,%') > 0,
+				count(*) FILTER (WHERE events LIKE '%,daily,%' OR events LIKE '%,weekly,%') > 0,
+				count(*) FILTER (WHERE events LIKE '%,disk,%') > 0
+				FROM notification_settings WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND (channel!='discord_dm' OR ?)`, n.scope, n.smtp != nil, n.sms != nil, n.enabled("discord_dm")).Scan(&active, &watchCrashes, &summary, &disk); err != nil {
 		return
+	}
+	if n.gateway != nil && n.console.logPath != "" {
+		watchCrashes = true
 	}
 	if !watchCrashes {
 		crashes.close()
 		*crashes = crashMonitor{}
 	}
-	if !active {
+	if !active && !summary && !disk {
 		*health = notificationHealth{}
 	}
-	if !active && !watchCrashes {
+	if !active && !watchCrashes && !summary && !disk {
 		return
 	}
 	report, _ := n.console.currentHealth()
+	n.periodic(ctx, &health.activity, report, summary, disk, time.Now())
 	if watchCrashes {
+		crashes.activity = func(kind, msg string) { n.emit(ctx, kind, rand.Text(), msg) }
 		crashes.poll(n.console.logPath, report, func(msg string) { n.emit(ctx, "crash", rand.Text(), msg) })
+		if n.gateway != nil {
+			n.gateway.crashed.Store(crashes.incident)
+		}
 	}
 	if active {
 		health.observe(report, func(kind, msg string) { n.emit(ctx, kind, rand.Text(), msg) })
@@ -289,7 +303,7 @@ func (n *notifier) flush(ctx context.Context) error {
 		return err
 	}
 	c, _, loadErr := n.load(ctx, owner, channel)
-	rows, err := db.QueryContext(ctx, "SELECT rowid,body,tries FROM notification_queue WHERE scope=? AND owner=? AND channel=? AND tries<3 AND due<=? ORDER BY rowid LIMIT 12", n.scope, owner, channel, now)
+	rows, err := db.QueryContext(ctx, "SELECT rowid,body,tries,event_id FROM notification_queue WHERE scope=? AND owner=? AND channel=? AND tries<3 AND due<=? ORDER BY rowid LIMIT 12", n.scope, owner, channel, now)
 	if err != nil {
 		return err
 	}
@@ -303,15 +317,19 @@ func (n *notifier) flush(ctx context.Context) error {
 	for rows.Next() {
 		var i item
 		var body string
-		if err = rows.Scan(&i.id, &body, &i.tries); err != nil {
+		if err = rows.Scan(&i.id, &body, &i.tries, &c.eventID); err != nil {
 			return err
+		}
+		if (strings.HasPrefix(c.eventID, "first:") || strings.HasPrefix(c.eventID, "players:")) && !matchesPlayer(c.PlayerFilter, body) {
+			batch = append(batch, i)
+			continue
 		}
 		if text.Len()+len(body) > 1700 {
 			break
 		}
 		batch = append(batch, i)
 		text.WriteString(body + "\n")
-		if channel == "sms" {
+		if channel == "sms" || channel == "discord_dm" && n.gateway != nil {
 			break
 		}
 	}
@@ -320,7 +338,11 @@ func (n *notifier) flush(ctx context.Context) error {
 		return err
 	}
 	deliveryErr := loadErr
-	if loadErr == nil && len(c.Events) > 0 {
+	muted := text.Len() == 0
+	if !muted && loadErr == nil && channel == "discord_dm" && n.gateway != nil {
+		muted, deliveryErr = n.gateway.prepareAlert(ctx, owner, &c, text.String())
+	}
+	if !muted && deliveryErr == nil && len(c.Events) > 0 {
 		deliveryErr = n.deliver(ctx, c, text.String())
 	}
 	ok := deliveryErr == nil && len(c.Events) > 0
@@ -333,6 +355,9 @@ func (n *notifier) flush(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	result := "Delivered"
+	if muted {
+		result = "Filtered or muted"
+	}
 	if channel == "sms" {
 		result = "Accepted by SMS gateway"
 	}
@@ -349,7 +374,7 @@ func (n *notifier) flush(ctx context.Context) error {
 		// Only releases and install attempts need persistent deduplication.
 		if tries == 3 {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM notification_queue WHERE id=? AND
-				(event_id LIKE 'tps:%' OR event_id LIKE 'mspt:%' OR event_id LIKE 'empty:%' OR event_id LIKE 'heartbeat:%' OR event_id LIKE 'restart:%' OR event_id LIKE 'scan:%')`, i.id); err != nil {
+				(event_id NOT LIKE 'available:%' AND event_id NOT LIKE 'review:%' AND event_id NOT LIKE 'queue:%' AND event_id NOT LIKE 'verified:%' AND event_id NOT LIKE 'failed:%')`, i.id); err != nil {
 				return err
 			}
 		}

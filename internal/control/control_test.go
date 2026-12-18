@@ -2,6 +2,25 @@ package control
 
 import "testing"
 
+func TestRestrictedCommands(t *testing.T) {
+	for _, req := range []Request{{Action: "kick", Reason: "@a"}, {Action: "whitelist", Reason: "Bob\nstop"}, {Action: "broadcast", Reason: "message\rstop"}, {Action: "broadcast", Reason: "@e"}, {Action: "profile-long", Interval: "99"}} {
+		if req.Validate() == nil {
+			t.Fatal(req)
+		}
+	}
+	for req, want := range map[Request]string{
+		{Action: "kick", Reason: ".Player"}:           "minecraft:kick .Player",
+		{Action: "whitelist", Reason: "Steve"}:        "minecraft:whitelist add Steve",
+		{Action: "broadcast", Reason: "Welcome home"}: "minecraft:say Welcome home",
+		{Action: "profile-long"}:                      "papermcdash:dashprofile 30",
+		{Action: "cancel-uar"}:                        "uar stop",
+	} {
+		if req.Validate() != nil || req.RestartCommand() != want {
+			t.Fatal(req)
+		}
+	}
+}
+
 func TestRestartCommand(t *testing.T) {
 	for _, tc := range []struct{ interval, reason, want string }{
 		{"60", "", "uar now 60"},

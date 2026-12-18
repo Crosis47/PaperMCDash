@@ -37,7 +37,7 @@ final class TickProfiler implements AutoCloseable {
         // first capture rather than overwriting it with a mostly idle one.
         if (slow) {
             healthyReadings = 0;
-            if (++slowReadings >= 2 && !captured) captured = start(plugins, false);
+            if (++slowReadings >= 2 && !captured) captured = start(plugins, false, 8);
         } else {
             slowReadings = 0;
             if (++healthyReadings >= 3) captured = false;
@@ -46,7 +46,7 @@ final class TickProfiler implements AutoCloseable {
     }
 
     // Called only on the server thread. Don't query Bukkit from the sampler.
-    boolean start(PluginManager plugins, boolean manual) {
+    boolean start(PluginManager plugins, boolean manual, int seconds) {
         long now = System.nanoTime();
         if (latest != null && (latest.running || now - nextCapture < 0)) return false;
         Map<String, String> owners = new HashMap<>();
@@ -61,18 +61,19 @@ final class TickProfiler implements AutoCloseable {
         nextCapture = now + TimeUnit.MINUTES.toNanos(1);
         long start = System.currentTimeMillis();
         latest = new Profile(start, start, true, manual, 0, List.of());
-        worker.execute(() -> capture(start, owners, manual));
+        worker.execute(() -> capture(start, owners, manual, seconds));
         return true;
     }
 
-    private void capture(long start, Map<String, String> owners, boolean manual) {
+    private void capture(long start, Map<String, String> owners, boolean manual, int seconds) {
         var counts = new HashMap<String, Counts>();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         int samples = 0;
         try {
             while (System.nanoTime() - deadline < 0 && samples < 400) {
                 // Jitter prevents sampling the same part of every 50 ms tick.
-                Thread.sleep(ThreadLocalRandom.current().nextInt(18, 33));
+                Thread.sleep(seconds == 30 ? ThreadLocalRandom.current().nextInt(70, 91)
+                        : ThreadLocalRandom.current().nextInt(18, 33));
                 StackTraceElement[] stack = main.getStackTrace();
                 if (stack.length == 0) continue;
                 samples++;

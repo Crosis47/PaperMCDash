@@ -7,7 +7,7 @@ description: Local server health and empty-server restarts for PaperMCDash.
 commands:
   dashprofile:
     description: Sample the Paper main thread for the dashboard
-    usage: /dashprofile
+    usage: /dashprofile [30]
     permission: papermcdash.profile
   dashrestart:
     description: Schedule or cancel a Paper restart after 30 empty seconds

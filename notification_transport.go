@@ -91,7 +91,7 @@ func sendNotification(ctx context.Context, c notificationConfig, body string) er
 		client := newPublicSourceClient()
 		defer client.CloseIdleConnections()
 		if c.Channel == "discord_dm" {
-			return sendDiscordDM(ctx, client, c.Password, c.To, body)
+			return sendDiscordCard(ctx, client, c.Password, c.To, body, c.card)
 		}
 		if c.Channel != "discord" {
 			return sendMobile(ctx, client, c, body)
@@ -122,7 +122,8 @@ func sendNotification(ctx context.Context, c notificationConfig, body string) er
 }
 
 func sendDiscord(ctx context.Context, client *http.Client, hook, body string) error {
-	return discordPost(ctx, client, hook+"?wait=true", "", discordMessage(body), nil)
+	embeds, _ := note(body).render()
+	return discordPost(ctx, client, hook+"?wait=true", "", map[string]any{"embeds": embeds, "allowed_mentions": map[string]any{"parse": []string{}}}, nil)
 }
 
 func discordMessage(body string) map[string]any {
@@ -130,6 +131,10 @@ func discordMessage(body string) map[string]any {
 }
 
 func sendDiscordDM(ctx context.Context, client *http.Client, token, recipient, body string) error {
+	return sendDiscordCard(ctx, client, token, recipient, body, nil)
+}
+
+func sendDiscordCard(ctx context.Context, client *http.Client, token, recipient, body string, card *botReply) error {
 	const api = "https://discord.com/api/v10"
 	if prefix, raw, ok := strings.Cut(token, " "); ok && strings.EqualFold(prefix, "Bot") {
 		token = strings.TrimSpace(raw)
@@ -146,7 +151,12 @@ func sendDiscordDM(ctx context.Context, client *http.Client, token, recipient, b
 	if !validDiscordID(channel.ID) {
 		return discordFailure("Discord returned an invalid DM channel.")
 	}
-	return discordPost(ctx, client, api+"/channels/"+channel.ID+"/messages", token, discordMessage(body), nil)
+	payload := discordMessage(body)
+	if card != nil {
+		delete(payload, "content")
+		payload["embeds"], payload["components"] = card.render()
+	}
+	return discordPost(ctx, client, api+"/channels/"+channel.ID+"/messages", token, payload, nil)
 }
 
 func discordPost(ctx context.Context, client *http.Client, endpoint, token string, data, result any) error {

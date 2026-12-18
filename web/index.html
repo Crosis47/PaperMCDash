@@ -320,6 +320,7 @@
       {{if .DiscordDMEnabled}}
       <form id="notify-discord_dm" class="inventory" autocomplete="off" method="post">
         <div class="inventory-toolbar"><h2>Discord direct messages</h2><span class="badge"></span></div>
+        <div id="discord-link" hidden></div>
         <div class="notify-fields">
           <label>Your Discord user ID<input name="to" inputmode="numeric" pattern="[1-9][0-9]{16,19}" maxlength="20" required placeholder="Numeric user ID"></label>
           <small>Enable Developer Mode in Discord’s Advanced settings, then right-click your profile and choose Copy User ID. Allow direct messages in a server you share with the bot.</small>

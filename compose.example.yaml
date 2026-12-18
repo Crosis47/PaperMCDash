@@ -16,6 +16,12 @@ services:
       PPU_BRAND_ACCENT: "${PPU_BRAND_ACCENT:-}"
       PPU_PASSWORD: "${PPU_PASSWORD:-}"
       PPU_DISCORD_BOT_TOKEN: "${PPU_DISCORD_BOT_TOKEN:-}"
+      PPU_DISCORD_GATEWAY_ENABLED: "${PPU_DISCORD_GATEWAY_ENABLED:-false}"
+      PPU_DISCORD_GUILD_ID: "${PPU_DISCORD_GUILD_ID:-}"
+      PPU_DISCORD_VIEWER_IDS: "${PPU_DISCORD_VIEWER_IDS:-}"
+      PPU_DISCORD_ADMIN_IDS: "${PPU_DISCORD_ADMIN_IDS:-}"
+      PPU_DISCORD_ROLE_IDS: "${PPU_DISCORD_ROLE_IDS:-}"
+      PPU_DISCORD_STATUS_CHANNEL_ID: "${PPU_DISCORD_STATUS_CHANNEL_ID:-}"
       PPU_SMTP_HOST: "${PPU_SMTP_HOST:-}"
       PPU_SMTP_PORT: "${PPU_SMTP_PORT:-587}"
       PPU_SMTP_FROM: "${PPU_SMTP_FROM:-}"
@@ -39,6 +45,7 @@ services:
       PPU_RESTART_REASON: "${PPU_RESTART_REASON:-}"
       # Enable these together with their corresponding mounts below.
       # PPU_CONSOLE_LOG: /paper-logs/latest.log
+      # PPU_CRASH_REPORT_DIR: /paper-crashes
       # PPU_TERMINAL_SOCKET: /paper-terminal/console.sock
       # PPU_UPDATE_DIR: /paper-update
       # PPU_FILE_ROOTS: '{"Plugins":"/plugins"}'
@@ -54,6 +61,7 @@ services:
           create_host_path: false
       # Optional console and update queue. Create plugins/update first.
       # - "${PAPER_DIR}/logs:/paper-logs:ro"
+      # - "${PAPER_DIR}/crash-reports:/paper-crashes:ro"
       # - "/run/paper-terminal:/paper-terminal:ro"
       # - "${PAPER_DIR}/plugins/update:/paper-update:rw"
       # Optional admin uploads in Files > Plugins > update. Keep /plugins read-only.

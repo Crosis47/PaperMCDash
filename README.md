@@ -140,9 +140,62 @@ For a **Discord channel**, paste a webhook URL, choose events and select **Save 
 1. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and install it in a server you share with recipients. The dashboard uses Discord's HTTP API and needs no privileged gateway intents.
 2. Set `PPU_DISCORD_BOT_TOKEN` to the raw bot token in the dashboard container environment and recreate the container. The example Compose file passes this variable through from `.env`. Keep the token secret. Removing it hides the DM option and pauses delivery.
 3. In Discord, enable **User Settings → Advanced → Developer Mode**. Right-click your profile and choose **Copy User ID**. Allow DMs from members of the shared server.
-4. In **Notifications → Discord direct messages**, paste your own user ID, select events, choose **Send test** and then **Save changes**. The dashboard trusts signed-in users to enter their own IDs. It does not verify Discord account ownership.
+4. In **Notifications → Discord direct messages**, paste your own user ID or link your account using the Gateway below. Select events, choose **Send test** and then **Save changes**. Manually entered IDs allow DM delivery only.
 
 **Active** means the subscription is enabled. Use **Send test** to verify delivery. An HTTP 401 indicates a token problem. Discord code 10013 means the user ID was not found, 50278 means the bot and recipient have no shared server, and 50007 means Discord blocked the DM. Check the recipient’s server privacy settings and blocked users. [Discord error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes)
+
+#### Optional Discord Gateway
+
+Use a dedicated Discord app for one dashboard and one Discord server. With Gateway disabled, the existing bot DMs and channel webhooks still work. With it enabled, the dashboard opens an outbound WebSocket, registers guild slash commands and adds interactive DM buttons. No inbound port or privileged intents are required. The dashboard upserts its own command names, so avoid sharing an app with unrelated commands of the same name.
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), install the bot in your Discord server with the `bot` and `applications.commands` scopes. Leave the Interactions Endpoint URL blank for [Gateway delivery](https://docs.discord.com/developers/interactions/overview). Enable Discord Developer Mode, right-click your server and copy its server ID. Copy user IDs separately.
+2. Enable dashboard sign-in with OIDC or `PPU_PASSWORD`. Keep your existing `PPU_DISCORD_BOT_TOKEN`. Add the following variables to the dashboard container. This example limits commands to one viewer for a first trial.
+
+```dotenv
+PPU_DISCORD_GATEWAY_ENABLED=true
+PPU_DISCORD_GUILD_ID=YOUR_DISCORD_SERVER_ID
+PPU_DISCORD_VIEWER_IDS=YOUR_DISCORD_USER_ID
+PPU_DISCORD_ADMIN_IDS=
+PPU_DISCORD_ROLE_IDS=
+PPU_DISCORD_STATUS_CHANNEL_ID=
+```
+
+3. Recreate the dashboard container. Sign in and open **Notifications → Discord direct messages → Link Discord account**. Run `/link` in the configured Discord server and paste the private code into its code field. Never post the code in chat.
+4. Return to Notifications, verify your Discord username and ID and choose **Confirm link** within five minutes of generating the code. Cancel if either is wrong. Try `/status`. Save your DM event choices separately. Existing subscriptions with the same ID continue working.
+
+Each dashboard account can link one Discord account in the configured server and vice versa. OIDC links persist, but commands require a current dashboard session. Sign back in after a dashboard restart. A shared password gives everyone the same dashboard administrator account and one shared link. Use OIDC for individual accounts. **Unlink Discord** revokes command access and removes that account’s DM subscription, queued DMs and pending confirmations. Other notification channels are unaffected.
+
+With both ID lists empty, linked users inherit their dashboard role. If either list is set, callers must appear on a list and administrative commands require both dashboard admin access and membership in `PPU_DISCORD_ADMIN_IDS`. Separate IDs with commas. If `PPU_DISCORD_ROLE_IDS` is set, callers also need one listed server role. DM button presses check current guild membership.
+
+| Commands | Access and behavior |
+| --- | --- |
+| `/link code` | Submit a one-time code for confirmation in Notifications. Available before linking. |
+| `/status`, `/tps`, `/performance`, `/profile` | Viewers and admins can inspect live readings and the latest profile. |
+| `/updates`, `/plugin name` | Browse the current scan, select a plugin and open release notes. Reminders require an existing DM subscription for the release type and expire if the update disappears. |
+| `/alerts settings`, `/alerts pause`, `/alerts resume` | Filter existing DMs addressed to your Discord ID. Pauses last 15 minutes, 1 hour, 8 hours or 24 hours. Resume ends the pause and preserves individual mutes. Filtered alerts are discarded. Manage subscriptions on the dashboard. |
+| `/players`, `/pending`, `/logs errors`, `/logs search` | Admins can see player pings, queued and staged updates, and up to ten matching lines from the last 64 KiB. Logs and reports may contain sensitive information even after filtering. |
+| `/profile duration:8s`, `/profile duration:30s` | Admins can request a capture. Run `/profile` again to inspect the result. The 30-second capture spreads up to 400 samples over a longer window. Automatic captures remain eight seconds. |
+| `/restart now`, `/restart empty`, `/restart cancel`, `/stop` | Admins can request a one-second UltimateAutoRestart countdown, wait for 30 empty seconds, cancel a live companion wait or send `uar stop`, and stop Paper. Confirm the specific operation shown. |
+| `/kick`, `/whitelist add`, `/broadcast` | Admins use exact player names or plain broadcast text. Selectors and multi-line input are rejected. |
+
+Command replies are private. Server changes and global update actions require a single-use confirmation from the same admin within one minute. The dashboard logs the Discord ID and confirmed action. Staging downloads only eligible, directly downloadable releases and runs the dashboard's JAR checks. A verified compatible release queues automatically. Manual artifacts and release review stay in the dashboard. Skipping applies to everyone. Acknowledging an alert records your acknowledgement and leaves monitoring on. Snoozing pauses your DMs for 15 minutes.
+
+**Server controls** use the configured tmux bridge first or RCON when no bridge is configured. Install the matching `paper-terminal` binary for the new bridge commands. As with the dashboard controls, tmux submissions clear the shared command line. Check the console for completion. Update the companion for 30-second profiling and first-time join alerts. Set `PPU_CONSOLE_LOG` for log searches. Optionally mount Paper’s crash-reports directory read-only and set `PPU_CRASH_REPORT_DIR` for the crash DM’s latest report excerpt. See `compose.example.yaml`.
+
+**Bot presence** follows Paper automatically when the Gateway is enabled. Discord users who can see the bot can also see its activity, which rotates every 30 seconds between player counts, TPS and MSPT, and the number of unskipped updates. This works independently of the status channel.
+
+| Discord presence | Paper state |
+| --- | --- |
+| Online | Fresh companion readings. Scheduling a restart while players are online keeps this state until the empty countdown starts. |
+| Idle | The bridge reports starting or stopping, the empty restart countdown is active, or the dashboard is waiting for telemetry. |
+| Do Not Disturb | One-minute TPS below 18 or average MSPT at least 50 ms for three fresh checks. Three healthy checks clear each incident. |
+| Offline | The bridge reports stopped, the configured log indicates a crash, or telemetry has been missing for 30 seconds since the last live check without a running process confirmed by the bridge. |
+
+The bot connects invisibly and stays connected while Paper is offline so it can still send alerts and answer commands. If Java is running but companion data is unavailable, the bot stays idle. Without a bridge or a fresh reading at startup it appears offline until telemetry arrives.
+
+**Status channel** is optional. Set `PPU_DISCORD_STATUS_CHANNEL_ID` to a channel in the configured server and grant the bot View Channel, Send Messages and Embed Links there. Everyone who can read that channel can see aggregate health. The dashboard edits one message each minute and remembers its ID across restarts. Check the timestamp if the dashboard goes offline. Disabling the Gateway stops handling commands. Discord may still display the registered commands.
+
+#### Other destinations
 
 For **Telegram**, create a bot with [@BotFather](https://t.me/BotFather). Start a conversation with it or add it to a group. Enter its bot token and the numeric chat ID, including the minus sign for a group. Use a dedicated bot that can send messages to that chat. See the [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).
 
@@ -184,6 +237,10 @@ The host must be public. Port 587 is the default. Ports 587, 2525 and 25 require
 | Server activity | The companion heartbeat goes stale or recovers, the last player leaves, or a restart becomes pending. A stale heartbeat means telemetry is unavailable. Paper may be paused. |
 | Server crashes and recovery | Paper logs a fatal server exception, crash report, startup failure or watchdog timeout. One alert per incident, followed by recovery when Paper logs a successful startup. |
 | Performance | Choose low TPS and high MSPT independently. Three consecutive fresh checks below 18 TPS or at least 50 MSPT trigger the corresponding alert. Each metric recovers after three checks back within limits. The dashboard checks the companion every five seconds. |
+| Players (admins) | Roster changes between five-second checks, plus first joins reported by the companion in latest.log. Filter by comma-separated exact player names. Short visits between samples may be missed. |
+| Server events | Paper startup and shutdown, three plugin errors from the same plugin within a minute, empty restart countdown and completion. Completion and lifecycle alerts require latest.log. |
+| Resource alerts | Three checks at 90% heap usage or 200 ms average ping, or less than 10% free space on the plugins volume checked once per minute. Recovery alerts follow. |
+| Summaries | At midnight UTC daily or Monday for the previous week. When subscribed, the dashboard collects one live sample per minute, including recent Plan entity and chunk counts when available. Reports cover observed minutes only and require the dashboard to be running at midnight. |
 
 Enable **Server crashes and recovery** for each desired destination. The dashboard checks new lines in Paper's standard `latest.log` every five seconds. Configure `PPU_CONSOLE_LOG` and mount the logs directory as described under Console. Monitoring starts at the end of the existing file. The companion is optional and adds player count, TPS, MSPT and heap usage from a sample less than a minute old. Alerts omit raw log text. Normal shutdowns and brief watchdog warnings are ignored. A forced process kill or power loss can leave no crash message. Enable **Companion disconnected or restored** separately to catch telemetry loss while the dashboard stays running.
 

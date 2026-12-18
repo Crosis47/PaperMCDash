@@ -154,8 +154,10 @@ func (s *serverControls) handle(ctx context.Context, req control.Request) contro
 	defer cancel()
 	if exec.CommandContext(send, "tmux", args...).Run() != nil {
 		status.Message = "Could not confirm delivery. Check the Paper console before retrying."
-	} else if req.Action != "restart" {
+	} else if req.Action == "wait-empty" || req.Action == "cancel-empty" {
 		status.Message = "Command sent. Check the PaperMCDash companion status for confirmation."
+	} else if req.Action != "restart" {
+		status.Message = "Command sent. Check the Paper console for confirmation."
 	} else {
 		status.Message = "Restart request sent. Check UltimateAutoRestart’s reply in the console."
 	}
