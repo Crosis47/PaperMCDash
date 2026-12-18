@@ -51,7 +51,39 @@ func (p *tickProfile) valid(last int64) bool {
 	return true
 }
 
+type planMetrics struct {
+	Players  float64 `json:"players"`
+	Entities float64 `json:"entities"`
+	Chunks   float64 `json:"chunks"`
+	TPS      float64 `json:"tps"`
+}
+
+func (m planMetrics) valid() bool {
+	return m.Players >= 0 && m.Entities >= 0 && m.Chunks >= 0 && m.TPS >= 0 && m.TPS <= 25
+}
+
+type planAverage struct {
+	planMetrics
+	Samples int `json:"samples"`
+}
+
+type planSample struct {
+	planMetrics
+	Time    int64        `json:"time"`
+	Average *planAverage `json:"average,omitempty"`
+}
+
+type playerPing struct {
+	Name     string `json:"name"`
+	Ping     int    `json:"ping"`
+	Excluded string `json:"excluded,omitempty"`
+}
+
 type healthReport struct {
+	Players      *[]playerPing `json:"players,omitempty"`
+	Plan         *planSample   `json:"plan,omitempty"`
+	Stats        *tickStats    `json:"stats,omitempty"`
+	Direct       bool          `json:"direct,omitempty"`
 	Profile      *tickProfile  `json:"profile,omitempty"`
 	Schema       int           `json:"schema"`
 	Minecraft    string        `json:"minecraft"`
@@ -73,7 +105,7 @@ func readHealth(directory string) (healthReport, error) {
 	}
 	defer root.Close()
 	const name = "PaperMCDash/health.json"
-	const limit = 64 << 10
+	const limit = 512 << 10
 	invalid := errors.New("invalid companion report")
 	info, err := root.Lstat(name)
 	if err != nil {
@@ -88,7 +120,16 @@ func readHealth(directory string) (healthReport, error) {
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil || len(data) > limit || json.Unmarshal(data, &report) != nil ||
+	if err != nil || len(data) > limit {
+		return report, invalid
+	}
+	return parseHealth(data)
+}
+
+func parseHealth(data []byte) (healthReport, error) {
+	var report healthReport
+	invalid := errors.New("invalid companion report")
+	if json.Unmarshal(data, &report) != nil ||
 		report.Schema != 1 || report.MaxHeap <= 0 || report.Capacity < 0 || report.Uptime < 0 ||
 		len(report.Samples) == 0 || len(report.Samples) > 120 || report.Remaining < 0 || report.Remaining > 30 {
 		return healthReport{}, invalid
@@ -104,7 +145,30 @@ func readHealth(directory string) (healthReport, error) {
 	if report.Profile != nil && !report.Profile.valid(previous) {
 		report.Profile = nil
 	}
+	if s := report.Plan; s != nil {
+		if !s.valid() || s.Time <= 0 || s.Time > previous || previous-s.Time > 180000 {
+			report.Plan = nil
+		} else if a := s.Average; a != nil && (!a.valid() || a.Samples < 5 || a.Samples > 63) {
+			s.Average = nil
+		}
+	}
 	report.Live = report.fresh()
+	if list := report.Players; list != nil {
+		if !report.Live || len(*list) != report.Samples[len(report.Samples)-1].Online {
+			report.Players = nil
+		} else {
+			for _, p := range *list {
+				if p.Name == "" || len(p.Name) > 128 || p.Ping < 0 || (p.Excluded != "" && p.Excluded != "lan" && p.Excluded != "unknown") {
+					report.Players = nil
+					break
+				}
+			}
+		}
+	}
+	report.Direct = false
+	if report.Stats != nil && !report.Stats.valid(report.Samples[len(report.Samples)-1]) {
+		report.Stats = nil
+	}
 	return report, nil
 }
 
@@ -115,8 +179,8 @@ func (report healthReport) fresh() bool {
 
 const healthReadError = "Cannot read PaperMCDash/health.json. Check the companion version and file permissions."
 
-func (console *paperConsole) health(w http.ResponseWriter, r *http.Request) {
-	report, err := readHealth(console.pluginsDir)
+func (console *paperConsole) health(w http.ResponseWriter, r *http.Request, showPlayers bool) {
+	report, err := console.currentHealth()
 	if errors.Is(err, os.ErrNotExist) {
 		writeJSON(w, http.StatusOK, nil)
 		return
@@ -124,6 +188,9 @@ func (console *paperConsole) health(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, healthReadError)
 		return
+	}
+	if !showPlayers || !report.Live {
+		report.Players = nil
 	}
 	writeJSON(w, http.StatusOK, report)
 }

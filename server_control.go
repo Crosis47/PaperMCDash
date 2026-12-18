@@ -37,7 +37,7 @@ func (console *paperConsole) serverControl(authenticated bool) http.HandlerFunc 
 				return
 			}
 			if req.Action == "wait-empty" || req.Action == "cancel-empty" {
-				report, err := readHealth(console.pluginsDir)
+				report, err := console.currentHealth()
 				if err != nil || !report.Live || report.Pending != (req.Action == "cancel-empty") || (!report.Pending && !report.RestartReady) {
 					writeError(w, http.StatusConflict, "Check the companion status and Paper restart script before retrying.")
 					return

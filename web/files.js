@@ -208,6 +208,7 @@ function setupFileManager() {
     const pathname = $('file-path');
     pathname.replaceChildren();
     const segments = target.path ? target.path.split('/') : [];
+    dropFolders.set($('files-up'), { root: target.root, path: parentPath(target.path) });
     [target.root, ...segments].forEach((name, index) => {
       if (index) {
         const separator = element('span', '›', 'file-path-separator');
@@ -220,10 +221,13 @@ function setupFileManager() {
         current.tabIndex = -1;
         pathname.append(current);
       } else {
-        pathname.append(button(name, () => {
-          browse({ root: target.root, path: segments.slice(0, index).join('/') }, true);
+        const ancestor = { root: target.root, path: segments.slice(0, index).join('/') };
+        const crumb = button(name, () => {
+          browse(ancestor, true);
           pathname.querySelector('[aria-current]').focus();
-        }, 'file-crumb'));
+        }, 'file-crumb');
+        dropFolders.set(crumb, ancestor);
+        pathname.append(crumb);
       }
     });
     pathname.scrollLeft = pathname.scrollWidth;
@@ -290,14 +294,13 @@ function setupFileManager() {
       heading.append(name);
       const row = element('tr');
       const target = { root: location.root, path: childPath(location.path, entry.name) };
-      if (entry.directory) {
-        dropFolders.set(row, target);
-      } else {
+      if (entry.directory) dropFolders.set(row, target);
+      if (canWrite || !entry.directory) {
         row.draggable = true;
         name.draggable = true;
-        name.title = 'Drag to Download or to your desktop in supported browsers';
-        row.addEventListener('dragstart', event => startDownloadDrag(event, entry));
-        row.addEventListener('dragend', endDownloadDrag);
+        name.title = canWrite ? 'Drag onto a folder to move' : 'Drag to Download or to your desktop in supported browsers';
+        row.addEventListener('dragstart', event => startDrag(event, entry));
+        row.addEventListener('dragend', endDrag);
       }
       row.addEventListener('click', (event) => {
         if (!name.contains(event.target)) {
@@ -708,24 +711,30 @@ function setupFileManager() {
   }
 
   // Keep native link data out of the transfer so Explorer gets a file, not a shortcut.
-  function startDownloadDrag(event, entry) {
-    if (!entry || entry.directory) return;
+  function startDrag(event, entry) {
+    if (!entry || (entry.directory && !canWrite)) return;
     select(entry);
-    dragged = download.href;
+    dragged = item(entry);
     event.dataTransfer.clearData();
-    event.dataTransfer.effectAllowed = 'copy';
-    event.dataTransfer.setData('DownloadURL', `application/octet-stream:${entry.name}:${dragged}`);
+    if (entry.directory) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-papermcdash-folder', 'folder');
+    } else {
+      dragged.url = download.href;
+      event.dataTransfer.effectAllowed = canWrite ? 'copyMove' : 'copy';
+      event.dataTransfer.setData('DownloadURL', `application/octet-stream:${entry.name}:${dragged.url}`);
+    }
   }
 
-  function endDownloadDrag(event) {
+  function endDrag(event) {
     if (dragged && event.dataTransfer.dropEffect === 'none') {
-      status.textContent = saveLocal.hidden ? 'If the drop failed, use Download.' :
-        'If the drop failed, choose Save as… to save the file to your desktop.';
+      status.textContent = canWrite ? 'Drop onto another folder in the same root to move.' :
+        'If the drop failed, use Download.';
     }
     finishDrag();
   }
-  download.addEventListener('dragstart', event => startDownloadDrag(event, selected));
-  download.addEventListener('dragend', endDownloadDrag);
+  download.addEventListener('dragstart', event => startDrag(event, selected));
+  download.addEventListener('dragend', endDrag);
   saveLocal.addEventListener('click', saveAs);
 
   function finishDrag() {
@@ -740,12 +749,25 @@ function setupFileManager() {
     return event.target.closest('#file-details, #file-upload-label');
   }
 
+  function dragDestination(event) {
+    if (dragged.url) {
+      const control = event.target.closest('#files-download, #files-save-as');
+      if (control) return control;
+    }
+    if (!canWrite || uploading || pasting || search.disabled || panel.hidden) return;
+    const control = event.target.closest('.folder-line, #file-rows tr, .file-crumb, #files-up');
+    const dest = dropFolders.get(control);
+    if (!dest || dest.root !== dragged.root || dest.path === dragged.folder.path) return;
+    if (dragged.entry.directory && (dest.path === dragged.path || dest.path.startsWith(dragged.path + '/'))) return;
+    return control;
+  }
+
   document.addEventListener('dragover', (event) => {
     if (!dragged && !event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
-    const control = dragged ? event.target.closest('#files-download, #files-save-as') : uploadDestination(event);
+    const control = dragged ? dragDestination(event) : uploadDestination(event);
     highlight(control);
-    event.dataTransfer.dropEffect = control ? 'copy' : 'none';
+    event.dataTransfer.dropEffect = !control ? 'none' : dragged && dropFolders.has(control) ? 'move' : 'copy';
   });
 
   document.addEventListener('dragleave', (event) => {
@@ -755,20 +777,22 @@ function setupFileManager() {
   document.addEventListener('drop', (event) => {
     if (!dragged && !event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
-    const url = dragged;
+    const source = dragged;
+    const control = source ? dragDestination(event) : uploadDestination(event);
     finishDrag();
-    if (url) {
-      if (saveLocal.contains(event.target)) {
+    if (!control) return;
+    if (source) {
+      if (dropFolders.has(control)) {
+        moveEntry(source, dropFolders.get(control));
+      } else if (control === saveLocal) {
         saveAs();
-      } else if (download.contains(event.target)) {
-        download.href = url;
+      } else if (control === download) {
+        download.href = source.url;
         download.click();
         select(selected);
       }
       return;
     }
-    const control = uploadDestination(event);
-    if (!control) return;
     const transfer = event.dataTransfer;
     if ([...transfer.items].some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
       status.textContent = 'Drop individual files instead of folders. Nothing was uploaded.';
@@ -862,6 +886,34 @@ function setupFileManager() {
   }
 
   let pasting = false;
+  async function moveEntry(source, destination) {
+    pasting = true;
+    $('files-paste').disabled = true;
+    status.textContent = `Moving ${source.entry.name}…`;
+    try {
+      await change('move', source, { toRoot: destination.root, toPath: destination.path });
+      const moved = key => key === label(source) || key.startsWith(label(source) + '/');
+      if (clipboard && moved(label(clipboard))) clipboard = undefined;
+      if (source.entry.directory) {
+        for (const key of expanded) {
+          if (!moved(key)) continue;
+          pendingFolders.get(key)?.abort();
+          pendingFolders.delete(key);
+          expanded.delete(key);
+          folders.delete(key);
+        }
+        const key = label(destination);
+        if (expanded.delete(key)) await toggleBranch(destination);
+      }
+      await refreshAfter(source.folder, `Moved ${source.entry.name} to ${label(destination)}.`);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      pasting = false;
+      $('files-paste').disabled = false;
+    }
+  }
+
   async function paste(destination = location) {
     if (!clipboard || pasting || !canWrite || search.disabled) return;
     const source = clipboard;

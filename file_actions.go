@@ -50,8 +50,15 @@ func (m *fileManager) changeEntry(action string) func(http.ResponseWriter, *http
 			query := r.URL.Query()
 			name := query.Get("name")
 			dest, parent := root, path.Dir(source)
-			if action == "copy" {
+			if action == "copy" || action == "move" {
 				dest = m.roots[query.Get("toRoot")]
+				if action == "move" {
+					if dest != root {
+						writeError(w, http.StatusBadRequest, "Moves require the same file root. Use Copy and Paste between roots.")
+						return
+					}
+					name = path.Base(source)
+				}
 				parent = query.Get("toPath")
 				if parent == "" {
 					parent = "."
@@ -72,12 +79,12 @@ func (m *fileManager) changeEntry(action string) func(http.ResponseWriter, *http
 				return
 			}
 			target := path.Join(parent, name)
-			if action == "copy" && info.IsDir() && root == dest && (parent == source || strings.HasPrefix(parent, source+"/")) {
-				writeError(w, http.StatusBadRequest, "Cannot copy a folder into itself")
+			if info.IsDir() && root == dest && (parent == source || strings.HasPrefix(parent, source+"/")) {
+				writeError(w, http.StatusBadRequest, "Cannot "+action+" a folder into itself")
 				return
 			}
 			if err = vacant(dest, target); err == nil {
-				if action == "rename" {
+				if action == "rename" || action == "move" {
 					err = root.Rename(filepath.FromSlash(source), filepath.FromSlash(target))
 				} else {
 					err = copyEntry(r.Context(), root, source, dest, target, info.IsDir())

@@ -1,3 +1,11 @@
 # Sample the main thread for eight seconds after two slow readings.
 # Set false for console-only profiling with dashprofile.
 auto-profile: true
+
+# Read aggregate server performance history via Plan when available.
+plan-history: true
+
+# Local dashboard WebSocket. Use wss:// for a remote dashboard or '' for files only.
+live-url: 'ws://127.0.0.1:8080/api/health/push'
+# Exclude private, link-local and loopback addresses from ping, never from player counts.
+exclude-lan-ping: true

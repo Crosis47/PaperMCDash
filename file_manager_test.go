@@ -332,7 +332,7 @@ func TestFileActions(t *testing.T) {
 			t.Fatalf("%s %q: got %d %s, want %d", action, source, w.Code, w.Body.String(), want)
 		}
 	}
-	for _, action := range []string{"rename", "copy", "delete"} {
+	for _, action := range []string{"rename", "copy", "move", "delete"} {
 		send(action, "a.yml", "Target", "", "copy", "", 403)
 		send(action, ".", "Target", "", "copy", "admin", 400)
 		send(action, "../other", "Target", "", "copy", "admin", 400)
@@ -348,6 +348,7 @@ func TestFileActions(t *testing.T) {
 	send("rename", "folder", "", "", "renamed", "admin", 200)
 	send("rename", "b.yml", "", "", "c.yml", "admin", 200)
 	write("a.yml", "changed")
+	send("move", "a.yml", "Source", "renamed", "", "admin", 409)
 	send("delete", "a.yml", "", "", "", "admin", 409)
 	revisions = list()
 	send("delete", "c.yml", "", "", "", "admin", 200)
@@ -359,6 +360,32 @@ func TestFileActions(t *testing.T) {
 		filepath.Join(dst, "new", "copy"): "first", filepath.Join(dst, "new", "inner"): "nested",
 	} {
 		if got, err := os.ReadFile(name); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", name, got, err)
+		}
+	}
+	write("move.txt", "original")
+	write("renamed/move.txt", "existing")
+	if err := os.MkdirAll(filepath.Join(src, "sub", "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("sub/child/test", "nested")
+	revisions = list()
+	send("move", "move.txt", "Source", "renamed", "", "admin", 409)
+	send("move", "move.txt", "Target", "", "", "admin", 400)
+	send("move", "move.txt", "Source", "../bad", "", "admin", 400)
+	send("move", "sub", "Source", "sub/child", "", "admin", 400)
+	send("move", "move.txt", "Source", "sub/child", "", "admin", 200)
+	revisions = list()
+	send("move", "sub", "Source", "renamed", "", "admin", 200)
+	for _, name := range []string{"move.txt", "sub"} {
+		if _, err := os.Stat(filepath.Join(src, name)); !os.IsNotExist(err) {
+			t.Fatalf("expected %q to be moved, got %v", name, err)
+		}
+	}
+	for name, want := range map[string]string{
+		"renamed/move.txt": "existing", "renamed/sub/child/move.txt": "original", "renamed/sub/child/test": "nested",
+	} {
+		if got, err := os.ReadFile(filepath.Join(src, name)); err != nil || string(got) != want {
 			t.Errorf("%s = %q, %v", name, got, err)
 		}
 	}

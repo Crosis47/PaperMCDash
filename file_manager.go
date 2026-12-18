@@ -143,7 +143,7 @@ func (m *fileManager) registerRoutes(mux *http.ServeMux, passwordProtected bool)
 	mux.HandleFunc("GET /api/files/download", browse(downloadFile, canRead, readMessage))
 	mux.HandleFunc("PUT /api/files/upload", browse(m.uploadFile, m.canWrite, writeMessage))
 	mux.HandleFunc("POST /api/files/folder", browse(m.createFolder, m.canWrite, writeMessage))
-	for _, action := range []string{"copy", "rename", "delete"} {
+	for _, action := range []string{"copy", "move", "rename", "delete"} {
 		mux.HandleFunc("POST /api/files/"+action, browse(m.changeEntry(action), m.canWrite, writeMessage))
 	}
 	mux.HandleFunc("PUT /api/files/yaml", browse(m.saveText, m.canWrite, writeMessage))
@@ -210,6 +210,8 @@ func fileError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "This file type or path is unavailable")
 	case errors.Is(err, fs.ErrNotExist):
 		writeError(w, http.StatusNotFound, "The file or directory no longer exists")
+	case errors.Is(err, syscall.EXDEV):
+		writeError(w, http.StatusConflict, "Cannot move between filesystems. Use Copy and Paste instead.")
 	case errors.Is(err, syscall.EROFS):
 		writeError(w, http.StatusForbidden, "This folder is mounted read-only. Mount the destination folder read-write at the path used by Files.")
 	case errors.Is(err, fs.ErrPermission):

@@ -1,4 +1,5 @@
 name: PaperMCDash
+softdepend: [Plan]
 main: io.github.crosis47.papermcdash.PaperMCDash
 version: '${project.version}'
 api-version: '1.21.11'

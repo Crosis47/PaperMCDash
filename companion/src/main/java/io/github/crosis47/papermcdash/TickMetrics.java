@@ -1,0 +1,95 @@
+package io.github.crosis47.papermcdash;
+
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+final class TickMetrics {
+    record Window(int seconds, int count, double avg, double min, double max) {}
+    record Tick(long number, long time, double ms) {}
+    record Stats(double instant, double tps5, double tps5m, double tps15m, List<Window> windows,
+                 List<Tick> ticks, Double cpu, Double process, long committed, int pingPlayers, boolean excludeLan) {}
+
+    // Single producer. Publish the cursor only after both primitive writes.
+    private static final int SIZE = 4096;
+    private final long[] times = new long[SIZE];
+    private final double[] durations = new double[SIZE];
+    private volatile long cursor;
+    private final java.lang.management.OperatingSystemMXBean os = ManagementFactory.getOperatingSystemMXBean();
+    private long lastCPU, lastSystem, processTime;
+    private Double cpu, process;
+
+    void record(double ms) {
+        long seq = cursor;
+        int index = (int) seq & (SIZE - 1);
+        times[index] = System.nanoTime();
+        durations[index] = ms;
+        cursor = seq + 1;
+    }
+
+    long sequence() { return cursor; }
+
+    private static final class Summary {
+        int count;
+        double sum, min = Double.MAX_VALUE, max;
+        void add(double value) {
+            count++;
+            sum += value;
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+        }
+        Window window(int seconds) { return new Window(seconds, count, sum / count, min, max); }
+    }
+
+    // One background reader. Leave half the buffer free for concurrent writes.
+    Stats snapshot(long seq, long wall, long now, double fiveMinutes, double fifteenMinutes, int pingPlayers, boolean excludeLan) {
+        if (seq == 0) return null;
+        Summary five = new Summary(), ten = new Summary(), minute = new Summary();
+        List<Tick> ticks = new ArrayList<>(24);
+        long newest = times[(int)(seq - 1) & (SIZE - 1)];
+        long first = newest, firstFive = newest;
+        int intervals = 0, fiveTicks = 0;
+        for (long s = seq - 1; s >= Math.max(0, seq - SIZE / 2); s--) {
+            int i = (int)s & (SIZE - 1);
+            long stamp = times[i];
+            long age = newest - stamp;
+            if (age >= 60_000_000_000L) break;
+            double duration = durations[i];
+            if (age < 1_000_000_000L) ticks.add(new Tick(s + 1, wall - TimeUnit.NANOSECONDS.toMillis(now - stamp), duration));
+            // Include the interval crossing the edge so a single slow tick
+            // does not disappear from the short-term rate.
+            if (newest - first < 500_000_000L) { first = stamp; intervals++; }
+            if (newest - firstFive < 5_000_000_000L) { firstFive = stamp; fiveTicks++; }
+            if (age < 5_000_000_000L) five.add(duration);
+            if (age < 10_000_000_000L) ten.add(duration);
+            minute.add(duration);
+        }
+        if (cursor - seq >= SIZE / 2 || five.count == 0) return null;
+        if (lastCPU == 0 || now - lastCPU >= 1_000_000_000L) {
+            if (os instanceof com.sun.management.OperatingSystemMXBean bean) {
+                // Windows process load counters can take longer than a tick.
+                // Use elapsed process CPU time instead, normalized to all cores.
+                long used = bean.getProcessCpuTime();
+                if (lastCPU != 0 && processTime >= 0 && used >= processTime) {
+                    process = percent(Math.min(1, (double)(used - processTime) / (now - lastCPU) / os.getAvailableProcessors()));
+                }
+                processTime = used;
+                if (lastSystem == 0 || now - lastSystem >= 5_000_000_000L) {
+                    lastSystem = now;
+                    cpu = percent(bean.getCpuLoad());
+                }
+            }
+            lastCPU = now;
+        }
+        return new Stats(rate(intervals, newest-first), rate(fiveTicks, newest-firstFive), fiveMinutes, fifteenMinutes,
+                List.of(five.window(5), ten.window(10), minute.window(60)), ticks.reversed(), cpu, process,
+                Runtime.getRuntime().totalMemory(), pingPlayers, excludeLan);
+    }
+
+    private static double rate(int count, long elapsed) {
+        return elapsed <= 0 ? 0 : Math.min(20, (count - 1) * 1_000_000_000.0 / elapsed);
+    }
+
+    private static Double percent(double value) { return value >= 0 && value <= 1 ? value * 100 : null; }
+}

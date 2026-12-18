@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- **View players** in Server health opens a live, searchable list of names, individual pings and average-ping exclusions. Requires the updated companion.
+- Hover over a server health graph or focus it with Tab to see its time window, units and how to interpret it. Press Escape to dismiss the tooltip.
+- Optional Plan history in Server health and TPS/MSPT alerts. Compare the last recorded minute with the preceding hour for peak players, entities, loaded chunks and TPS.
+- File admins can drag files and folders to another folder within the same file root.
+- Live tick chart, rolling TPS and MSPT statistics, system and JVM CPU readings, and a heap gauge. The companion streams to the dashboard with automatic file fallback. Replace the companion JAR and restart Paper.
+- LAN players are excluded from average ping by default and still count toward the online total. Set `exclude-lan-ping: false` in the companion configuration to include them.
+
 ## [0.2.0-beta.18] - 2026-12-17
 
 ### Added

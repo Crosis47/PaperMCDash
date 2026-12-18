@@ -941,19 +941,197 @@ function setupHealth() {
   const summary = $('health-summary');
   const feedback = $('health-feedback');
   let latest, action, busy = false;
+  const playerList = $('player-list');
+  const viewPlayers = $('view-players');
+  const playerSearch = $('player-search');
+  const playerSort = $('player-sort');
+  let lastRoster;
+  function renderPlayers() {
+    if (!playerList.open) return;
+    const players = latest?.players;
+    const query = playerSearch.value.trim().toLowerCase();
+    const order = playerSort.value;
+    const key = JSON.stringify([players, query, order]);
+    if (lastRoster === key) return;
+    lastRoster = key;
+    const point = latest?.samples.at(-1);
+    const count = players?.filter(p => !p.excluded).length;
+    const average = point?.ping == null ? 'No average' : Math.round(point.ping) + ' ms average';
+    $('player-summary').textContent = players ? `${players.length} online · ${average} · ${count} included` : '';
+    const matches = (players || []).filter(p => p.name.toLowerCase().includes(query));
+    matches.sort((a, b) => {
+      const diff = order === 'high' ? b.ping - a.ping : order === 'low' ? a.ping - b.ping : 0;
+      return diff || a.name.localeCompare(b.name);
+    });
+    $('players-empty').textContent = !players ? 'Live player list unavailable.' :
+      !players.length ? 'No players online.' : !matches.length ? 'No matching players.' : '';
+    $('player-table').hidden = !matches.length;
+    $('player-rows').replaceChildren(...matches.map(player => {
+      const row = element('tr');
+      const reason = player.excluded === 'lan' ? 'No · LAN' : player.excluded ? 'No · Unknown address' : 'Yes';
+      row.append(element('td', player.name), element('td', player.ping + ' ms'), element('td', reason));
+      return row;
+    }));
+  }
+  viewPlayers.addEventListener('click', () => {
+    playerList.showModal();
+    renderPlayers();
+  });
+  $('players-close').addEventListener('click', () => playerList.close());
+  playerList.addEventListener('close', () => {
+    lastRoster = undefined;
+    playerSearch.value = '';
+    $('player-rows').replaceChildren();
+  });
+  playerSearch.addEventListener('input', renderPlayers);
+  playerSort.addEventListener('change', renderPlayers);
   let requested, deadline;
+  const graph = $('tick-graph');
+  const ctx = graph.getContext('2d');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let ticks = [], history = [], frame = 0, received = 0, accent, danger;
 
-  function metric(label, value, unit, points, key, scale) {
-    const card = element('div', '', 'health-metric');
-    const heading = element('span', label);
-    const line = element('div');
-    line.append(element('strong', value), element('small', unit));
-    card.append(heading, line);
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 160 32');
-    svg.setAttribute('preserveAspectRatio', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS(svg.namespaceURI, 'path');
+  // Keep the target and its accessible description stable across live updates.
+  let activeTip;
+  function hideTip() {
+    if (activeTip) activeTip.hidden = true;
+    activeTip = null;
+  }
+  function explain(target, id, description) {
+    let tip = $(id);
+    if (tip) {
+      if (tip.textContent !== description) tip.textContent = description;
+      return;
+    }
+    tip = element('div', description, 'health-tip');
+    tip.id = id;
+    tip.hidden = true;
+    tip.setAttribute('role', 'tooltip');
+    document.body.append(tip);
+    target.tabIndex = 0;
+    target.setAttribute('aria-describedby', id);
+    target.classList.add('health-help');
+    function show() {
+      hideTip();
+      activeTip = tip;
+      tip.hidden = false;
+      const rect = target.getBoundingClientRect();
+      const left = rect.left + (rect.width - tip.offsetWidth) / 2;
+      const above = rect.top - tip.offsetHeight - 8;
+      tip.style.left = Math.max(8, Math.min(left, document.documentElement.clientWidth - tip.offsetWidth - 8)) + 'px';
+      tip.style.top = Math.max(8, above >= 8 ? above : Math.min(rect.bottom + 8, innerHeight - tip.offsetHeight - 8)) + 'px';
+    }
+    function leave() {
+      if (activeTip === tip) hideTip();
+    }
+    target.addEventListener('pointerenter', show);
+    target.addEventListener('pointerleave', leave);
+    target.addEventListener('focus', show);
+    target.addEventListener('blur', leave);
+  }
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTip(); });
+  document.addEventListener('scroll', hideTip, true);
+  window.addEventListener('resize', hideTip);
+  explain(graph, 'tick-help', 'Each bar shows the time Paper spent processing one tick over the last 10 seconds. New ticks enter on the right. The dashed line marks 50 ms, the budget for 20 ticks per second. Red bars meet or exceed that budget. The scale expands to fit spikes.');
+  explain($('tps-windows'), 'tps-help', 'Ticks completed per second. The 5-second reading reacts quickly to stalls. Paper’s 1, 5 and 15-minute averages show whether the slowdown persists. At 20 TPS, game time runs at normal speed.');
+  explain($('mspt-windows').closest('table'), 'mspt-help', 'Average, shortest and longest tick in each rolling time window, in milliseconds. A high maximum with a low average suggests a brief spike. A sustained average above 50 ms makes 20 TPS difficult to maintain.');
+  explain($('cpu-load').parentElement, 'cpu-help', 'System measures recent CPU use across the host. JVM measures the share used by the Java server process across all cores. A busy main thread can slow ticks even when overall CPU use is low.');
+  explain($('heap-gauge'), 'heap-help', 'The bar shows Java heap used as a share of the maximum. The numbers above show used, committed and maximum memory in MiB. Committed memory is already reserved for the JVM heap and can grow.');
+  explain($('profile-rows'), 'profile-help', 'Each bar shows the share of main-thread samples where this plugin was the innermost plugin on the stack. Samples include waiting time. The method beside the bar appeared most often for that plugin.');
+
+  function drawTicks() {
+    frame = 0;
+    if (!latest?.stats || stopped || document.hidden || !graph.clientWidth) return;
+    const ratio = window.devicePixelRatio || 1;
+    const width = graph.clientWidth, height = graph.clientHeight;
+    if (graph.width !== Math.round(width * ratio) || graph.height !== Math.round(height * ratio)) {
+      graph.width = Math.round(width * ratio);
+      graph.height = Math.round(height * ratio);
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const elapsed = reducedMotion.matches ? 0 : performance.now() - received;
+    const now = latest.samples.at(-1).time + elapsed;
+    let max = 60;
+    for (const t of ticks) if (now - t.time <= 10000) max = Math.max(max, t.ms);
+    const scale = (height - 4) / max;
+    ctx.fillStyle = accent;
+    const bar = Math.max(1, width / 200 - 0.7);
+    for (const t of ticks) {
+      const x = width * (1 - (now - t.time) / 10000);
+      if (x < 0) continue;
+      ctx.fillStyle = t.ms >= 50 ? danger : accent;
+      ctx.fillRect(x - bar, height, bar, -Math.max(1, t.ms * scale));
+    }
+    ctx.fillStyle = danger;
+    for (let x = 0; x < width; x += 8) ctx.fillRect(x, height - 50 * scale, 4, 1);
+    if (!reducedMotion.matches && elapsed < 10000) frame = requestAnimationFrame(drawTicks);
+  }
+
+  function renderTicks(report) {
+    const stats = report?.stats;
+    $('tick-stats').hidden = !stats;
+    if (!stats) { ticks = []; return; }
+    const p = report.samples.at(-1);
+    const last = ticks.at(-1)?.number || 0;
+    ticks = ticks.filter(t => p.time - t.time <= 10000);
+    ticks.push(...stats.ticks.filter(t => t.number > last));
+    received = performance.now();
+    accent = getComputedStyle(graph).color;
+    danger = getComputedStyle($('health-rating')).getPropertyValue('--error-text').trim();
+    // Resolve theme functions such as light-dark() in the browser.
+    if (!CSS.supports('color', danger) || danger.includes('(')) danger = '#e67566';
+    if (!frame) frame = requestAnimationFrame(drawTicks);
+    $('tick-latest').textContent = ticks.length ? ticks.at(-1).ms.toFixed(2) + ' ms' : '';
+    $('tick-mode').textContent = report.direct && streaming ? 'Live · 10s' : 'Snapshot · 10s';
+    const tps = [stats.tps5, p.tps, stats.tps5m, stats.tps15m];
+    $('tps-windows').replaceChildren(...['5s', '1m', '5m', '15m'].map((label, index) => {
+      const group = element('div');
+      const v = tps[index];
+      group.append(element('small', 'TPS · ' + label), element('strong', v.toFixed(2), v < 18 ? 'tick-slow' : v < 19.5 ? 'tick-warn' : ''));
+      return group;
+    }));
+    $('mspt-windows').replaceChildren(...stats.windows.map(w => {
+      const row = element('tr');
+      row.title = w.count + ' ticks observed';
+      row.append(element('th', w.seconds + 's'));
+      for (const v of [w.avg, w.min, w.max]) row.append(element('td', v.toFixed(2), v >= 50 ? 'tick-slow' : v >= 40 ? 'tick-warn' : ''));
+      return row;
+    }));
+    const percent = v => v == null ? '—' : v.toFixed(1) + '%';
+    $('cpu-load').textContent = percent(stats.cpu) + ' system · ' + percent(stats.process) + ' JVM';
+    const mib = v => Math.round(v / 1048576).toLocaleString();
+    $('heap-load').textContent = mib(p.heap) + ' / ' + mib(stats.committed) + ' MiB · Max ' + mib(report.maxHeap);
+    $('heap-gauge').max = report.maxHeap;
+    $('heap-gauge').value = p.heap;
+  }
+
+  function metric(index, label, value, unit, points, key, scale) {
+    let card = values.children[index];
+    if (!card) {
+      card = element('div', '', 'health-metric');
+      const line = element('div');
+      line.append(element('strong'), element('small'));
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 160 32');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.append(document.createElementNS(svg.namespaceURI, 'path'));
+      card.append(element('span'), line, svg);
+      values.append(card);
+    }
+    card.querySelector('span').textContent = label;
+    card.querySelector('strong').textContent = value;
+    card.querySelector('small').textContent = unit;
+    const descriptions = {
+      online: 'Connected players, including LAN players. The top of the graph represents the configured player limit.',
+      ping: 'Average round-trip latency in milliseconds ' + (latest.stats?.excludeLan ? 'for eligible non-LAN players.' : 'for players with ping readings.') + ' Lower is better. The line tops out at 200 ms. Gaps mean no reading was available.',
+      instant: 'Ticks per second over roughly the last half second. Dips below 20 show short slowdowns that longer averages can hide.',
+      tps: 'Paper’s one-minute average ticks per second. The top is 20 TPS, normal game speed. The average can stay low briefly after recovery.',
+      mspt: 'Paper’s average processing time per tick, in milliseconds. Lower is better. The line tops out at 50 ms, the budget for 20 TPS. Check the tick chart for individual spikes.',
+      heap: 'Java heap in use, in GiB, relative to the maximum heap. Drops often reflect garbage collection. This excludes memory used outside the Java heap.',
+    };
+    explain(card, 'metric-help-' + index, descriptions[key] + ' The graph covers up to 2 minutes, newest on the right.');
     let d = '';
     points.forEach((point, index) => {
       if (point[key] == null) return;
@@ -965,10 +1143,28 @@ function setupHealth() {
       const y = 29 - 26 * Math.min(1, point[key] / scale);
       d += `${join ? 'L' : 'M'}${x} ${y.toFixed(1)}`;
     });
-    path.setAttribute('d', d);
-    svg.append(path);
-    card.append(svg);
-    return card;
+    card.querySelector('path').setAttribute('d', d);
+  }
+
+  let planKey;
+  function renderPlan(report) {
+    const plan = report?.plan;
+    $('plan-history').hidden = !plan;
+    if (!plan) return;
+    const seconds = Math.floor((report.samples.at(-1).time - plan.time) / 1000);
+    $('plan-age').textContent = `Minute ending ${seconds}s ago`;
+    if (planKey === plan.time) return;
+    planKey = plan.time;
+    function row(period, data) {
+      const tr = element('tr');
+      tr.append(element('th', period), element('td', data.players.toFixed(data.samples ? 1 : 0)),
+        element('td', Math.round(data.entities).toLocaleString()), element('td', Math.round(data.chunks).toLocaleString()),
+        element('td', data.tps.toFixed(2)));
+      return tr;
+    }
+    const rows = $('plan-rows');
+    rows.replaceChildren(row('Latest minute', plan));
+    if (plan.average) rows.append(row(`Prior hour avg · ${plan.average.samples} samples`, plan.average));
   }
 
   function renderProfile(profile) {
@@ -1002,20 +1198,37 @@ function setupHealth() {
   }
 
   function render(report, error) {
+    const p = report?.samples?.at(-1);
+    if (!report?.live || report.uptime < latest?.uptime || p?.time < history.at(-1)?.time) {
+      ticks = [];
+      history = [];
+    }
+    if (report?.live) {
+      const last = history.at(-1)?.time || 0;
+      history = history.filter(point => p.time - point.time <= 120000);
+      for (const point of report.samples) {
+        if (point.time > last) history.push({ ...point, instant: point === p ? report.stats?.instant : null });
+      }
+    }
     latest = report?.live ? report : null;
+    viewPlayers.hidden = readOnly || !latest?.players;
+    renderPlayers();
+    renderTicks(latest);
+    renderPlan(latest);
     renderProfile(latest?.profile);
     panel.hidden = !report && !error;
     values.hidden = !latest;
     button.hidden = readOnly || !latest;
     if (!latest) {
+      hideTip();
       summary.textContent = error || (report ? 'No live readings · Last sample ' + date.format(report.samples.at(-1).time) : '');
       $('health-rating').textContent = 'Unavailable';
       $('health-rating').className = 'badge';
       send.disabled = true;
       return;
     }
-    const { samples, pending, remaining, capacity, maxHeap, uptime, restartReady } = report;
-    const p = samples.at(-1);
+    const { pending, remaining, capacity, maxHeap, uptime, restartReady, stats } = report;
+    const samples = history;
     const slow = p.tps < 18 || p.mspt >= 50;
     const warning = p.tps < 19.5 || p.mspt >= 40;
     $('health-rating').textContent = slow ? 'Lagging' : warning ? 'Under load' : 'Healthy';
@@ -1025,13 +1238,13 @@ function setupHealth() {
     const subtitle = `Paper ${report.minecraft} · Uptime ${age} · ${new Date(p.time).toLocaleTimeString()}`;
     summary.textContent = [subtitle, status].filter(Boolean).join(' · ');
     const gib = bytes => (bytes / 1073741824).toFixed(1);
-    values.replaceChildren(
-      metric('Players online', String(p.online), `/ ${capacity}`, samples, 'online', Math.max(1, capacity)),
-      metric('Average ping', p.ping == null ? '—' : String(Math.round(p.ping)), p.ping == null ? 'No players' : 'ms', samples, 'ping', 200),
-      metric('TPS', p.tps.toFixed(1), '1 min', samples, 'tps', 20),
-      metric('MSPT', p.mspt.toFixed(1), 'ms / tick', samples, 'mspt', 50),
-      metric('Heap used', gib(p.heap), `/ ${gib(maxHeap)} GiB`, samples, 'heap', maxHeap)
-    );
+    metric(0, 'Players online', String(p.online), `/ ${capacity}`, samples, 'online', Math.max(1, capacity));
+    metric(1, stats?.excludeLan ? 'Ping · excluding LAN' : 'Average ping', p.ping == null ? '—' : String(Math.round(p.ping)),
+      p.ping == null ? p.online ? 'No eligible players' : 'No players' : stats ? 'ms · ' + stats.pingPlayers + '/' + p.online : 'ms', samples, 'ping', 200);
+    if (stats) metric(2, 'Live TPS', stats.instant.toFixed(1), '0.5 s', samples, 'instant', 20);
+    else metric(2, 'TPS', p.tps.toFixed(1), '1 min', samples, 'tps', 20);
+    metric(3, 'MSPT', p.mspt.toFixed(1), 'ms / tick', samples, 'mspt', 50);
+    metric(4, 'Heap used', gib(p.heap), `/ ${gib(maxHeap)} GiB`, samples, 'heap', maxHeap);
     if (requested && (pending === (requested === 'wait-empty') || Date.now() > deadline)) {
       feedback.textContent = pending === (requested === 'wait-empty') ? '' : 'No confirmation received. Check Console before retrying.';
       requested = null;

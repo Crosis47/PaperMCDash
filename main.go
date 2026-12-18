@@ -329,8 +329,10 @@ func (app *dashboard) routes(password string) http.Handler {
 	}
 	if app.console != nil {
 		api.HandleFunc("GET /api/console/terminal", app.terminal(authenticated))
-		api.HandleFunc("GET /api/health", app.console.health)
-		api.HandleFunc("GET /api/health/live", app.healthStream())
+		api.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+			app.console.health(w, r, app.canSeePlayers(r, authenticated))
+		})
+		api.HandleFunc("GET /api/health/live", app.healthStream(authenticated))
 		api.HandleFunc("GET /api/console/server", app.console.serverControl(authenticated))
 		api.HandleFunc("GET /api/console/bridge-setup", app.console.bridgeSetup(authenticated))
 		api.HandleFunc("POST /api/console/bridge-install", app.console.installBridge(authenticated))
@@ -361,6 +363,11 @@ func (app *dashboard) routes(password string) http.Handler {
 				"; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'")
 		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		// The companion authenticates independently. This endpoint is write-only.
+		if app.console != nil && r.Method == "GET" && r.URL.Path == "/api/health/push" {
+			app.console.pushHealth(w, r)
+			return
+		}
 		if app.oidc != nil {
 			if !app.oidc.authorize(w, r) {
 				return

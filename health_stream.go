@@ -12,24 +12,50 @@ import (
 	"github.com/coder/websocket"
 )
 
+func (app *dashboard) canSeePlayers(r *http.Request, authenticated bool) bool {
+	if app.oidc != nil {
+		return app.oidc.sessionRole(r) == oidcAdmin
+	}
+	return authenticated || localCredentialRequest(r)
+}
+
+// Never share the admin roster with viewers on the same health feed.
+type healthMessage struct {
+	public, admin []byte
+}
+
+func (r healthReport) message() healthMessage {
+	var msg healthMessage
+	if r.Live && r.Players != nil {
+		msg.admin, _ = json.Marshal(r)
+	}
+	r.Players = nil
+	msg.public, _ = json.Marshal(r)
+	return msg
+}
+
 // One file monitor serves every open Dashboard and Updates tab. Each client
 // needs only the most recent snapshot, even if its connection falls behind.
 type healthFeed struct {
+	direct    healthReport
+	received  time.Time
 	mu        sync.Mutex
-	listeners map[chan []byte]struct{}
-	current   []byte
+	listeners map[chan healthMessage]struct{}
+	current   healthMessage
 }
 
-func (feed *healthFeed) subscribe(directory string) (<-chan []byte, func()) {
+func (feed *healthFeed) subscribe(directory string) (<-chan healthMessage, func()) {
 	feed.mu.Lock()
 	defer feed.mu.Unlock()
 	if feed.listeners == nil {
-		feed.listeners = make(map[chan []byte]struct{})
+		feed.listeners = make(map[chan healthMessage]struct{})
 		go feed.monitor(directory)
 	}
-	ch := make(chan []byte, 1)
+	ch := make(chan healthMessage, 1)
 	feed.listeners[ch] = struct{}{}
-	if feed.current != nil {
+	if time.Since(feed.received) < 2*time.Second {
+		ch <- feed.direct.message()
+	} else if feed.current.public != nil {
 		ch <- feed.current
 	}
 	return ch, func() {
@@ -50,11 +76,16 @@ func (feed *healthFeed) monitor(directory string) {
 		feed.mu.Lock()
 		if len(feed.listeners) == 0 {
 			feed.listeners = nil
-			feed.current = nil
+			feed.current = healthMessage{}
 			feed.mu.Unlock()
 			return
 		}
+		direct := time.Since(feed.received) < 2*time.Second
 		feed.mu.Unlock()
+		if direct {
+			lastSend = time.Time{}
+			continue
+		}
 
 		// The companion atomically replaces this file. Only parse it again
 		// after a change, and expire the last reading if Paper stops ticking.
@@ -84,27 +115,33 @@ func (feed *healthFeed) monitor(directory string) {
 			continue
 		}
 		previousError, modified, lastSend = failed, stamp, time.Now()
-		data := []byte("null")
+		data := healthMessage{public: []byte("null")}
 		if failed {
-			data, _ = json.Marshal(map[string]string{"error": healthReadError})
+			data.public, _ = json.Marshal(map[string]string{"error": healthReadError})
 		} else if len(report.Samples) > 0 {
-			data, _ = json.Marshal(report)
+			data = report.message()
 		}
 		feed.mu.Lock()
-		feed.current = data
-		for ch := range feed.listeners {
-			select {
-			case <-ch:
-			default:
-			}
-			ch <- data
+		if time.Since(feed.received) >= 2*time.Second {
+			feed.current = data
+			feed.broadcast(data)
 		}
 		feed.mu.Unlock()
 	}
 }
 
-func (app *dashboard) healthStream() http.HandlerFunc {
-	feed := new(healthFeed)
+func (feed *healthFeed) broadcast(data healthMessage) {
+	for ch := range feed.listeners {
+		select {
+		case <-ch:
+		default:
+		}
+		ch <- data
+	}
+}
+
+func (app *dashboard) healthStream(authenticated bool) http.HandlerFunc {
+	feed := &app.console.feed
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") == "" {
 			writeError(w, http.StatusForbidden, "Missing dashboard origin")
@@ -128,10 +165,14 @@ func (app *dashboard) healthStream() http.HandlerFunc {
 			select {
 			case <-ctx.Done():
 				return
-			case data := <-updates:
+			case msg := <-updates:
 				if app.oidc != nil && app.oidc.sessionRole(r) == 0 {
 					ws.Close(websocket.StatusPolicyViolation, "Session expired")
 					return
+				}
+				data := msg.public
+				if msg.admin != nil && app.canSeePlayers(r, authenticated) {
+					data = msg.admin
 				}
 				send, stop := context.WithTimeout(ctx, 5*time.Second)
 				err := ws.Write(send, websocket.MessageText, data)

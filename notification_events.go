@@ -149,6 +149,14 @@ func (i *tickIncident) check(kind string, breached bool, r healthReport, last in
 	} else if p.TPS < 18 {
 		msg += "\nTick time is within budget. One-minute TPS can lag behind recovery."
 	}
+	if s := r.Plan; s != nil {
+		msg += fmt.Sprintf("\nPlan · minute ending %ds ago · %.0f peak players · %.0f entities · %.0f loaded chunks · %.2f TPS",
+			(p.Time-s.Time)/1000, s.Players, s.Entities, s.Chunks, s.TPS)
+		if a := s.Average; a != nil {
+			msg += fmt.Sprintf("\nPrior hour avg (%d samples) · %.1f peak players · %.0f entities · %.0f loaded chunks · %.2f TPS",
+				a.Samples, a.Players, a.Entities, a.Chunks, a.TPS)
+		}
+	}
 	until := p.Time
 	if !breached {
 		until = i.healthySince
@@ -224,7 +232,7 @@ func (n *notifier) monitorHealth(ctx context.Context) {
 				health = notificationHealth{}
 				continue
 			}
-			report, _ := readHealth(n.directory)
+			report, _ := n.console.currentHealth()
 			health.observe(report, func(kind, msg string) { n.emit(ctx, kind, rand.Text(), msg) })
 		}
 	}

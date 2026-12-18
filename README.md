@@ -240,6 +240,18 @@ The interval accepts positive seconds or `HH:MM`. The optional reason accepts a 
 
 Place one copy of `papermcdash-companion-<version>.jar` in Paper's `plugins/` folder and restart Paper. Use the matching dashboard release. The plugin targets Paper 1.21.11 and newer and was tested on Paper 26.3. To build locally with Java 21 or newer and Maven, run `mvn -f companion/pom.xml package` and use the JAR in `companion/target/`.
 
+#### Live player list
+
+Choose **Server health → View players** to search online names and sort by name or ping. The side panel updates with the health feed. It shows each player's ping in milliseconds and marks anyone excluded from the average because of a local or unavailable address. The summary covers everyone online, even during a search.
+
+The dashboard shows the list to admins and direct localhost users on installations without authentication. Read-only dashboard viewers receive aggregate metrics only. The updated companion includes the latest names and pings in its WebSocket reports and in `plugins/PaperMCDash/health.json`. Restrict access to that file accordingly. The roster contains no IP addresses.
+
+#### Plan history
+
+When Plan (Player Analytics) is enabled on the same Paper server at startup, **Server health** and TPS/MSPT incident and recovery notifications include the latest recorded minute of peak players, entities, loaded chunks and TPS. The comparison averages available samples from the preceding hour, excluding the latest minute. It appears with at least five prior samples. Check the sample age when investigating lag. A sample can predate the incident, and changes in counts alone cannot identify its cause.
+
+The companion uses Plan's QueryService with a read-only query scoped to this server's UUID. A separate worker checks every 30 seconds. No Plan web login, database credentials or player records are needed. Tested with Plan 5.9.3904. If Plan is missing, incompatible or more than three minutes behind, live monitoring continues without the comparison. To opt out, set `plan-history: false` in `plugins/PaperMCDash/config.yml` and restart Paper. Existing configurations default to enabled.
+
 #### Main-thread profiling
 
 After two consecutive readings below 18 TPS or at least 50 MSPT, the companion samples Paper’s main thread for eight seconds. Sampling starts before the dashboard’s notification threshold so the alert can include useful evidence. It occurs even without an open dashboard or notification subscription. Three healthy readings rearm automatic capture. Captures start at most once per minute. Set `auto-profile: false` in `plugins/PaperMCDash/config.yml` and restart to disable automatic captures. Run `dashprofile` in the server console for a manual capture with the same cooldown.
@@ -250,7 +262,9 @@ A high share can indicate expensive work or time spent waiting inside a plugin c
 
 #### Health readings
 
-The Dashboard shows online players and capacity, mean ping of online players, one-minute TPS, average milliseconds per tick (MSPT), JVM heap use and uptime. A dash for ping means no players are online. Updates shows a compact summary. The health rating reflects tick performance at a normal target of 20 TPS.
+The Dashboard shows a scrolling ten-second chart of individual ticks, short-term TPS (about half a second), TPS for 5 seconds and 1, 5 and 15 minutes, and average, minimum and maximum MSPT over 5, 10 and 60 seconds. Hover over a row for its tick count. Windows use available readings during warm-up. The CPU readings cover the system and Java process. Heap shows used, committed and maximum memory. The health rating and alerts continue to use Paper’s one-minute TPS and average tick time.
+
+The companion defaults to `exclude-lan-ping: true`. It excludes loopback, private IPv4, unique-local IPv6, link-local and unavailable player addresses from the ping average only. The count beside ping shows how many online players contributed. A dash means there are no eligible measurements. LAN players still count for capacity, empty-server alerts and restarts. This uses the address Paper sees. If a proxy masks all clients with its own private address, configure player IP forwarding or set `exclude-lan-ping: false` in `plugins/PaperMCDash/config.yml` and restart Paper. Existing config files can add this option directly.
 
 | Rating | Threshold |
 | --- | --- |
@@ -259,7 +273,11 @@ The Dashboard shows online players and capacity, mean ping of online players, on
 | Healthy | Neither threshold reached |
 | Unavailable | No fresh readable report |
 
-Paper samples every 20 ticks and keeps the last 120 samples (about two minutes at 20 TPS). The plugin writes aggregate data to `plugins/PaperMCDash/health.json` off the server thread. No player names, IP addresses, new network ports, RCON or external analytics service are needed. Keep the dashboard's existing read-only plugins mount and ensure its user can read this file. The dashboard treats samples older than 15 seconds as stale, including when Paper pauses its tick loop. For monitoring while empty, set `pause-when-empty-seconds=-1` in `server.properties` and restart Paper if necessary.
+The tick-end listener records a timestamp and duration in a fixed buffer. Bukkit player and server reads stay on Paper’s thread. A worker calculates the rolling values, encodes data and handles network and disk I/O. No player addresses or names are transmitted. When a browser watches the live dashboard, the companion batches tick readings about every 250 ms and refreshes player ping every 10 ticks. With no live viewers the feed drops to about one update per second.
+
+The companion connects to `ws://127.0.0.1:8080/api/health/push` by default. If the dashboard listens elsewhere, set `live-url` in the companion config and restart Paper. Use `wss://your-dashboard.example/api/health/push` for other hosts. Only loopback supports plain WebSockets. The dashboard must be able to read `plugins/PaperMCDash/live.key` from the same plugins directory. The companion rotates this key at startup and the endpoint only accepts telemetry. Keep the key private and use matching file permissions. A reverse proxy must allow WebSocket upgrades and pass the `X-PaperMCDash-Key` header.
+
+Set `live-url: ''` to use files only. The companion refreshes `plugins/PaperMCDash/health.json` about every five seconds while connected and about every second otherwise. The dashboard automatically falls back to this file and treats samples older than 15 seconds as stale. Keep the existing read-only plugins mount. For monitoring while empty, set `pause-when-empty-seconds=-1` in `server.properties` and restart Paper if necessary.
 
 The dashboard receives live readings over a read-only WebSocket at `/api/health/live`. Reverse proxies should forward WebSocket upgrades and preserve the external Host header. The browser reconnects automatically and uses `GET /api/health` while the stream is unavailable. The same dashboard permissions apply to both endpoints.
 
@@ -344,6 +362,8 @@ Admins can drop one or more local files into the file list to upload to the curr
 Right-click a file or folder for actions, or right-click empty space for folder actions. Admins can rename with **F2**, copy with **Ctrl+C**, and paste with **Ctrl+V** in the file manager. Paste into the current folder or right-click a destination folder and choose **Paste**. Pasting a duplicate in the current folder creates a numbered copy as needed. Copies do not overwrite existing files.
 
 Select a file or empty folder and press **Delete** or choose **Delete** from the menu. Check the server path before confirming. Deletion is permanent. Nonempty folders must be emptied first.
+
+File admins can drag a file or folder from the list onto a folder row, a folder in the tree, a breadcrumb, or the **Up** arrow to move it. The destination highlights when you can drop. Moves stay within the same configured root and refuse name conflicts. Use **Copy** and **Paste** between roots.
 
 Drag a file row onto **Download** or click **Download**. You can also drag the row or Download link directly to your desktop in browsers that support file drops outside the browser. If that fails, click **Save as…** or drag the row onto it to choose a local destination. This option appears when the browser provides a save picker. Downloading leaves the server copy in place.
 

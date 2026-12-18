@@ -4,9 +4,36 @@
         <h2>Server health</h2>
         <span id="health-rating" class="badge" title="Based on TPS and MSPT"></span>
         <span id="health-summary"></span>
+        <button id="view-players" type="button" aria-haspopup="dialog" hidden>View players</button>
         <button id="empty-restart" type="button" hidden>Restart when empty</button>
       </div>
       <div id="health-metrics" hidden></div>
+      <div id="tick-stats" hidden>
+        <div class="tick-live">
+          <div class="tick-head"><strong>Tick duration</strong><span id="tick-latest"></span><small id="tick-mode"></small></div>
+          <canvas id="tick-graph" height="80" aria-label="Individual tick durations over the last ten seconds, with a 50 millisecond budget"></canvas>
+          <div class="tick-scale"><span>10s ago</span><span>50 ms budget</span><span>Now</span></div>
+          <div id="tps-windows"></div>
+        </div>
+        <div class="tick-history">
+          <table aria-label="Rolling milliseconds per tick">
+            <thead><tr><th>MSPT</th><th>Average</th><th>Min</th><th>Max</th></tr></thead>
+            <tbody id="mspt-windows"></tbody>
+          </table>
+          <div class="tick-resource"><strong>CPU</strong><span id="cpu-load"></span></div>
+          <div class="tick-resource"><strong>Heap</strong><span id="heap-load"></span></div>
+          <progress id="heap-gauge" aria-label="Heap used as a share of maximum heap"></progress>
+        </div>
+      </div>
+      <section id="plan-history" aria-label="Plan server history" hidden>
+        <div class="tick-head"><strong>Plan history</strong><small id="plan-age"></small></div>
+        <div class="plan-table">
+          <table aria-label="Plan performance comparison">
+            <thead><tr><th>Period</th><th>Peak players</th><th>Entities</th><th>Loaded chunks</th><th>TPS</th></tr></thead>
+            <tbody id="plan-rows"></tbody>
+          </table>
+        </div>
+      </section>
       <details id="tick-profile" hidden>
         <summary id="profile-summary"></summary>
         <div id="profile-rows"></div>
@@ -14,6 +41,25 @@
       </details>
       <p id="health-feedback" role="status"></p>
     </section>
+    <dialog id="player-list" aria-labelledby="player-title">
+      <div class="dialog-heading">
+        <div><h2 id="player-title">Online players</h2><small id="player-summary"></small></div>
+        <button id="players-close" type="button" aria-label="Close player list">×</button>
+      </div>
+      <div class="player-controls">
+        <input id="player-search" type="search" aria-label="Search online players" placeholder="Search players…" autofocus>
+        <select id="player-sort" aria-label="Sort online players">
+          <option value="name">Name A–Z</option>
+          <option value="high">Highest ping</option>
+          <option value="low">Lowest ping</option>
+        </select>
+      </div>
+      <p id="players-empty"></p>
+      <table id="player-table">
+        <thead><tr><th>Player</th><th>Ping</th><th>In average</th></tr></thead>
+        <tbody id="player-rows"></tbody>
+      </table>
+    </dialog>
     <dialog id="empty-restart-dialog" aria-labelledby="empty-restart-title">
       <h2 id="empty-restart-title">Restart when empty</h2>
       <p id="empty-restart-info" role="status"></p>

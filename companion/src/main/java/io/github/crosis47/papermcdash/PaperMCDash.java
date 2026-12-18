@@ -1,6 +1,7 @@
 package io.github.crosis47.papermcdash;
 
 import com.google.gson.Gson;
+import com.destroystokyo.paper.event.server.ServerTickEndEvent;
 import org.bukkit.Server;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -9,6 +10,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
@@ -18,45 +20,76 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 public final class PaperMCDash extends JavaPlugin implements Listener {
     private static final int GRACE_SECONDS = 30;
     private final ArrayDeque<Point> history = new ArrayDeque<>();
     private final Gson gson = new Gson();
-    private final AtomicBoolean writing = new AtomicBoolean();
+    private final TickMetrics metrics = new TickMetrics();
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("PaperMCDash telemetry").factory());
+    private LiveConnection live;
+    private volatile Snapshot snapshot;
+    private volatile Audience audience;
+    private boolean excludeLan;
+    private int halfSeconds;
+    private long lastSequence, lastFile, lastHistory;
     private Path folder;
     private boolean waiting;
     private long emptySince;
     private volatile boolean writeFailed;
     private TickProfiler profiler;
+    private PlanHistory plan;
     private boolean autoProfile;
 
     private record Point(long time, int online, Double ping, double tps, double mspt, long heap) {}
+    private record PlayerPing(String name, int ping, String excluded) {}
+    private record Audience(List<PlayerPing> roster, long pingSum, int measured) {}
+    private record Snapshot(String minecraft, int capacity, double[] tps, double mspt, String script,
+                            boolean pending, int remaining, TickProfiler.Profile profile) {}
     private record Report(int schema, String minecraft, int capacity, long maxHeap, long uptime,
                           boolean restartReady, boolean pending, int remaining, List<Point> samples,
-                          TickProfiler.Profile profile) {}
+                          TickProfiler.Profile profile, TickMetrics.Stats stats, PlanHistory.Sample plan,
+                          List<PlayerPing> players) {}
 
     @Override
     public void onEnable() {
         folder = getDataFolder().toPath();
         saveDefaultConfig();
         autoProfile = getConfig().getBoolean("auto-profile", true);
+        excludeLan = getConfig().getBoolean("exclude-lan-ping", true);
+        live = new LiveConnection(folder, getConfig().getString("live-url", "ws://127.0.0.1:8080/api/health/push"), getLogger());
         profiler = new TickProfiler(getLogger());
+        if (getConfig().getBoolean("plan-history", true) && getServer().getPluginManager().isPluginEnabled("Plan")) {
+            plan = new PlanHistory(getLogger());
+        }
         getServer().getPluginManager().registerEvents(this, this);
-        getServer().getScheduler().runTaskTimer(this, this::tick, 20, 20);
+        getServer().getScheduler().runTaskTimer(this, this::tick, 10, 10);
+        worker.scheduleWithFixedDelay(this::sample, 250, 250, TimeUnit.MILLISECONDS);
     }
 
     @Override
     public void onDisable() {
+        if (plan != null) plan.close();
         if (profiler != null) profiler.close();
+        if (live != null) worker.execute(live::close);
+        worker.shutdown();
     }
 
     // Paper's restart command can shut down without relaunching if the script is missing.
     private boolean restartReady() {
-        String script = getServer().spigot().getSpigotConfig().getString("settings.restart-script", "");
+        return restartReady(getServer().spigot().getSpigotConfig().getString("settings.restart-script", ""));
+    }
+
+    private static boolean restartReady(String script) {
         return !script.isBlank() && !script.startsWith(" ") && script.indexOf('\0') < 0
                 && Files.isRegularFile(Path.of(script.split(" ")[0]));
     }
@@ -93,9 +126,52 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         emptySince = 0;
+        updatePlayers(null);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        updatePlayers(event.getPlayer());
+    }
+
+    @EventHandler
+    public void onTickEnd(ServerTickEndEvent event) {
+        metrics.record(event.getTickDuration());
+    }
+
+    static boolean local(InetAddress address) {
+        return address.isLoopbackAddress() || address.isSiteLocalAddress() || address.isLinkLocalAddress()
+                || address instanceof Inet6Address && (address.getAddress()[0] & 0xfe) == 0xfc;
+    }
+
+    private void updatePlayers(Player leaving) {
+        var online = getServer().getOnlinePlayers();
+        var players = new ArrayList<PlayerPing>(online.size());
+        int measured = 0;
+        long sum = 0;
+        for (Player player : online) {
+            if (player == leaving) continue;
+            String excluded = null;
+            if (excludeLan) {
+                var socket = player.getAddress();
+                if (socket == null || socket.getAddress() == null) excluded = "unknown";
+                else if (local(socket.getAddress())) excluded = "lan";
+            }
+            int ping = player.getPing();
+            players.add(new PlayerPing(player.getName(), ping, excluded));
+            if (excluded != null) continue;
+            sum += ping;
+            measured++;
+        }
+        audience = new Audience(players, sum, measured);
     }
 
     private void tick() {
+        if (++halfSeconds % 2 != 0) {
+            if (live.watching()) updatePlayers(null);
+            return;
+        }
+        updatePlayers(null);
         Server server = getServer();
         var players = server.getOnlinePlayers();
         long now = System.nanoTime();
@@ -112,20 +188,50 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
             }
             getLogger().warning("Restart cancelled. Check the restart script.");
         }
-        if (writing.get()) return;
-        Runtime runtime = Runtime.getRuntime();
-        var ping = players.stream().mapToInt(Player::getPing).average();
-        history.addLast(new Point(System.currentTimeMillis(), players.size(),
-                ping.isPresent() ? ping.getAsDouble() : null, Math.min(20, server.getTPS()[0]),
-                server.getAverageTickTime(), runtime.totalMemory() - runtime.freeMemory()));
-        while (history.size() > 120) history.removeFirst();
-        Point point = history.getLast();
-        var profile = profiler.observe(autoProfile && (point.tps() < 18 || point.mspt() >= 50), server.getPluginManager());
-        Report report = new Report(1, server.getMinecraftVersion(), server.getMaxPlayers(),
-                runtime.maxMemory(), ManagementFactory.getRuntimeMXBean().getUptime() / 1000,
-                restartReady(), waiting, Math.max(0, remaining), List.copyOf(history), profile);
-        writing.set(true);
-        server.getScheduler().runTaskAsynchronously(this, () -> publish(report));
+        double[] tps = server.getTPS();
+        double mspt = server.getAverageTickTime();
+        var profile = profiler.observe(autoProfile && (tps[0] < 18 || mspt >= 50), server.getPluginManager());
+        snapshot = new Snapshot(server.getMinecraftVersion(), server.getMaxPlayers(), tps, mspt,
+                server.spigot().getSpigotConfig().getString("settings.restart-script", ""),
+                waiting, Math.max(0, remaining), profile);
+    }
+
+    private void sample() {
+        try {
+            Snapshot state = snapshot;
+            Audience players = audience;
+            long seq = metrics.sequence();
+            if (state == null || players == null || seq == lastSequence) return;
+            long wall = System.currentTimeMillis();
+            boolean connected = live.ready(wall);
+            boolean historyDue = wall - lastHistory >= 950;
+            if (!historyDue && (!connected || !live.watching())) return;
+            lastSequence = seq;
+            Runtime runtime = Runtime.getRuntime();
+            var point = new Point(wall, players.roster.size(), players.measured == 0 ? null : (double)players.pingSum / players.measured,
+                    Math.min(20, state.tps[0]), state.mspt, runtime.totalMemory() - runtime.freeMemory());
+            if (historyDue) {
+                lastHistory = wall;
+                history.addLast(point);
+                while (history.size() > 120) history.removeFirst();
+            }
+            var stats = metrics.snapshot(seq, wall, System.nanoTime(), state.tps[1], state.tps[2], players.measured, excludeLan);
+            long uptime = ManagementFactory.getRuntimeMXBean().getUptime() / 1000;
+            boolean ready = restartReady(state.script);
+            var context = plan == null ? null : plan.latest;
+            if (connected) {
+                live.send(gson.toJson(new Report(1, state.minecraft, state.capacity, runtime.maxMemory(), uptime,
+                        ready, state.pending, state.remaining, List.of(point), state.profile, stats, context, players.roster)), wall);
+            }
+            if (historyDue && (!connected || wall - lastFile >= 4900)) {
+                publish(new Report(1, state.minecraft, state.capacity, runtime.maxMemory(), uptime,
+                        ready, state.pending, state.remaining, List.copyOf(history), state.profile, stats, context, players.roster));
+                lastFile = wall;
+            }
+        } catch (RuntimeException error) {
+            if (!writeFailed) getLogger().log(Level.WARNING, "Could not update telemetry", error);
+            writeFailed = true;
+        }
     }
 
     private void publish(Report report) {
@@ -153,8 +259,6 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
         } catch (IOException | RuntimeException error) {
             if (!writeFailed) getLogger().log(Level.WARNING, "Could not publish dashboard health", error);
             writeFailed = true;
-        } finally {
-            writing.set(false);
         }
     }
 }

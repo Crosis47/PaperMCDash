@@ -13,6 +13,41 @@ import (
 	"github.com/Crosis47/PaperMCDash/internal/control"
 )
 
+func TestPlanHistory(t *testing.T) {
+	const now = 500000
+	for _, tc := range []struct {
+		stamp           int64
+		count           int
+		sample, average bool
+	}{{now - 60000, 58, true, true}, {now, 2, true, false}, {now - 180001, 58, false, false}, {now + 1, 58, false, false}} {
+		s := &planSample{Time: tc.stamp, planMetrics: planMetrics{Players: 10, Entities: 740, Chunks: 523, TPS: 17},
+			Average: &planAverage{Samples: tc.count, planMetrics: planMetrics{Players: 4, Entities: 300, Chunks: 240, TPS: 20}}}
+		data, err := json.Marshal(healthReport{Schema: 1, MaxHeap: 500, Plan: s, Samples: []healthPoint{{Time: now, TPS: 19}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := parseHealth(data)
+		if err != nil || (r.Plan != nil) != tc.sample || (r.Plan != nil && r.Plan.Average != nil) != tc.average {
+			t.Fatalf("%+v: %+v %v", tc, r.Plan, err)
+		}
+		if !tc.average {
+			continue
+		}
+		var h notificationHealth
+		var alert string
+		r.Live = true
+		for i := int64(0); i <= 15000; i += 5000 {
+			r.Samples = []healthPoint{{Time: now + i, TPS: 16, MSPT: 60}}
+			h.observe(r, func(kind, body string) { alert = body })
+		}
+		for _, want := range []string{"740 entities", "523 loaded chunks", "Prior hour avg (58 samples)", "20.00 TPS"} {
+			if !strings.Contains(alert, want) {
+				t.Fatalf("missing %q in %s", want, alert)
+			}
+		}
+	}
+}
+
 func TestCompanionProfile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "PaperMCDash"), 0700); err != nil {
@@ -66,7 +101,7 @@ func TestCompanionHealth(t *testing.T) {
 	read := func(code int) string {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		console.health(rec, httptest.NewRequest("GET", "/api/health", nil))
+		console.health(rec, httptest.NewRequest("GET", "/api/health", nil), false)
 		if rec.Code != code {
 			t.Fatalf("unexpected HTTP %d: %s", rec.Code, rec.Body)
 		}
