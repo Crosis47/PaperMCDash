@@ -180,6 +180,12 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
 		configs := map[string]any{}
+		if n.console != nil && n.console.logPath != "" {
+			if f, _ := openCrashLog(n.console.logPath); f != nil {
+				f.Close()
+				configs["crashLogAvailable"] = true
+			}
+		}
 		for _, channel := range []string{"discord", "discord_dm", "smtp", "telegram", "ntfy", "sms"} {
 			if !n.enabled(channel) {
 				continue
@@ -228,7 +234,7 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Enter an approved SMS number with country code.")
 			return
 		}
-		events := []string{"available", "review", "scan", "heartbeat", "tps", "mspt", "empty", "restart"}
+		events := []string{"available", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart"}
 		if admin {
 			events = append(events, "queue", "verified", "failed")
 		}

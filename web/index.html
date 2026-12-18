@@ -308,6 +308,7 @@
       <p class="directory">{{if .OIDC}}These settings belong to your account.{{else}}These settings are shared by everyone using this admin login.{{end}} Select events for each destination. Clear all events to pause delivery.</p>
     </div></div>
     <p class="notice" id="notify-loading" role="status">Loading your settings…</p>
+    <p class="notice" id="notify-crash-warning" hidden>Crash alerts are inactive because the dashboard can’t read latest.log. Check the log mount and PPU_CONSOLE_LOG. Companion disconnect alerts still work independently.</p>
     <div id="notify-grid" hidden>
       <form id="notify-discord" class="inventory" autocomplete="off" method="post">
         <div class="inventory-toolbar"><h2>Discord channel</h2><span class="badge"></span></div>

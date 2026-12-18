@@ -2232,6 +2232,7 @@ async function setupNotifications() {
       ['scan', 'Scan problems and recovery', 'Includes repository lookup failures.'],
     ]],
     ['Server activity', [
+      ['crash', 'Server crashes and recovery', 'Fatal server errors, watchdog timeouts and successful restarts after a crash. Requires latest.log.'],
       ['heartbeat', 'Companion disconnected or restored'],
       ['tps', 'Low TPS and recovery', 'One-minute TPS below 18 for three checks.'],
       ['mspt', 'High MSPT and recovery', 'Average tick time at or above 50 ms for three checks.'],
@@ -2330,6 +2331,7 @@ async function setupNotifications() {
     });
   }
   $('notify-loading').hidden = true;
+  $('notify-crash-warning').hidden = !!settings.crashLogAvailable;
   $('notify-grid').hidden = false;
 }
 

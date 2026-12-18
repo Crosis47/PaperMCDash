@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Opt into server crash and recovery notifications for each destination. The dashboard checks Paper's live log for fatal errors and watchdog timeouts and includes recent companion readings when available.
+
 ## [0.2.0-beta.21] - 2026-12-18
 
 ### Added

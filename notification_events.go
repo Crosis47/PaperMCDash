@@ -221,20 +221,42 @@ func (n *notifier) monitorHealth(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	var health notificationHealth
+	var crashes crashMonitor
+	defer crashes.close()
 	for {
+		n.checkHealth(ctx, &health, &crashes)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			var active bool
-			if err := n.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_settings WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND (channel!='discord_dm' OR ?) AND
-				(events LIKE '%,heartbeat,%' OR events LIKE '%,tps,%' OR events LIKE '%,mspt,%' OR events LIKE '%,empty,%' OR events LIKE '%,restart,%'))`, n.scope, n.smtp != nil, n.sms != nil, n.enabled("discord_dm")).Scan(&active); err != nil || !active {
-				health = notificationHealth{}
-				continue
-			}
-			report, _ := n.console.currentHealth()
-			health.observe(report, func(kind, msg string) { n.emit(ctx, kind, rand.Text(), msg) })
 		}
+	}
+}
+
+func (n *notifier) checkHealth(ctx context.Context, health *notificationHealth, crashes *crashMonitor) {
+	var active, watchCrashes bool
+	if err := n.store.db.QueryRowContext(ctx, `SELECT
+				count(*) FILTER (WHERE events LIKE '%,heartbeat,%' OR events LIKE '%,tps,%' OR events LIKE '%,mspt,%' OR events LIKE '%,empty,%' OR events LIKE '%,restart,%') > 0,
+				count(*) FILTER (WHERE events LIKE '%,crash,%') > 0
+				FROM notification_settings WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND (channel!='discord_dm' OR ?)`, n.scope, n.smtp != nil, n.sms != nil, n.enabled("discord_dm")).Scan(&active, &watchCrashes); err != nil {
+		return
+	}
+	if !watchCrashes {
+		crashes.close()
+		*crashes = crashMonitor{}
+	}
+	if !active {
+		*health = notificationHealth{}
+	}
+	if !active && !watchCrashes {
+		return
+	}
+	report, _ := n.console.currentHealth()
+	if watchCrashes {
+		crashes.poll(n.console.logPath, report, func(msg string) { n.emit(ctx, "crash", rand.Text(), msg) })
+	}
+	if active {
+		health.observe(report, func(kind, msg string) { n.emit(ctx, kind, rand.Text(), msg) })
 	}
 }
 
