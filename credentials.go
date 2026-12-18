@@ -41,7 +41,7 @@ var credentialProviders = []credentialProvider{
 	{
 		id: "github", name: "GitHub", kind: "Access token", environment: "PPU_GITHUB_TOKEN", base: githubAPI, header: "Authorization", prefix: "Bearer ",
 		creationURL:       "https://github.com/settings/tokens",
-		withoutCredential: "Check releases on linked public repositories and match JAR digests when GitHub provides them.",
+		withoutCredential: "Find public repositories from plugin metadata, check releases and match JAR digests when GitHub provides them.",
 		withCredential:    "Raise the standard REST limit from 60 to 5,000 requests per hour and check linked private repositories the token can read.",
 	},
 	{

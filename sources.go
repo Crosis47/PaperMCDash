@@ -180,9 +180,15 @@ func requestProvider(ctx context.Context, client *http.Client, method, endpoint 
 	if response.StatusCode != http.StatusOK {
 		status := providerStatus(response.StatusCode)
 		github := strings.HasPrefix(endpoint, githubAPI+"/")
-		if status == http.StatusTooManyRequests || github && status == http.StatusForbidden &&
-			(response.Header.Get("X-RateLimit-Remaining") == "0" || response.Header.Get("Retry-After") != "") {
+		gitlab := strings.HasPrefix(endpoint, gitLabAPI+"/")
+		if status == http.StatusTooManyRequests || status == http.StatusForbidden &&
+			((github || gitlab) && response.Header.Get("Retry-After") != "" ||
+				github && response.Header.Get("X-RateLimit-Remaining") == "0" ||
+				gitlab && response.Header.Get("RateLimit-Remaining") == "0") {
 			return providerRateLimit{status: status, retryAt: rateLimitRetryAt(endpoint, response.Header, time.Now())}
+		}
+		if gitlab && status == http.StatusForbidden {
+			return gitLabForbiddenResponse(request, response)
 		}
 		return status
 	}

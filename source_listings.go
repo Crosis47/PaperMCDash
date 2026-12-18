@@ -61,18 +61,33 @@ func markTracked(listings []SourceListing, tracked *Source, modrinthIDs map[stri
 	}
 }
 
-func (c *sourceCatalog) checkPlugin(ctx context.Context, plugin *Plugin, minecraft string) {
-	if plugin.Key == "" || plugin.Duplicate || (plugin.Choice != nil && plugin.Choice.Provider == "Local") {
-		plugin.Sources = sourceListings(*plugin, nil, nil)
-		return
+type pluginDiscovery struct {
+	mirror      *Match
+	modrinthIDs map[string]string
+}
+
+func canDiscover(plugin *Plugin) bool {
+	return plugin.Key != "" && !plugin.Duplicate && (plugin.Choice == nil || plugin.Choice.Provider != "Local")
+}
+
+func (c *sourceCatalog) discoverPlugin(ctx context.Context, plugin *Plugin) pluginDiscovery {
+	if !canDiscover(plugin) {
+		return pluginDiscovery{}
 	}
 	mirror := plugin.Match
 	if mirror == nil || plugin.Choice == nil || plugin.Choice.Provider == "GeyserMC" {
 		c.identifyGeyser(ctx, plugin)
 	}
 	c.discover(ctx, plugin, mirror)
-	modrinthIDs := c.modrinthLinks(ctx, plugin, mirror)
-	plugin.Sources = sourceListings(*plugin, mirror, modrinthIDs)
+	return pluginDiscovery{mirror, c.modrinthLinks(ctx, plugin, mirror)}
+}
+
+func (c *sourceCatalog) checkPlugin(ctx context.Context, plugin *Plugin, discovery pluginDiscovery, minecraft string) {
+	modrinthIDs := discovery.modrinthIDs
+	plugin.Sources = sourceListings(*plugin, discovery.mirror, modrinthIDs)
+	if !canDiscover(plugin) {
+		return
+	}
 	for i := range plugin.Sources {
 		listing := &plugin.Sources[i]
 		c.checkRelease(ctx, *plugin, listing, minecraft)

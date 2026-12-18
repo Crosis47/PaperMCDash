@@ -28,17 +28,19 @@ const (
 )
 
 type sourceCatalog struct {
-	client            *http.Client
-	publicClient      *http.Client
-	directJars        map[string]cacheEntry[directJar]
-	credentials       credentialValues
-	hangarSession     cacheEntry[string]
-	mu                sync.Mutex
-	responses         map[string]cacheEntry[json.RawMessage]
-	jenkinsHashes     map[string]cacheEntry[string]
-	unavailable       map[string]error
-	transientFailures map[string]int
-	failed            map[lookupIssue]lookupIssue
+	client                *http.Client
+	publicClient          *http.Client
+	directJars            map[string]cacheEntry[directJar]
+	credentials           credentialValues
+	hangarSession         cacheEntry[string]
+	mu                    sync.Mutex
+	gitLabSearch          sync.Mutex
+	anonymousGitLabSearch bool
+	responses             map[string]cacheEntry[json.RawMessage]
+	jenkinsHashes         map[string]cacheEntry[string]
+	unavailable           map[string]error
+	transientFailures     map[string]int
+	failed                map[lookupIssue]lookupIssue
 }
 
 func newSourceCatalog() *sourceCatalog {
@@ -86,6 +88,7 @@ func (c *sourceCatalog) authenticateHangar(ctx context.Context) error {
 }
 
 func (c *sourceCatalog) beginScan() {
+	c.anonymousGitLabSearch = false
 	c.unavailable = make(map[string]error)
 	c.transientFailures = make(map[string]int)
 	c.failed = make(map[lookupIssue]lookupIssue)
@@ -101,9 +104,28 @@ func (c *sourceCatalog) beginScan() {
 
 func (c *sourceCatalog) get(ctx context.Context, provider, base, path string, result any) error {
 	endpoint := base + path
+	requestPath, query, _ := strings.Cut(path, "?")
+	bucket := base
+	if base == githubAPI && requestPath == "/search/repositories" {
+		// GitHub search has a separate, smaller allowance than release checks.
+		bucket += requestPath
+	}
+	search := base == gitLabAPI && requestPath == "/projects" && strings.Contains("&"+query+"&", "&visibility=public&")
+	if search {
+		// Avoid sending a burst of denied searches before we know which
+		// credentials work. Release checks do not share this lock.
+		c.gitLabSearch.Lock()
+		defer c.gitLabSearch.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	c.mu.Lock()
 	cached, known := c.responses[endpoint]
-	unavailable := c.unavailable[base]
+	unavailable := c.unavailable[bucket]
+	if base == gitLabAPI && unavailable == nil {
+		unavailable = c.unavailable[base+requestPath]
+	}
 	c.mu.Unlock()
 	if known {
 		return json.Unmarshal(cached.value, result)
@@ -112,6 +134,9 @@ func (c *sourceCatalog) get(ctx context.Context, provider, base, path string, re
 		return unavailable
 	}
 	auth := c.credentials.authorization(base)
+	if search && c.anonymousGitLabSearch {
+		auth = providerAuthorization{}
+	}
 	if base == hangarAPI && c.hangarSession.value != "" {
 		auth = providerAuthorization{hangarAPI, "Authorization", "HangarAuth " + c.hangarSession.value}
 	}
@@ -139,7 +164,13 @@ func (c *sourceCatalog) get(ctx context.Context, provider, base, path string, re
 	default:
 		err = requestProvider(ctx, client, http.MethodGet, endpoint, auth, nil, &raw)
 	}
-	requestPath, _, _ := strings.Cut(path, "?")
+	var denied gitLabForbidden
+	if search && errors.As(err, &denied) && denied.search && denied.authenticated && !denied.challenge && !denied.html {
+		// Only the public discovery endpoint can fall back. Never send a
+		// private project path anonymously after a rejected access token.
+		c.anonymousGitLabSearch = true
+		err = requestProvider(ctx, client, http.MethodGet, endpoint, providerAuthorization{}, nil, &raw)
+	}
 	repositoryRelease := (base == githubAPI || base == gitLabAPI || base == codebergAPI) && strings.HasSuffix(requestPath, "/releases")
 	if !repositoryRelease && errors.Is(err, providerStatus(http.StatusNotFound)) {
 		raw, err = json.RawMessage("null"), nil
@@ -152,17 +183,19 @@ func (c *sourceCatalog) get(ctx context.Context, provider, base, path string, re
 	if err != nil {
 		c.reportFailure(provider, err)
 		switch {
+		case errors.As(err, &denied) && !denied.challenge && !denied.html:
+			c.unavailable[base+requestPath] = err
 		case errors.Is(err, providerStatus(http.StatusForbidden)), errors.Is(err, providerStatus(http.StatusUnauthorized)), errors.Is(err, providerStatus(http.StatusTooManyRequests)):
-			c.unavailable[base] = err
+			c.unavailable[bucket] = err
 		case isProviderUnavailable(err):
-			c.transientFailures[base]++
-			if c.transientFailures[base] >= 2 {
-				c.unavailable[base] = err
+			c.transientFailures[bucket]++
+			if c.transientFailures[bucket] >= 2 {
+				c.unavailable[bucket] = err
 			}
 		}
 		return err
 	}
-	delete(c.transientFailures, base)
+	delete(c.transientFailures, bucket)
 	c.responses[endpoint] = cacheEntry[json.RawMessage]{value: raw, expires: time.Now().Add(providerCacheTTL)}
 	return nil
 }
@@ -202,16 +235,23 @@ func (c *sourceCatalog) check(ctx context.Context, plugins []Plugin, minecraft s
 			c.reportFailure("Hangar", err)
 		}
 	}
-	var workers sync.WaitGroup
-	const concurrency = 8
-	for worker := range min(concurrency, len(plugins)) {
-		workers.Go(func() {
-			for i := worker; i < len(plugins); i += concurrency {
-				c.checkPlugin(ctx, &plugins[i], minecraft)
-			}
-		})
+	parallel := func(work func(int)) {
+		var workers sync.WaitGroup
+		const concurrency = 8
+		for worker := range min(concurrency, len(plugins)) {
+			workers.Go(func() {
+				for i := worker; i < len(plugins); i += concurrency {
+					work(i)
+				}
+			})
+		}
+		workers.Wait()
 	}
-	workers.Wait()
+	// Resolve explicit links (including Modrinth source links) before guessing.
+	discovered := make([]pluginDiscovery, len(plugins))
+	parallel(func(i int) { discovered[i] = c.discoverPlugin(ctx, &plugins[i]) })
+	c.discoverGitHub(ctx, plugins)
+	parallel(func(i int) { c.checkPlugin(ctx, &plugins[i], discovered[i], minecraft) })
 	failed := make([]lookupIssue, 0, len(c.failed))
 	for _, issue := range c.failed {
 		failed = append(failed, issue)

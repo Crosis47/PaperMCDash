@@ -1808,7 +1808,8 @@ function renderRepositories() {
     const access = { environment: 'Environment', saved: 'Saved credential' }[repo.state] || (repo.kind ? 'No credential' : 'Public');
     row.insertCell().append(element('span', access, 'badge' + (repo.state === 'saved' || repo.state === 'environment' ? ' good' : '')));
     row.insertCell().textContent = repo.plugins.length;
-    row.insertCell().append(element('span', repo.issue?.reason || (repo.plugins.length ? 'Tracked' : '—'), repo.issue ? 'badge review' : ''));
+    const status = repo.issues.length > 1 ? `${repo.issues.length} lookup issues` : repo.issues[0]?.reason;
+    row.insertCell().append(element('span', status || (repo.plugins.length ? 'Tracked' : '—'), status ? 'badge review' : ''));
     return row;
   }));
 }
@@ -1823,7 +1824,7 @@ function openRepository(repo) {
   const list = element('ul');
   for (const name of repo.plugins) list.append(element('li', name));
   info.append(repo.plugins.length ? list : element('p', 'No plugins track this provider.', 'directory'));
-  if (repo.issue) info.append(lookupMessage({...repo.issue, credential: null}));
+  for (const issue of repo.issues) info.append(lookupMessage({...issue, credential: null}));
   $('credential-list').replaceChildren(repo.kind ? credentialRow(repo) : element('p', 'This provider does not require a saved credential.'));
   renderRepositories();
   openPane($('credential-settings'));
@@ -1857,7 +1858,7 @@ async function setupRepositories() {
       }
     }
     repositories = [...byID.values()].sort((a,b) => a.name.localeCompare(b.name));
-    for (const repo of repositories) repo.issue = inventory.lookupIssues?.find(issue => key(issue.provider) === repo.id);
+    for (const repo of repositories) repo.issues = (inventory.lookupIssues || []).filter(issue => key(issue.provider) === repo.id);
     showMessage('credential-loading', '');
     renderRepositories();
     const selected = byID.get(new URLSearchParams(location.search).get('provider'));
@@ -2251,7 +2252,7 @@ async function setupNotifications() {
     $('notify-loading').textContent = error.message;
     return;
   }
-  for (const channel of ['discord', 'smtp', 'telegram', 'ntfy', 'sms']) {
+  for (const channel of ['discord', 'discord_dm', 'smtp', 'telegram', 'ntfy', 'sms']) {
     const form = $('notify-' + channel);
     if (!form || !settings[channel]) continue;
     const fields = form.elements;

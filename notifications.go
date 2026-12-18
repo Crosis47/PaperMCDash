@@ -32,6 +32,7 @@ type notificationConfig struct {
 }
 
 type notifier struct {
+	discordToken           string
 	sms                    *smsGateway
 	smtp                   *notificationConfig
 	console                *paperConsole
@@ -70,13 +71,16 @@ func newNotifier(app *dashboard, basic bool) *notifier {
 	}
 	return &notifier{store: app.credentials, auth: app.oidc, basic: basic, directory: app.state.Directory, console: app.console,
 		scope: fmt.Sprintf("%x", sha256.Sum256([]byte(realm+"\x00"+app.state.Directory))), name: app.branding.displayName(),
-		smtp: smtpFromEnv(), sms: smsFromEnv(), send: sendNotification, lastTest: make(map[string]time.Time)}
+		discordToken: strings.TrimSpace(os.Getenv("PPU_DISCORD_BOT_TOKEN")),
+		smtp:         smtpFromEnv(), sms: smsFromEnv(), send: sendNotification, lastTest: make(map[string]time.Time)}
 }
 
 func (n *notifier) enabled(channel string) bool {
 	switch channel {
 	case "discord", "telegram", "ntfy":
 		return true
+	case "discord_dm":
+		return n.discordToken != ""
 	case "smtp":
 		return n.smtp != nil
 	case "sms":
@@ -176,7 +180,7 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
 		configs := map[string]any{}
-		for _, channel := range []string{"discord", "smtp", "telegram", "ntfy", "sms"} {
+		for _, channel := range []string{"discord", "discord_dm", "smtp", "telegram", "ntfy", "sms"} {
 			if !n.enabled(channel) {
 				continue
 			}
@@ -252,6 +256,10 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := n.deliver(ctx, c, "Test notification. Your connection is working."); err != nil {
+			if c.Channel == "discord_dm" {
+				writeError(w, 502, "Discord DM failed. Check your user ID and DM privacy settings, and make sure the bot is in a shared server with a valid token.")
+				return
+			}
 			writeError(w, 502, "Delivery failed. Check the destination, credentials and TLS settings.")
 			return
 		}
@@ -263,6 +271,12 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *notifier) deliver(ctx context.Context, c notificationConfig, body string) error {
+	if c.Channel == "discord_dm" {
+		if !n.enabled(c.Channel) {
+			return errors.New("Discord bot disabled")
+		}
+		c.Password = n.discordToken
+	}
 	if c.Channel == "sms" {
 		if n.sms == nil || !n.sms.allowed[c.To] {
 			return errors.New("SMS destination unavailable")

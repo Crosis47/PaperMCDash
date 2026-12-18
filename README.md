@@ -133,7 +133,14 @@ Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To mi
 
 Open **Notifications** in the sidebar. Each dashboard OIDC account has its own settings for this server. Basic authentication uses one shared admin profile. Without authentication, only a local loopback connection can manage a separate local profile. No destinations are enabled by default.
 
-For **Discord**, paste a webhook URL, choose events and select **Save changes**. Leave the masked webhook blank to keep it. **Send test** tests the current fields without saving. **Remove** deletes the destination and pending messages.
+For a **Discord channel**, paste a webhook URL, choose events and select **Save changes**. Leave the masked webhook blank to keep it. **Send test** tests the current fields without saving. **Remove** deletes the destination and pending messages.
+
+**Discord direct messages** has its own event selection. For example, send update announcements to a channel and receive low TPS, high MSPT and startup failures privately.
+
+1. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and install it in a server you share with recipients. The dashboard uses Discord's HTTP API and needs no privileged gateway intents.
+2. Set `PPU_DISCORD_BOT_TOKEN` to the raw bot token in the dashboard container environment and recreate the container. The example Compose file passes this variable through from `.env`. Keep the token secret. Removing it hides the DM option and pauses delivery.
+3. In Discord, enable **User Settings → Advanced → Developer Mode**. Right-click your profile and choose **Copy User ID**. Allow DMs from members of the shared server.
+4. In **Notifications → Discord direct messages**, paste your own user ID, select events, choose **Send test** and then **Save changes**. The dashboard trusts signed-in users to enter their own IDs. It does not verify Discord account ownership.
 
 For **Telegram**, create a bot with [@BotFather](https://t.me/BotFather). Start a conversation with it or add it to a group. Enter its bot token and the numeric chat ID, including the minus sign for a group. Use a dedicated bot that can send messages to that chat. See the [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).
 
@@ -434,6 +441,10 @@ Open **Repositories** and select a provider to enter, replace, or remove a crede
 
 GitHub tokens can raise the API rate limit. A CurseForge key enables its current API, including Minecraft Mods lookups. SpigotMC via Spiget, BukkitDev via ServerMods, and GeyserMC use public endpoints. Lookups that support anonymous access can run without credentials.
 
+When a plugin has no GitHub link, the dashboard searches GitHub for public repositories in batches. It compares repository owners locally against the JAR's authors, manifest vendor, GitHub profile, main class package and matching Maven coordinates. Without owner evidence, a suggestion requires a unique name match among the returned Java, Kotlin or Scala projects and a Minecraft-related description or topic. Review **Author unverified** suggestions before choosing a source. Search limits are separate from GitHub release checks.
+
+GitLab project search runs during source discovery even when no plugin tracks GitLab. If an authenticated public search receives an ordinary HTTP 403, the dashboard retries that search anonymously and uses anonymous discovery for the rest of the scan. Project release checks keep using the configured token. A project-specific denial affects only that project. Rate limits, browser challenges and HTML denial pages stop further GitLab requests for the scan. Check **Repositories → GitLab.com** for the specific issues.
+
 The dashboard reports where each credential is configured and never returns its value. Saved values are encrypted in SQLite using `provider-credentials.key` in the state directory. Keep both files private and include both when moving that directory. For remote access, serve the dashboard over HTTPS and use dashboard OIDC or `PPU_PASSWORD`. Docker setups where requests reach the app from a bridge address also require dashboard authentication for the settings screen.
 
 ## Read the results
@@ -500,7 +511,7 @@ When a rate-limited response includes a retry time, the Sources page and source 
 | GitLab.com and Codeberg.org | Recognizes repository links and suggests public repositories when the repository name and owner match the plugin name and author. Previews releases with JAR assets from confirmed repositories. |
 | GeyserMC | Checks the Spigot SHA-256 for Floodgate and Geyser builds and previews the published build. |
 | Hangar | Searches Paper projects, previews stable Paper releases, and checks SHA-256 when Hangar publishes a checksum. |
-| GitHub | Follows supported project links, previews releases with attached JARs, and checks SHA-256 when GitHub reports an asset digest. |
+| GitHub | Follows project links or searches public repositories by plugin name and JAR manifest title. Previews releases with attached JARs and checks SHA-256 when GitHub reports an asset digest. |
 | Voxel.shop (Polymart) | Searches Paper-family listings and previews release history without an API key. Downloads use the publisher's listing. |
 | Guizhan Resources | Finds Paper-family plugins, checks Minecraft compatibility and published SHA-256 or SHA-512 hashes, and links to hosted JARs. |
 | LuckPerms | Reads the official version and links to the matching Bukkit download. |

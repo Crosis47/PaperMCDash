@@ -180,6 +180,8 @@ func TestConfirmedBuildAndPublisherSources(t *testing.T) {
 
 func TestCatalogSearchKeepsNameMatchesAsSuggestions(t *testing.T) {
 	catalog := fakeCatalog(t, "test-key", map[string]string{
+		"api.github.com/search/repositories":                          `{"items":[{"full_name":"Publisher/Example"}]}`,
+		"api.github.com/repos/Publisher/Example/releases":             `[]`,
 		"api.modrinth.com/v2/search":                                  `{"hits":[]}`,
 		"hangar.papermc.io/api/v1/projects":                           `{"result":[]}`,
 		"api.spiget.org/v2/search/resources/Example":                  `[{"id":24,"name":"Example Addon"},{"id":25,"name":"Example"}]`,
@@ -198,10 +200,10 @@ func TestCatalogSearchKeepsNameMatchesAsSuggestions(t *testing.T) {
 		t.Fatalf("failed providers: %v", failed)
 	}
 	plugin := plugins[0]
-	if plugin.Choice != nil || plugin.Match != nil || plugin.Release != nil || len(plugin.Suggestions) != 5 || len(plugin.Sources) != 5 {
+	if plugin.Choice != nil || plugin.Match != nil || plugin.Release != nil || len(plugin.Suggestions) != 6 || len(plugin.Sources) != 6 {
 		t.Fatalf("unexpected source evidence: %+v", plugin)
 	}
-	for _, provider := range []string{"SpigotMC", "BukkitDev", "CurseForge", "GitLab", "Codeberg"} {
+	for _, provider := range []string{"SpigotMC", "BukkitDev", "CurseForge", "GitLab", "Codeberg", "GitHub"} {
 		if !slices.ContainsFunc(plugin.Suggestions, func(source Source) bool { return source.Provider == provider && source.Evidence != "" }) {
 			t.Errorf("missing %s evidence", provider)
 		}
@@ -491,6 +493,8 @@ func fakeCatalog(t *testing.T, key string, fixtures map[string]string) *sourceCa
 		body, found := fixtures[r.URL.Host+r.URL.Path]
 		if !found {
 			switch r.URL.Host + r.URL.Path {
+			case "api.github.com/search/repositories":
+				body, found = `{"items":[]}`, true
 			case "api.voxel.shop/v1/search":
 				body, found = `{"response":{"success":true,"result":[]}}`, true
 			case "resources.guizhanss.com/api/v1/projects":

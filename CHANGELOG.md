@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Send personal alerts by Discord bot DM with a separate event selection from channel webhooks. Set `PPU_DISCORD_BOT_TOKEN` in the dashboard environment to enable it.
+- Discover public GitHub repositories from plugin names and JAR metadata. Plugin details explain which owner information matched and flag suggestions with unverified authors.
+
+### Fixed
+
+- GitLab access denials during public plugin discovery no longer block unrelated project release checks. Public searches can retry without a rejected token. Repositories shows all lookup issues and distinguishes access denials, rate limits and browser challenges.
+
 ## [0.2.0-beta.20] - 2026-12-18
 
 ### Added

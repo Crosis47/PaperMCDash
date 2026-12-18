@@ -32,6 +32,38 @@ type providerRateLimit struct {
 	retryAt int64 // Unix seconds. Zero means the response supplied no usable time.
 }
 
+// Keep only known signals. GitLab and intermediary error pages can include
+// account details, private project names and request parameters.
+type gitLabForbidden struct {
+	search, authenticated, challenge, html, scope bool
+}
+
+func (e gitLabForbidden) Error() string {
+	if e.search {
+		return "GitLab public project search returned HTTP 403"
+	}
+	return "GitLab project release lookup returned HTTP 403"
+}
+
+func (e gitLabForbidden) Unwrap() error { return providerStatus(http.StatusForbidden) }
+
+func gitLabForbiddenResponse(req *http.Request, res *http.Response) gitLabForbidden {
+	e := gitLabForbidden{
+		search:        req.URL.Path == "/api/v4/projects" && req.URL.Query().Get("visibility") == "public",
+		authenticated: req.Header.Get("PRIVATE-TOKEN") != "",
+		challenge:     strings.EqualFold(res.Header.Get("Cf-Mitigated"), "challenge"),
+		html:          strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/html"),
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if !e.html && !e.challenge {
+		_ = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&body)
+		e.scope = body.Error == "insufficient_scope" || strings.Contains(res.Header.Get("WWW-Authenticate"), "insufficient_scope")
+	}
+	return e
+}
+
 func (e providerRateLimit) Error() string { return e.status.Error() + " (rate limited)" }
 func (e providerRateLimit) Unwrap() error { return e.status }
 
@@ -78,6 +110,7 @@ func describeLookupIssue(provider string, err error, credentials credentialValue
 	kind := strings.ToLower(credential.kind)
 	var status providerStatus
 	var rateLimit providerRateLimit
+	var denied gitLabForbidden
 	var transport net.Error
 	var syntax *json.SyntaxError
 	var shape *json.UnmarshalTypeError
@@ -105,6 +138,27 @@ func describeLookupIssue(provider string, err error, credentials credentialValue
 			issue.Guidance = "A credential was already in use. Retry after the provider’s limit resets."
 		} else {
 			issue.Guidance = "Retry after the provider’s limit resets. The response does not indicate that adding a credential would help."
+		}
+	case errors.As(err, &denied):
+		issue.Reason = "GitLab denied a project release check."
+		issue.Guidance = "Check project access and whether releases are enabled. This can also affect suggested sources."
+		if denied.search {
+			issue.Reason = "GitLab denied public project search."
+			issue.Guidance = "Discovery checks for suggestions even when no plugins track GitLab. Linked projects are checked separately."
+		}
+		switch {
+		case denied.challenge:
+			issue.Guidance = "GitLab returned a browser challenge. Check the dashboard server’s outbound network and proxy."
+		case denied.html:
+			issue.Guidance = "The API returned an HTML denial page. Check the server’s outbound network and proxy before replacing credentials."
+		case denied.scope:
+			issue.Guidance = "GitLab reported insufficient token scope. Check that the access token has read_api access."
+			issue.Credential = "gitlab"
+		case denied.authenticated:
+			issue.Guidance += " Check that the configured token has read_api access."
+			issue.Credential = "gitlab"
+		case configured && denied.search:
+			issue.Guidance += " The anonymous search was also denied."
 		}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		issue.Reason = "The provider denied access."

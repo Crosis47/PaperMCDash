@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -22,6 +23,11 @@ import (
 
 var discordHook = regexp.MustCompile("^https://(?:canary\\.|ptb\\.)?discord\\.com/api/(?:v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+$")
 var mailHost = regexp.MustCompile("^[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+$")
+
+func validDiscordID(id string) bool {
+	_, err := strconv.ParseUint(id, 10, 64)
+	return err == nil && len(id) >= 17 && id[0] != '0'
+}
 
 func (c notificationConfig) validate() error {
 	switch c.Channel {
@@ -39,6 +45,10 @@ func (c notificationConfig) validate() error {
 		}
 	case "smtp":
 		return validateAddress(c.To)
+	case "discord_dm":
+		if !validDiscordID(c.To) {
+			return errors.New("Enter your numeric Discord user ID.")
+		}
 	case "discord":
 		if !discordHook.MatchString(c.Webhook) || len(c.Webhook) > 512 {
 			return errors.New("Enter a Discord webhook URL from discord.com.")
@@ -80,6 +90,9 @@ func sendNotification(ctx context.Context, c notificationConfig, body string) er
 	if c.Channel != "smtp" {
 		client := newPublicSourceClient()
 		defer client.CloseIdleConnections()
+		if c.Channel == "discord_dm" {
+			return sendDiscordDM(ctx, client, c.Password, c.To, body)
+		}
 		if c.Channel != "discord" {
 			return sendMobile(ctx, client, c, body)
 		}
@@ -109,20 +122,55 @@ func sendNotification(ctx context.Context, c notificationConfig, body string) er
 }
 
 func sendDiscord(ctx context.Context, client *http.Client, hook, body string) error {
-	payload, _ := json.Marshal(map[string]any{"content": body, "allowed_mentions": map[string]any{"parse": []string{}}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook+"?wait=true", bytes.NewReader(payload))
+	return discordPost(ctx, client, hook+"?wait=true", "", discordMessage(body), nil)
+}
+
+func discordMessage(body string) map[string]any {
+	return map[string]any{"content": body, "allowed_mentions": map[string]any{"parse": []string{}}}
+}
+
+func sendDiscordDM(ctx context.Context, client *http.Client, token, recipient, body string) error {
+	const api = "https://discord.com/api/v10"
+	if token == "" || !validDiscordID(recipient) {
+		return errors.New("missing Discord bot token or invalid recipient")
+	}
+	var channel struct {
+		ID string `json:"id"`
+	}
+	if err := discordPost(ctx, client, api+"/users/@me/channels", token, map[string]string{"recipient_id": recipient}, &channel); err != nil {
+		return err
+	}
+	if !validDiscordID(channel.ID) {
+		return errors.New("invalid Discord DM channel")
+	}
+	return discordPost(ctx, client, api+"/channels/"+channel.ID+"/messages", token, discordMessage(body), nil)
+}
+
+func discordPost(ctx context.Context, client *http.Client, endpoint, token string, data, result any) error {
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	if token != "" {
+		req.Header.Set("Authorization", "Bot "+token)
+	}
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirect.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		return errors.New("Discord rejected notification")
+	}
+	if result != nil {
+		return json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(result)
 	}
 	return nil
 }

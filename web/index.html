@@ -310,12 +310,21 @@
     <p class="notice" id="notify-loading" role="status">Loading your settings…</p>
     <div id="notify-grid" hidden>
       <form id="notify-discord" class="inventory" autocomplete="off" method="post">
-        <div class="inventory-toolbar"><h2>Discord</h2><span class="badge"></span></div>
+        <div class="inventory-toolbar"><h2>Discord channel</h2><span class="badge"></span></div>
         <div class="notify-fields">
           <label>Webhook URL<input name="webhook" type="password" autocomplete="new-password" placeholder="https://discord.com/api/webhooks/…" required></label>
           <small>Copy the webhook URL from the channel’s integration settings. Alerts won’t ping users or roles.</small>
         </div>
       </form>
+      {{if .DiscordDMEnabled}}
+      <form id="notify-discord_dm" class="inventory" autocomplete="off" method="post">
+        <div class="inventory-toolbar"><h2>Discord direct messages</h2><span class="badge"></span></div>
+        <div class="notify-fields">
+          <label>Your Discord user ID<input name="to" inputmode="numeric" pattern="[1-9][0-9]{16,19}" maxlength="20" required placeholder="Numeric user ID"></label>
+          <small>Enable Developer Mode in Discord’s Advanced settings, then right-click your profile and choose Copy User ID. Allow direct messages in a server you share with the bot.</small>
+        </div>
+      </form>
+      {{end}}
       {{if .SMTPEnabled}}
       <form id="notify-smtp" class="inventory" autocomplete="off" method="post">
         <div class="inventory-toolbar"><h2>Email via SMTP</h2><span class="badge"></span></div>
