@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.19] - 2026-12-18
+
 ### Added
 
 - **View players** in Server health opens a live, searchable list of names, individual pings and average-ping exclusions. Requires the updated companion.
@@ -205,7 +207,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.18...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.19...HEAD
+[0.2.0-beta.19]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.18...v0.2.0-beta.19
 [0.2.0-beta.18]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.17...v0.2.0-beta.18
 [0.2.0-beta.17]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.16...v0.2.0-beta.17
 [0.2.0-beta.16]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.15...v0.2.0-beta.16
