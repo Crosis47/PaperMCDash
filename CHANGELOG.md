@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.23] - 2026-12-18
+
 ### Fixed
 
 - Discord requests identify the dashboard to Discord. Failed bot DMs now show which step failed, the HTTP status and Discord error code when available, and troubleshooting guidance.
@@ -242,7 +244,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.22...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.23...HEAD
+[0.2.0-beta.23]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.22...v0.2.0-beta.23
 [0.2.0-beta.22]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.21...v0.2.0-beta.22
 [0.2.0-beta.21]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.20...v0.2.0-beta.21
 [0.2.0-beta.20]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.19...v0.2.0-beta.20
