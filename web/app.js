@@ -2312,6 +2312,160 @@ function setupDiscordLink(form, connected, resetDM) {
   refresh();
 }
 
+function databaseAdvice(rows) {
+  const panel = $('db-advice');
+  panel.replaceChildren();
+  function add(title, text) {
+    const item = element('div');
+    item.append(element('strong', title), text);
+    panel.append(item);
+  }
+  const latest = rows.at(-1);
+  if (!latest || Date.now() - latest.time > 45000) {
+    add('Waiting for current samples', 'No recent check is available. Check the dashboard logs if this continues.');
+  }
+  const good = rows.filter(r => r.Limit);
+  const windows = good.filter(r => r.Window);
+  const sum = key => windows.reduce((a, r) => a + r[key], 0);
+  if (latest && !latest.Limit) add(latest.State, latest.Issues?.join(' ') || 'Check database connectivity.');
+  const failed = sum('Failed');
+  if (failed) add(failed + ' failed connections', 'Check client credentials, permitted hosts and reconnect loops in the database log.');
+  const busy = good.filter(r => r.Connections >= r.Limit * 0.9);
+  if (busy.length >= 3) add('Connection pressure in ' + busy.length + ' checks', 'Compare the combined plugin pool sizes with max_connections. Check idle connections and available memory before raising the limit.');
+  const slow = sum('Slow');
+  if (slow) add(slow + ' slow queries', 'Review the slow query log for repeated statements. Inspect their execution plans and indexes before changing server settings.');
+  const deadlocks = sum('Deadlocks'), waits = sum('Waits');
+  if (deadlocks || waits >= 10) add(deadlocks + ' deadlocks · ' + waits + ' row lock waits', 'Inspect the InnoDB transaction report. Check for long transactions and inconsistent table access order.');
+  const high = good.filter(r => r.Latency >= 200);
+  if (high.length >= 3) add('Slow response in ' + high.length + ' checks', 'Compare latency peaks with running threads and slow queries. Check network latency and storage load if query activity stays low.');
+  const reads = sum('Reads'), requests = sum('Requests');
+  if (requests >= 10000 && reads / requests >= 0.01 && windows.filter(r => r.HasReads && r.Reads > 0).length >= 3) {
+    add((100 * reads / requests).toFixed(2) + '% physical reads per logical read', 'Check disk latency after the cache has warmed up. If reads stay high and the host has spare memory, review innodb_buffer_pool_size.');
+  }
+  if (!panel.childElementCount) {
+    if (windows.length < 3) add('Collecting a baseline', 'Recommendations begin as activity is recorded. Rate metrics need two successful checks.');
+    else add('No tuning issue detected in this range', 'High buffer pool occupancy alone is normal. These checks use instance metrics and cannot assess individual tables.');
+  }
+}
+
+function databaseChart(title, description, value, unit = '', minimum = 0) {
+  const section = element('section', '', 'inventory');
+  const canvas = element('canvas');
+  canvas.tabIndex = 0;
+  canvas.setAttribute('aria-label', title + '. Use left and right arrows to inspect samples.');
+  const output = element('output');
+  section.append(element('h2', title), element('p', description), canvas, output);
+  $('db-charts').append(section);
+  let points = [], start, end, selected = -1;
+  const clock = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+  const format = n => n == null ? 'Unavailable' : n.toLocaleString(undefined, {maximumFractionDigits:2}) + unit;
+  function draw() {
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    if (!width || start == null) return;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+    const style = getComputedStyle(section);
+    ctx.fillStyle = getComputedStyle(section.querySelector('p')).color;
+    ctx.font = '11px system-ui';
+    const data = points.filter(p => p.v != null);
+    const peak = data.reduce((n,p) => Math.max(n,p.v),0);
+    const max = Math.max(1,minimum,Math.ceil(peak));
+    const x = t => 46 + (width - 52) * (t - start) / (end - start);
+    const y = v => 12 + (height - 40) * (1 - v / max);
+    ctx.strokeStyle = style.getPropertyValue('--border');
+    for (const v of [0,max / 2,max]) {
+      ctx.beginPath(); ctx.moveTo(46,y(v)); ctx.lineTo(width-6,y(v)); ctx.stroke();
+      ctx.fillText(String(+v.toPrecision(4)),0,y(v)+4,42);
+    }
+    for (const [fraction, align] of [[0,'left'],[0.5,'center'],[1,'right']]) {
+      ctx.textAlign = align;
+      const t = start + fraction * (end - start);
+      ctx.fillText(clock.format(t), x(t), height-6);
+    }
+    ctx.beginPath();
+    ctx.strokeStyle = getComputedStyle(document.querySelector('#nav-database')).color;
+    ctx.lineWidth = 2;
+    let prev;
+    for (const p of data) {
+      if (prev && p.t - prev.t < 25000) ctx.lineTo(x(p.t),y(p.v));
+      else { ctx.moveTo(x(p.t),y(p.v)); ctx.lineTo(x(p.t)+1,y(p.v)); }
+      prev = p;
+    }
+    ctx.stroke();
+    const point = points[selected];
+    if (point) {
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fillRect(x(point.t),10,1,height-36);
+      if (point.v != null) {ctx.beginPath();ctx.arc(x(point.t),y(point.v),4,0,2*Math.PI);ctx.fill();}
+      output.textContent = new Date(point.t).toLocaleString() + ' · ' + format(point.v);
+    } else {
+      output.textContent = data.length ? 'Latest ' + format(points.at(-1).v) + ' · Peak ' + format(peak) : 'No readings in this range';
+    }
+  }
+  canvas.onpointermove = e => {
+    if (!points.length) return;
+    const time = start + (e.offsetX - 46) / (canvas.clientWidth - 52) * (end - start);
+    const i = points.findIndex(p => p.t >= time);
+    const nearest = i < 0 ? points.length-1 : i && time-points[i-1].t < points[i].t-time ? i-1 : i;
+    const next = Math.abs(points[nearest].t-time) < Math.max(15000,(end-start)*0.015) ? nearest : -1;
+    if (selected !== next) { selected = next; draw(); }
+  };
+  canvas.onkeydown = e => {
+    if (!points.length || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    selected = selected < 0 ? points.length-1 : Math.max(0,Math.min(points.length-1,selected+(e.key==='ArrowLeft'?-1:1)));
+    draw();
+  };
+  canvas.onpointerleave = canvas.onblur = () => {selected=-1; draw();};
+  new ResizeObserver(draw).observe(canvas);
+  return (rows, from, to) => {
+    start=from; end=to; selected=-1;
+    points=rows.map(r => ({t:r.time,v:r.Limit ? value(r) : null}));
+    draw();
+  };
+}
+
+function setupDatabase() {
+  const range = $('db-range'), caption = $('db-caption');
+  const charts = [
+    databaseChart('Response time','Status query round trip, including connection setup.',r=>r.Latency,' ms'),
+    databaseChart('Connections','Open connections as a share of max_connections.',r=>100*r.Connections/r.Limit,'%',100),
+    databaseChart('Query throughput','Client statements per second across all databases.',r=>r.Window ? r.QPS : null,'/s'),
+    databaseChart('Running threads','Threads executing commands, including this monitor.',r=>r.Running),
+    databaseChart('Slow queries','New queries over the server’s slow threshold per interval.',r=>r.Window ? r.Slow : null),
+    databaseChart('Failed connections','Unsuccessful connection attempts per interval.',r=>r.Window ? r.Failed : null),
+    databaseChart('Buffer pool usage','Percentage of InnoDB pages in use.',r=>r.HasBuffer ? r.BufferUsed : null,'%',100),
+    databaseChart('Physical reads','InnoDB physical reads per second.',r=>r.HasReads ? r.Reads/r.Window : null,'/s'),
+    databaseChart('Row lock waits','New InnoDB row lock waits per interval.',r=>r.HasLocks ? r.Waits : null),
+    databaseChart('Deadlocks','InnoDB deadlocks detected per interval.',r=>r.HasLocks ? r.Deadlocks : null),
+  ];
+  let history = [];
+  function render() {
+    const end = Date.now(), start = end - Number(range.value)*60000;
+    const rows = history.filter(r => r.time >= start && r.time <= end);
+    const failed = rows.filter(r => !r.Limit).length;
+    caption.textContent = rows.length + ' checks · ' + failed + ' failed · 15s interval · 24h retention';
+    databaseAdvice(rows);
+    for (const chart of charts) chart(rows,start,end);
+  }
+  range.onchange = render;
+  async function poll() {
+    try {
+      const rows = await request('/api/mariadb/history?since=' + (history.at(-1)?.time || 0), {signal:AbortSignal.timeout(10000)});
+      history = history.filter(r => r.time > Date.now()-86400000);
+      for (const r of rows) history.push({...r,time:Date.parse(r.Checked)});
+      render();
+    } catch {
+      caption.textContent = 'History unavailable · retrying in 15s';
+      $('db-advice').replaceChildren(element('div','Recommendations paused until history is available.'));
+    } finally {setTimeout(poll,15000);}
+  }
+  poll();
+}
+
 async function refreshMaria() {
   const badge = $('maria-state'), info = $('maria-info'), grid = $('maria-metrics');
   try {
@@ -2332,8 +2486,8 @@ async function refreshMaria() {
       ['Queries/s', r.Window ? r.QPS.toFixed(1) : '—', 'Average client statements per second across the instance, including monitoring.'],
       ['Slow queries', r.Window ? r.Slow : '—', 'New slow queries during the sample interval, using MariaDB’s slow query threshold.'],
       ['Failed connects', r.Window ? r.Failed : '—', 'Unsuccessful connection attempts during the sample interval.'],
-      ['Buffer pool', r.BufferUsed.toFixed(1) + '%', 'InnoDB buffer pages in use. High usage is normal for a warm cache.'],
-      ['Locks', r.Window ? r.Waits + ' / ' + r.Deadlocks : '—', 'InnoDB row lock waits / deadlocks during the sample interval.'],
+      ['Buffer pool', r.HasBuffer ? r.BufferUsed.toFixed(1) + '%' : '—', 'InnoDB buffer pages in use. High usage is normal for a warm cache.'],
+      ['Locks', r.HasLocks ? r.Waits + ' / ' + r.Deadlocks : '—', 'InnoDB row lock waits / deadlocks during the sample interval.'],
       ['Uptime', Math.floor(r.Uptime / 86400) + 'd ' + Math.floor(r.Uptime / 3600) % 24 + 'h ' + Math.floor(r.Uptime / 60) % 60 + 'm', 'Time since MariaDB started.'],
     ];
     grid.replaceChildren(...metrics.map(([label, value, tip]) => {
@@ -2493,6 +2647,7 @@ async function setupNotifications() {
   $('notify-grid').hidden = false;
 }
 
+if (page === 'database') setupDatabase();
 if (page === 'dashboard') setupHealth();
 if ($('maria-state')) refreshMaria();
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent.trim()} · ${document.title}`;
@@ -2510,4 +2665,4 @@ if (page === 'console') {
 } else if (page === 'history') {
   setupInstallHistory();
 } else setInterval(refreshLookupCountdowns, 1000);
-if (!['files', 'history', 'logs', 'repositories', 'notifications'].includes(page)) refresh();
+if (!['files', 'history', 'logs', 'repositories', 'notifications', 'database'].includes(page)) refresh();

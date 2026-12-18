@@ -4,7 +4,7 @@
   <artifactId>papermcdash-companion</artifactId>
   <version>${revision}</version>
   <properties>
-    <revision>0.2.0-beta.25</revision>
+    <revision>0.2.0-beta.26</revision>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>

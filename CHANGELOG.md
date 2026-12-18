@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Database sidebar page with 24 hours of local MariaDB history, interactive graphs and read-only maintenance suggestions.
+
+### Fixed
+
+- Restored spacing between MariaDB health and the dashboard release filters.
+- MariaDB health checks explain connection and status errors without exposing raw driver messages. Missing InnoDB counters no longer hide other readings.
+
 ## [0.2.0-beta.25] - 2026-12-18
 
 ### Added

@@ -174,6 +174,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		"GET /updates/history": "history",
 		"GET /{$}":             "dashboard",
 		"GET /updates":         "dashboard",
+		"GET /database":        "database",
 		"GET /plugins":         "plugins",
 		"GET /repositories":    "repositories",
 		"GET /notifications":   "notifications",
@@ -182,6 +183,9 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		"GET /console":         "console",
 	} {
 		pageData := data
+		if name == "database" && !data.MariaEnabled {
+			continue
+		}
 		pageData.Page = name
 		var adminPage, viewerPage bytes.Buffer
 		if err := dashboardPage.ExecuteTemplate(&adminPage, "index.html", pageData); err != nil {

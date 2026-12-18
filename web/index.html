@@ -1,3 +1,13 @@
+{{define "maria"}}
+    <section class="inventory maria-panel" aria-label="MariaDB health">
+      <div class="health-heading">
+        <h2>MariaDB</h2><span id="maria-state" class="badge">Checking…</span>
+        <small id="maria-info"></small>
+        {{if eq .Page "dashboard"}}<a href="/database">View trends →</a>{{end}}
+      </div>
+      <div id="maria-metrics" hidden></div>
+    </section>
+{{end}}
 {{define "health"}}
     <section id="server-health" class="inventory" aria-label="Server health" hidden>
       <div class="health-heading">
@@ -100,6 +110,7 @@
     </div>
     <nav class="sidebar-nav" aria-label="Main navigation">
       <a class="nav-link" id="nav-dashboard" href="/"{{if eq .Page "dashboard"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Dashboard</a>
+      {{if .MariaEnabled}}<a class="nav-link" id="nav-database" href="/database"{{if eq .Page "database"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>Database</a>{{end}}
       <a class="nav-link" id="nav-plugins" href="/plugins"{{if eq .Page "plugins"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7L12 2zM2 7l10 5 10-5M12 12v10M7 5l10 5"/></svg>Plugins <span id="plugin-total"></span></a>
       <a class="nav-link" id="nav-history" href="/updates/history"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "history"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2"/></svg>Install history</a>
       <a class="nav-link" id="nav-sources" href="/sources"{{if eq .Page "sources"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 15l6-6M7 11l-3 3a5 5 0 0 0 7 7l3-3M17 13l3-3a5 5 0 0 0-7-7l-3 3"/></svg>Sources</a>
@@ -181,6 +192,23 @@
       <p id="empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
+  {{if eq .Page "database"}}
+  <main id="database-view" class="layout">
+    <div class="page-heading">
+      <div><h1>Database</h1><p class="directory" id="db-caption">Loading MariaDB history…</p></div>
+      <select id="db-range" aria-label="History range">
+        <option value="15">Last 15 minutes</option><option value="60" selected>Last hour</option>
+        <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
+      </select>
+    </div>
+    {{template "maria" .}}
+    <section class="inventory db-advice">
+      <div class="health-heading"><h2>Maintenance &amp; tuning</h2><span class="badge">Read only</span></div>
+      <div id="db-advice"></div>
+    </section>
+    <div id="db-charts"></div>
+  </main>
+  {{end}}
   <main id="updates-view" class="layout"{{if ne .Page "dashboard"}} hidden{{end}}>
     <div class="page-heading">
       <div>
@@ -192,15 +220,7 @@
       </div>
     </div>
     {{if eq .Page "dashboard"}}{{template "health" .}}{{end}}
-    {{if and .MariaEnabled (eq .Page "dashboard")}}
-    <section class="inventory" aria-label="MariaDB health">
-      <div class="health-heading">
-        <h2>MariaDB</h2><span id="maria-state" class="badge">Checking…</span>
-        <small id="maria-info"></small>
-      </div>
-      <div id="maria-metrics" hidden></div>
-    </section>
-    {{end}}
+    {{if and .MariaEnabled (eq .Page "dashboard")}}{{template "maria" .}}{{end}}
     <div id="release-summary" role="group" aria-label="Filter releases">
       <button data-category="all" aria-pressed="true">All releases<strong>—</strong></button>
       <button data-category="available" aria-pressed="false">Available<strong>—</strong></button>

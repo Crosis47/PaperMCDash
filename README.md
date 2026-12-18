@@ -131,6 +131,10 @@ Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To mi
 
 ## Shared MariaDB monitoring
 
+Open **Database** in the sidebar or **View trends** on the dashboard to explore the last 15 minutes, hour, six hours or day. Hover over a chart or focus it and use the arrow keys to inspect readings. Gaps indicate unavailable samples. History starts when this version begins monitoring. The dashboard keeps 24 hours of aggregate readings in local SQLite, grouped by database host and port. No application tables are scanned.
+
+Maintenance suggestions use the selected window and never change settings or run maintenance. Treat them as prompts for investigation. For example, the buffer pool suggestion requires at least 10,000 logical reads, physical reads in three intervals and a physical-to-logical read ratio of at least 1%. These are screening thresholds, not sizing rules. Confirm sustained disk pressure and available host memory before tuning.
+
 Set these variables on the dashboard container to monitor one MariaDB instance. Leave the host unset to disable monitoring. The host must be reachable from the dashboard container. Use the database service name on a shared Docker network.
 
 ```dotenv
