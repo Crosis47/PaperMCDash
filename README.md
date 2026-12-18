@@ -142,6 +142,8 @@ For a **Discord channel**, paste a webhook URL, choose events and select **Save 
 3. In Discord, enable **User Settings → Advanced → Developer Mode**. Right-click your profile and choose **Copy User ID**. Allow DMs from members of the shared server.
 4. In **Notifications → Discord direct messages**, paste your own user ID, select events, choose **Send test** and then **Save changes**. The dashboard trusts signed-in users to enter their own IDs. It does not verify Discord account ownership.
 
+**Active** means the subscription is enabled. Use **Send test** to verify delivery. An HTTP 401 indicates a token problem. Discord code 10013 means the user ID was not found, 50278 means the bot and recipient have no shared server, and 50007 means Discord blocked the DM. Check the recipient’s server privacy settings and blocked users. [Discord error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes)
+
 For **Telegram**, create a bot with [@BotFather](https://t.me/BotFather). Start a conversation with it or add it to a group. Enter its bot token and the numeric chat ID, including the minus sign for a group. Use a dedicated bot that can send messages to that chat. See the [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).
 
 For **ntfy push**, subscribe in the [ntfy app](https://ntfy.sh/) to a random topic on ntfy.sh. Enter the identical topic in the dashboard. Use 20–64 letters, digits, underscores or hyphens. Anyone with that topic can read or publish messages. Use a password manager to generate a unique topic and avoid this channel for sensitive alerts.

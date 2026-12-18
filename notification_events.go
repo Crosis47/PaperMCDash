@@ -319,7 +319,11 @@ func (n *notifier) flush(ctx context.Context) error {
 	if err = rows.Err(); err != nil || len(batch) == 0 {
 		return err
 	}
-	ok := loadErr == nil && len(c.Events) > 0 && n.deliver(ctx, c, text.String()) == nil
+	deliveryErr := loadErr
+	if loadErr == nil && len(c.Events) > 0 {
+		deliveryErr = n.deliver(ctx, c, text.String())
+	}
+	ok := deliveryErr == nil && len(c.Events) > 0
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -336,6 +340,9 @@ func (n *notifier) flush(ctx context.Context) error {
 		tries, due := 3, int64(0)
 		if !ok {
 			result = "Delivery failed"
+			if channel == "discord_dm" && loadErr == nil {
+				result = discordDeliveryMessage(deliveryErr)
+			}
 			tries = i.tries + 1
 			due = now + int64(60*tries)
 		}

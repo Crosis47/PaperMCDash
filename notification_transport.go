@@ -131,6 +131,9 @@ func discordMessage(body string) map[string]any {
 
 func sendDiscordDM(ctx context.Context, client *http.Client, token, recipient, body string) error {
 	const api = "https://discord.com/api/v10"
+	if prefix, raw, ok := strings.Cut(token, " "); ok && strings.EqualFold(prefix, "Bot") {
+		token = strings.TrimSpace(raw)
+	}
 	if token == "" || !validDiscordID(recipient) {
 		return errors.New("missing Discord bot token or invalid recipient")
 	}
@@ -141,7 +144,7 @@ func sendDiscordDM(ctx context.Context, client *http.Client, token, recipient, b
 		return err
 	}
 	if !validDiscordID(channel.ID) {
-		return errors.New("invalid Discord DM channel")
+		return discordFailure("Discord returned an invalid DM channel.")
 	}
 	return discordPost(ctx, client, api+"/channels/"+channel.ID+"/messages", token, discordMessage(body), nil)
 }
@@ -156,6 +159,11 @@ func discordPost(ctx context.Context, client *http.Client, endpoint, token strin
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "DiscordBot (https://github.com/Crosis47/PaperMCDash, 1.0)")
+	step := "send message"
+	if result != nil {
+		step = "open DM"
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bot "+token)
 	}
@@ -163,14 +171,32 @@ func discordPost(ctx context.Context, client *http.Client, endpoint, token strin
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := noRedirect.Do(req)
 	if err != nil {
-		return err
+		var dns *net.DNSError
+		var cert *tls.CertificateVerificationError
+		var timeout net.Error
+		reason := "Check outbound HTTPS access to discord.com."
+		switch {
+		case errors.As(err, &dns):
+			reason = "The dashboard could not resolve discord.com. Check container DNS."
+		case errors.As(err, &cert):
+			reason = "TLS certificate verification failed for discord.com."
+		case errors.As(err, &timeout) && timeout.Timeout():
+			reason = "The request to discord.com timed out."
+		}
+		return discordFailure("Discord (" + step + ") failed. " + reason)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return errors.New("Discord rejected notification")
+		var response struct {
+			Code int `json:"code"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response)
+		return discordRejection(step, resp.StatusCode, response.Code)
 	}
 	if result != nil {
-		return json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(result)
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(result); err != nil {
+			return discordFailure("Discord returned an unreadable response while opening the DM.")
+		}
 	}
 	return nil
 }

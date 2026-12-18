@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Discord requests identify the dashboard to Discord. Failed bot DMs now show which step failed, the HTTP status and Discord error code when available, and troubleshooting guidance.
+
 ## [0.2.0-beta.22] - 2026-12-18
 
 ### Added

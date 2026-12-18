@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,39 @@ func TestDiscordDMTransport(t *testing.T) {
 		if (err == nil) != tc.success || tc.success && count != 2 || !tc.success && count != 1 {
 			t.Fatal(count, err)
 		}
+	}
+}
+
+func TestDiscordDMFailureDetails(t *testing.T) {
+	for _, tc := range []struct {
+		step           string
+		status         int
+		response, hint string
+	}{
+		{"open DM", 401, `{"code":0,"message":"private"}`, "bot token"},
+		{"open DM", 400, `{"code":10013}`, "Copy User ID"},
+		{"open DM", 403, "<html>private</html>", "network"},
+		{"send message", 403, `{"code":50007,"message":"private"}`, "DM privacy"},
+		{"send message", 403, `{"code":50278}`, "no server in common"},
+		{"send message", 429, `{"message":"private"}`, "rate limiting"},
+	} {
+		client := &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+			if !strings.HasPrefix(r.Header.Get("User-Agent"), "DiscordBot (https://github.com/Crosis47/PaperMCDash, ") || r.Header.Get("Authorization") != "Bot private" {
+				t.Fatal("incorrect Discord headers")
+			}
+			if tc.step == "send message" && r.URL.Path == "/api/v10/users/@me/channels" {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"234567890123456789"}`))}, nil
+			}
+			return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.response))}, nil
+		})}
+		err := sendDiscordDM(t.Context(), client, "Bot private", "123456789012345678", "private")
+		msg := discordDeliveryMessage(err)
+		if !strings.Contains(msg, tc.hint) || !strings.Contains(msg, tc.step) || strings.Contains(msg, "private") {
+			t.Fatal(msg)
+		}
+	}
+	if strings.Contains(discordDeliveryMessage(errors.New("private")), "private") {
+		t.Fatal("raw error leaked")
 	}
 }
 
@@ -101,6 +135,16 @@ func TestDiscordDMSubscriptions(t *testing.T) {
 	n.discordToken = token
 	if err := n.flush(t.Context()); err != nil || count != 2 {
 		t.Fatal(count, err)
+	}
+	n.send = func(context.Context, notificationConfig, string) error {
+		return discordRejection("send message", 403, 50007)
+	}
+	if !strings.Contains(call("b", "POST", api+"/test", settings, 502), "50007") {
+		t.Fatal("missing test diagnostic")
+	}
+	n.emit(t.Context(), "mspt", "third", "test")
+	if err := n.flush(t.Context()); err != nil || !strings.Contains(call("a", "GET", api, "", 200), "50007") {
+		t.Fatal("missing delivery diagnostic", err)
 	}
 	call("a", "DELETE", api, settings, 200)
 	if strings.Contains(call("a", "GET", api, "", 200), id) {

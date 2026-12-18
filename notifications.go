@@ -263,7 +263,7 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := n.deliver(ctx, c, "Test notification. Your connection is working."); err != nil {
 			if c.Channel == "discord_dm" {
-				writeError(w, 502, "Discord DM failed. Check your user ID and DM privacy settings, and make sure the bot is in a shared server with a valid token.")
+				writeError(w, 502, discordDeliveryMessage(err))
 				return
 			}
 			writeError(w, 502, "Delivery failed. Check the destination, credentials and TLS settings.")
