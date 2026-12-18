@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.25] - 2026-12-18
+
 ### Added
 
 - Optional monitoring for one shared MariaDB instance, with dashboard metrics, health alerts, TPS/MSPT context and an admin-only Discord `/database` command.
@@ -259,7 +261,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.24...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.25...HEAD
+[0.2.0-beta.25]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.24...v0.2.0-beta.25
 [0.2.0-beta.24]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.23...v0.2.0-beta.24
 [0.2.0-beta.23]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.22...v0.2.0-beta.23
 [0.2.0-beta.22]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.21...v0.2.0-beta.22
