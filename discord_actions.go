@@ -35,6 +35,8 @@ func (g *discordGateway) dispatch(ctx context.Context, user string, admin bool, 
 		return note("This action requires a linked dashboard administrator account with Discord admin access.")
 	}
 	switch action {
+	case "database":
+		return note(a.notifications.maria.summary())
 	case "players":
 		r, _ := a.console.currentHealth()
 		return healthView(r, action)
@@ -85,7 +87,7 @@ func (g *discordGateway) dispatch(ctx context.Context, user string, admin bool, 
 		return g.confirm(user, "cancel-uar", "", "Send uar stop to stop the UltimateAutoRestart interval? This does not cancel companion restarts.")
 	case "stop":
 		return g.confirm(user, action, "", "Stop Paper and disconnect all players? A supervisor may restart the server.")
-	case "kick", "whitelist-add", "broadcast":
+	case "kick", "whitelist-add", "fwhitelist-add", "fwhitelist-remove", "broadcast":
 		if err := serverRequest(action, arg).Validate(); err != nil {
 			return note(err.Error())
 		}
@@ -107,7 +109,7 @@ func serverRequest(action, arg string) control.Request {
 		return control.Request{Action: "profile"}
 	case "whitelist-add":
 		action = "whitelist"
-	case "kick", "broadcast":
+	case "kick", "broadcast", "fwhitelist-add", "fwhitelist-remove":
 	default:
 		return control.Request{Action: action}
 	}

@@ -16,6 +16,13 @@ func (n *notifier) emit(ctx context.Context, kind, key, body string) {
 		body = strings.Join(strings.Fields(body), " ")
 		limit = 240
 	}
+	if n.maria != nil && (kind == "tps" || kind == "mspt") {
+		extra := "\n" + n.maria.summary()
+		if text := []rune(body); len(text)+len([]rune(extra)) > limit {
+			body = string(text[:max(0, limit-len([]rune(extra))-1)]) + "…"
+		}
+		body += extra
+	}
 	if r := []rune(body); len(r) > limit {
 		body = string(r[:limit-1]) + "…"
 	}

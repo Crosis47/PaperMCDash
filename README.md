@@ -129,6 +129,38 @@ Configure at least one group or subject. Group names and subject IDs are case-se
 
 Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To migrate file admins, register the new callback and map the intended dashboard admins using `PPU_OIDC_ADMIN_GROUPS` or `PPU_OIDC_ADMIN_SUBJECTS`. PaperMCDash checks the ID token and group membership at sign-in. Your role stays active until you sign out or the dashboard restarts. The browser keeps a cookie for one year and PaperMCDash renews it during use. Clearing cookies requires a fresh sign-in. Authentik may use its existing SSO session on the next sign-in.
 
+## Shared MariaDB monitoring
+
+Set these variables on the dashboard container to monitor one MariaDB instance. Leave the host unset to disable monitoring. The host must be reachable from the dashboard container. Use the database service name on a shared Docker network.
+
+```dotenv
+PPU_MARIADB_HOST=mariadb
+PPU_MARIADB_PORT=3306
+PPU_MARIADB_USERNAME=papermcdash_monitor
+PPU_MARIADB_PASSWORD=replace_with_a_unique_password
+PPU_MARIADB_TLS=false
+```
+
+Use a dedicated account. Replace the example source IP with the dashboard client address as seen by MariaDB and use the same unique password in both places. No application table grants were needed on MariaDB 11.4.
+
+```sql
+CREATE USER 'papermcdash_monitor'@'192.0.2.10' IDENTIFIED BY 'replace_with_a_unique_password';
+```
+
+Set `PPU_MARIADB_TLS=true` for encrypted connections with certificate and hostname verification. Use a trusted private network when TLS is off. Recreate the dashboard container after changing its environment.
+
+The dashboard reads global status counters and the connection limit every 15 seconds over one pooled connection, even when Paper is offline. Metrics include the monitor itself and all clients. Latency measures the status query including any connection setup. Rates require two consecutive samples. These readings can help investigate lag but cannot attribute it to a particular plugin.
+
+Enable **Database health and recovery** in Notifications. An alert fires when any one of these conditions persists for three consecutive checks.
+
+- The status query fails.
+- Response time reaches 200 ms.
+- Connections reach 90% of the limit.
+- At least five slow queries occur per sample.
+- At least ten row lock waits or one deadlock occur per sample.
+
+Recovery and detected restarts are reported immediately. TPS and MSPT alerts include the latest database summary. Linked Discord admins can use `/database`.
+
 ## Personal notifications
 
 Open **Notifications** in the sidebar. Each dashboard OIDC account has its own settings for this server. Basic authentication uses one shared admin profile. Without authentication, only a local loopback connection can manage a separate local profile. No destinations are enabled by default.
@@ -177,6 +209,7 @@ With both ID lists empty, linked users inherit their dashboard role. If either l
 | `/profile duration:8s`, `/profile duration:30s` | Admins can request a capture. Run `/profile` again to inspect the result. The 30-second capture spreads up to 400 samples over a longer window. Automatic captures remain eight seconds. |
 | `/restart now`, `/restart empty`, `/restart cancel`, `/stop` | Admins can request a one-second UltimateAutoRestart countdown, wait for 30 empty seconds, cancel a live companion wait or send `uar stop`, and stop Paper. Confirm the specific operation shown. |
 | `/kick`, `/whitelist add`, `/broadcast` | Admins use exact player names or plain broadcast text. Selectors and multi-line input are rejected. |
+| `/fwhitelist add`, `/fwhitelist remove` | Admins enter a Bedrock Gamertag (e.g. `Example Player#1234`) without quotes or a Floodgate UUID. Requires a server-side `fwhitelist` command. Works with FloodgateXBOXLookup. Update the host bridge if using tmux. |
 
 Command replies are private. Server changes and global update actions require a single-use confirmation from the same admin within one minute. The dashboard logs the Discord ID and confirmed action. Staging downloads only eligible, directly downloadable releases and runs the dashboard's JAR checks. A verified compatible release queues automatically. Manual artifacts and release review stay in the dashboard. Skipping applies to everyone. Acknowledging an alert records your acknowledgement and leaves monitoring on. Snoozing pauses your DMs for 15 minutes.
 

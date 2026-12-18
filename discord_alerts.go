@@ -30,7 +30,7 @@ func (g *discordGateway) savePref(ctx context.Context, user, key, value string) 
 	return err
 }
 
-var discordKinds = []string{"available", "review", "scan", "queue", "verified", "failed", "crash", "heartbeat", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "players", "first"}
+var discordKinds = []string{"available", "review", "scan", "queue", "verified", "failed", "crash", "heartbeat", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "players", "first", "database"}
 
 func (g *discordGateway) preferences(ctx context.Context, user, action, arg string) botReply {
 	failure := note("Could not update Discord preferences.")

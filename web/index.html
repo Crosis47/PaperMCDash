@@ -192,6 +192,15 @@
       </div>
     </div>
     {{if eq .Page "dashboard"}}{{template "health" .}}{{end}}
+    {{if and .MariaEnabled (eq .Page "dashboard")}}
+    <section class="inventory" aria-label="MariaDB health">
+      <div class="health-heading">
+        <h2>MariaDB</h2><span id="maria-state" class="badge">Checking…</span>
+        <small id="maria-info"></small>
+      </div>
+      <div id="maria-metrics" hidden></div>
+    </section>
+    {{end}}
     <div id="release-summary" role="group" aria-label="Filter releases">
       <button data-category="all" aria-pressed="true">All releases<strong>—</strong></button>
       <button data-category="available" aria-pressed="false">Available<strong>—</strong></button>

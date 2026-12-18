@@ -35,6 +35,7 @@ type notificationConfig struct {
 }
 
 type notifier struct {
+	maria                  *mariaMonitor
 	gateway                *discordGateway
 	discordToken           string
 	sms                    *smsGateway
@@ -184,6 +185,7 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
 		configs := map[string]any{}
+		configs["mariaEnabled"] = n.maria != nil
 		if n.gateway != nil {
 			configs["gatewayConnected"] = n.gateway.connected.Load()
 		}
@@ -263,7 +265,7 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Player filter is limited to 512 bytes.")
 			return
 		}
-		events := []string{"available", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly"}
+		events := []string{"available", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "database"}
 		if admin {
 			events = append(events, "queue", "verified", "failed", "players", "first")
 		}

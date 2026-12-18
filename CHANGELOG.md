@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Optional monitoring for one shared MariaDB instance, with dashboard metrics, health alerts, TPS/MSPT context and an admin-only Discord `/database` command.
+- Discord admins can confirm `/fwhitelist add` and `/fwhitelist remove` for Bedrock players through RCON or the updated tmux bridge.
+
 ## [0.2.0-beta.24] - 2026-12-18
 
 ### Added

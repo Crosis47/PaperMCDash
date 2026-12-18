@@ -2312,6 +2312,46 @@ function setupDiscordLink(form, connected, resetDM) {
   refresh();
 }
 
+async function refreshMaria() {
+  const badge = $('maria-state'), info = $('maria-info'), grid = $('maria-metrics');
+  try {
+    const r = await request('/api/mariadb', {signal: AbortSignal.timeout(6000)});
+    if (!r) return;
+    const checked = new Date(r.Checked);
+    const stale = Date.now() - checked.getTime() > 45000;
+    badge.textContent = stale ? 'Stale' : r.State;
+    badge.className = 'badge ' + (stale || !r.Limit ? 'issue' : r.Issues?.length ? 'review' : 'good');
+    const windowLabel = r.Window ? 'Last ' + Math.round(r.Window) + 's' : 'Collecting rates';
+    info.textContent = [...(r.Issues || []), ...(r.Limit ? [windowLabel] : []), 'Checked ' + checked.toLocaleTimeString()].join(' · ');
+    grid.hidden = stale || !r.Limit;
+    if (grid.hidden) return;
+    const metrics = [
+      ['Response', r.Latency.toFixed(1) + ' ms', 'Round trip from the dashboard for the status query, including connection setup when needed.'],
+      ['Connections', r.Connections + ' / ' + r.Limit, 'Open connections across all databases, including this monitor, versus the server limit.'],
+      ['Running', r.Running, 'Threads currently executing commands, including the monitor.'],
+      ['Queries/s', r.Window ? r.QPS.toFixed(1) : '—', 'Average client statements per second across the instance, including monitoring.'],
+      ['Slow queries', r.Window ? r.Slow : '—', 'New slow queries during the sample interval, using MariaDB’s slow query threshold.'],
+      ['Failed connects', r.Window ? r.Failed : '—', 'Unsuccessful connection attempts during the sample interval.'],
+      ['Buffer pool', r.BufferUsed.toFixed(1) + '%', 'InnoDB buffer pages in use. High usage is normal for a warm cache.'],
+      ['Locks', r.Window ? r.Waits + ' / ' + r.Deadlocks : '—', 'InnoDB row lock waits / deadlocks during the sample interval.'],
+      ['Uptime', Math.floor(r.Uptime / 86400) + 'd ' + Math.floor(r.Uptime / 3600) % 24 + 'h ' + Math.floor(r.Uptime / 60) % 60 + 'm', 'Time since MariaDB started.'],
+    ];
+    grid.replaceChildren(...metrics.map(([label, value, tip]) => {
+      const card = element('div', label, 'health-metric');
+      card.title = tip;
+      card.append(element('strong', String(value)));
+      return card;
+    }));
+  } catch {
+    grid.hidden = true;
+    badge.textContent = 'Status unavailable';
+    badge.className = 'badge issue';
+    info.textContent = 'Could not reach the dashboard.';
+  } finally {
+    setTimeout(refreshMaria, 15000);
+  }
+}
+
 async function setupNotifications() {
   const groups = [
     ['Plugin checks', [
@@ -2355,6 +2395,9 @@ async function setupNotifications() {
     $('notify-loading').textContent = error.message;
     return;
   }
+  if (settings.mariaEnabled) groups.push(['MariaDB', [
+    ['database', 'Database health and recovery', 'Outages, restarts, high latency, connection pressure, slow queries and lock contention.'],
+  ]]);
   for (const channel of ['discord', 'discord_dm', 'smtp', 'telegram', 'ntfy', 'sms']) {
     const form = $('notify-' + channel);
     if (!form || !settings[channel]) continue;
@@ -2451,6 +2494,7 @@ async function setupNotifications() {
 }
 
 if (page === 'dashboard') setupHealth();
+if ($('maria-state')) refreshMaria();
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent.trim()} · ${document.title}`;
 if (page === 'console') {
   setupConsoleCompletions($('console-command'), $('console-suggestions'), () => request('/api/console/completions'));

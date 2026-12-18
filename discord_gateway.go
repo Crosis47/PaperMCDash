@@ -88,9 +88,11 @@ func gatewayCommands() []*dg.ApplicationCommand {
 		return &option{Name: name, Description: desc, Type: dg.ApplicationCommandOptionSubCommand, Options: args}
 	}
 	player := str("player", "Exact Minecraft player name", true)
+	bedrock := str("player", "Xbox Gamertag including spaces and # suffix, or Floodgate UUID. Omit quotes.", true)
 	return []*dg.ApplicationCommand{
 		{Name: "link", Description: "Verify the one-time code from dashboard Notifications", Options: []*option{str("code", "Private five-minute code", true)}},
 		{Name: "status", Description: "Show Paper health and pending restart"},
+		{Name: "database", Description: "Show shared MariaDB health and query activity"},
 		{Name: "players", Description: "List players and their pings"},
 		{Name: "performance", Description: "Show rolling TPS, MSPT, CPU and memory"},
 		{Name: "tps", Description: "Show tick performance"},
@@ -103,6 +105,10 @@ func gatewayCommands() []*dg.ApplicationCommand {
 		{Name: "stop", Description: "Stop Paper"},
 		{Name: "kick", Description: "Kick a player", Options: []*option{player}},
 		{Name: "whitelist", Description: "Manage the whitelist", Options: []*option{sub("add", "Add a player", player)}},
+		{Name: "fwhitelist", Description: "Manage the Floodgate whitelist", Options: []*option{
+			sub("add", "Whitelist a Bedrock player", bedrock),
+			sub("remove", "Remove a Bedrock player from the whitelist", bedrock),
+		}},
 		{Name: "broadcast", Description: "Broadcast a plain message to players", Options: []*option{str("message", "Message without selectors", true)}},
 		{Name: "alerts", Description: "Manage your Discord DM alerts", Options: []*option{sub("pause", "Pause DMs", str("duration", "How long", false, "15m", "1h", "8h", "24h")), sub("resume", "Resume DMs"), sub("settings", "Show alert controls")}},
 	}

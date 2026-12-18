@@ -2,6 +2,25 @@ package control
 
 import "testing"
 
+func TestFloodgateCommands(t *testing.T) {
+	const uuid = "00000000-0000-0000-0009-01abcdef1234"
+	for req, want := range map[Request]string{
+		{Action: "fwhitelist-add", Reason: "Example Player#1234"}: `fwhitelist add "Example Player#1234"`,
+		{Action: "fwhitelist-remove", Reason: ".Éxample Player"}:  `fwhitelist remove ".Éxample Player"`,
+		{Action: "fwhitelist-remove", Reason: uuid}:               "fwhitelist remove " + uuid,
+		{Action: "fwhitelist-add", Reason: "Steve"}:               "fwhitelist add Steve",
+	} {
+		if req.Validate() != nil || req.RestartCommand() != want {
+			t.Fatal(req)
+		}
+	}
+	for _, name := range []string{"", " ", "@a", "Bob\nstop", "Bob\rstop", "Bob;stop", `Bob" stop`, "Bob#123456", "Bob\u2028stop", "/op Bob"} {
+		if (Request{Action: "fwhitelist-add", Reason: name}).Validate() == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+}
+
 func TestRestrictedCommands(t *testing.T) {
 	for _, req := range []Request{{Action: "kick", Reason: "@a"}, {Action: "whitelist", Reason: "Bob\nstop"}, {Action: "broadcast", Reason: "message\rstop"}, {Action: "broadcast", Reason: "@e"}, {Action: "profile-long", Interval: "99"}} {
 		if req.Validate() == nil {

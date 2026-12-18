@@ -141,6 +141,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	app.notifications.maria = mariaFromEnv()
+	if app.notifications.maria != nil {
+		app.worker.Go(func() { app.notifications.monitorMaria(ctx) })
+	}
 	if gateway != nil {
 		app.notifications.gateway = gateway
 		app.worker.Go(func() { gateway.run(ctx) })
@@ -323,6 +327,11 @@ func (app *dashboard) routes(password string) http.Handler {
 	})
 	api.HandleFunc("PUT /api/source", app.updateSource)
 	if app.notifications != nil {
+		if monitor := app.notifications.maria; monitor != nil {
+			api.HandleFunc("GET /api/mariadb", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, 200, monitor.latest.Load())
+			})
+		}
 		if gateway := app.notifications.gateway; gateway != nil {
 			api.HandleFunc("GET /api/discord/link", gateway.handleLink)
 			api.HandleFunc("POST /api/discord/link", gateway.handleLink)

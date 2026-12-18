@@ -159,6 +159,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		ReadOnly         bool
 		SMTPEnabled      bool
 		DiscordDMEnabled bool
+		MariaEnabled     bool
 		SMSEnabled       bool
 		EditorNonce      string
 		Page             string
@@ -166,6 +167,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		Name: brand.displayName(), CustomAccent: brand.stylesheet != "", CustomLogo: len(brand.logo) > 0, OIDC: auth != nil,
 		SMTPEnabled:      notifications != nil && notifications.enabled("smtp"),
 		DiscordDMEnabled: notifications != nil && notifications.enabled("discord_dm"),
+		MariaEnabled:     notifications != nil && notifications.maria != nil,
 		SMSEnabled:       notifications != nil && notifications.enabled("sms"),
 	}
 	for route, name := range map[string]string{

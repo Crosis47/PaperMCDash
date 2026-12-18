@@ -69,9 +69,23 @@ func TestGatewayPermissionsAndConfirmation(t *testing.T) {
 	if ok, admin := g.allowed(testAdmin, g.roles); !ok || !admin {
 		t.Fatal("admin permission")
 	}
-	for _, cmd := range []string{"stop", "kick", "restart-now", "stage", "logs-errors", "confirm", "report", "broadcast"} {
+	for _, cmd := range []string{"stop", "kick", "restart-now", "stage", "logs-errors", "confirm", "report", "broadcast", "fwhitelist-add", "fwhitelist-remove"} {
 		if r := g.dispatch(ctx, testViewer, false, cmd, ""); !strings.Contains(r.body, "requires") {
 			t.Fatal(cmd, r)
+		}
+	}
+	for _, action := range []string{"fwhitelist-add", "fwhitelist-remove"} {
+		if r := g.dispatch(ctx, testAdmin, true, action, "@a"); len(r.buttons) != 0 {
+			t.Fatal(r)
+		}
+		const target = "Example Player#1234"
+		r := g.dispatch(ctx, testAdmin, true, action, target)
+		if len(r.buttons) != 2 || !strings.Contains(r.body, target) {
+			t.Fatal(r)
+		}
+		c, ok := g.take(testAdmin, strings.TrimPrefix(r.buttons[0].CustomID, "pm:confirm:"))
+		if !ok || c.action != action || serverRequest(c.action, c.arg).Reason != target {
+			t.Fatal(c)
 		}
 	}
 	updates, _ := g.currentUpdates(ctx)
