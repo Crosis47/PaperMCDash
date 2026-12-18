@@ -202,11 +202,52 @@
       </select>
     </div>
     {{template "maria" .}}
+    {{if and .SchemaEnabled (not .ReadOnly)}}
+    <div id="analysis-tabs" class="form-actions">
+      <button type="button" id="db-overview" aria-pressed="true">Overview</button>
+      <button type="button" id="db-analysis" aria-pressed="false">Performance analysis</button>
+    </div>
+    <section id="analysis-view" hidden>
+      <div class="inventory db-advice">
+        <div class="health-heading"><h2>Performance analysis</h2>
+          <select id="analysis-range" aria-label="Analysis range"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+        </div>
+        <div id="analysis-status" role="status"></div>
+        <div id="analysis-settings"></div>
+      </div>
+      <section class="inventory db-advice">
+        <div class="health-heading"><h2>Configuration changes</h2><select id="analysis-change" aria-label="Compare setting change" hidden></select></div>
+        <div id="analysis-comparison"></div>
+      </section>
+      <section class="inventory db-advice">
+        <div class="health-heading"><h2>Database workloads</h2></div>
+        <div id="analysis-work"></div>
+      </section>
+      <div id="analysis-charts"></div>
+    </section>
+    {{end}}
+    <div id="db-overview-body">
+    {{if and .SchemaEnabled (not .ReadOnly)}}
+    <section id="schema-panel" class="inventory">
+      <div class="health-heading"><h2>Databases</h2><input id="schema-search" type="search" placeholder="Filter databases…" aria-label="Filter databases"></div>
+      <p id="schema-info" role="status">Loading inventory…</p>
+      <div class="schema-scroll"><table>
+        <thead><tr><th>Database</th><th>Tables</th><th>Est. rows</th><th>Data</th><th>Indexes</th><th>Total</th><th>Reads/s</th><th>Writes/s</th></tr></thead>
+        <tbody id="schema-list"></tbody>
+      </table></div>
+    </section>
+    <section id="schema-detail" hidden>
+      <div class="health-heading"><h2 id="schema-name"></h2><button type="button" id="schema-close">Back to instance</button></div>
+      <p id="schema-summary" role="status"></p>
+      <div id="schema-charts"></div>
+    </section>
+    {{end}}
     <section class="inventory db-advice">
       <div class="health-heading"><h2>Maintenance &amp; tuning</h2><span class="badge">Read only</span></div>
       <div id="db-advice"></div>
     </section>
     <div id="db-charts"></div>
+    </div>
   </main>
   {{end}}
   <main id="updates-view" class="layout"{{if ne .Page "dashboard"}} hidden{{end}}>

@@ -24,6 +24,7 @@ import (
 )
 
 type mariaMonitor struct {
+	schemas  atomic.Pointer[schemaSnapshot]
 	instance string
 	db       *sql.DB
 	latest   atomic.Pointer[mariaReport]
@@ -328,6 +329,9 @@ func (n *notifier) monitorMaria(ctx context.Context) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	var h mariaHealth
+	var schemas schemaSampler
+	var analysis analysisTracker
+	var lastInventory time.Time
 	for {
 		start := time.Now()
 		s, err := m.read(ctx)
@@ -338,6 +342,13 @@ func (n *notifier) monitorMaria(ctx context.Context) {
 		m.latest.Store(&report)
 		if err := n.recordMaria(ctx, report); err != nil && ctx.Err() == nil {
 			log.Print("Could not save MariaDB health history")
+		}
+		if (n.auth != nil || n.basic) && report.Limit > 0 && start.Sub(lastInventory) >= 55*time.Second {
+			lastInventory = start
+			n.sampleSchemas(ctx, &schemas, report)
+			if err := n.collectAnalysis(ctx, &analysis, report); err != nil && ctx.Err() == nil {
+				log.Print("MariaDB performance analysis sample unavailable")
+			}
 		}
 		select {
 		case <-ctx.Done():

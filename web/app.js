@@ -2348,17 +2348,18 @@ function databaseAdvice(rows) {
   }
 }
 
-function databaseChart(title, description, value, unit = '', minimum = 0) {
+function databaseChart(title, description, value, unit = '', minimum = 0, mode = 'instance') {
+  const analysis = mode === 'analysis', schema = mode === 'schema';
   const section = element('section', '', 'inventory');
   const canvas = element('canvas');
   canvas.tabIndex = 0;
   canvas.setAttribute('aria-label', title + '. Use left and right arrows to inspect samples.');
   const output = element('output');
   section.append(element('h2', title), element('p', description), canvas, output);
-  $('db-charts').append(section);
+  $(analysis ? 'analysis-charts' : schema ? 'schema-charts' : 'db-charts').append(section);
   let points = [], start, end, selected = -1;
-  const clock = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
-  const format = n => n == null ? 'Unavailable' : n.toLocaleString(undefined, {maximumFractionDigits:2}) + unit;
+  const clock = new Intl.DateTimeFormat(undefined, analysis ? {month:'short',day:'numeric'} : {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+  const format = n => n == null ? 'Unavailable' : n.toLocaleString(undefined, {maximumFractionDigits:schema ? 4 : 2}) + unit;
   function draw() {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width || start == null) return;
@@ -2372,7 +2373,7 @@ function databaseChart(title, description, value, unit = '', minimum = 0) {
     ctx.font = '11px system-ui';
     const data = points.filter(p => p.v != null);
     const peak = data.reduce((n,p) => Math.max(n,p.v),0);
-    const max = Math.max(1,minimum,Math.ceil(peak));
+    const max = (schema || analysis) && !minimum && peak > 0 && peak < 1 ? peak : Math.max(1,minimum,Math.ceil(peak));
     const x = t => 46 + (width - 52) * (t - start) / (end - start);
     const y = v => 12 + (height - 40) * (1 - v / max);
     ctx.strokeStyle = style.getPropertyValue('--border');
@@ -2390,7 +2391,7 @@ function databaseChart(title, description, value, unit = '', minimum = 0) {
     ctx.lineWidth = 2;
     let prev;
     for (const p of data) {
-      if (prev && p.t - prev.t < 25000) ctx.lineTo(x(p.t),y(p.v));
+      if (prev && p.t - prev.t < (analysis ? 1200000 : schema ? 90000 : 25000)) ctx.lineTo(x(p.t),y(p.v));
       else { ctx.moveTo(x(p.t),y(p.v)); ctx.lineTo(x(p.t)+1,y(p.v)); }
       prev = p;
     }
@@ -2423,12 +2424,313 @@ function databaseChart(title, description, value, unit = '', minimum = 0) {
   new ResizeObserver(draw).observe(canvas);
   return (rows, from, to) => {
     start=from; end=to; selected=-1;
-    points=rows.map(r => ({t:r.time,v:r.Limit ? value(r) : null}));
+    points=rows.map(r => ({t:r.time,v:analysis || schema || r.Limit ? value(r) : null}));
     draw();
   };
 }
 
+const mariaLabels = {
+  INNODB_ADAPTIVE_HASH_INDEX: 'Adaptive hash index',
+  INNODB_BUFFER_POOL_SIZE: 'Buffer pool (MiB)',
+  INNODB_FLUSH_LOG_AT_TRX_COMMIT: 'Flush at commit',
+  MAX_CONNECTIONS: 'Connection limit',
+  TABLE_OPEN_CACHE: 'Open table cache',
+  LONG_QUERY_TIME: 'Slow threshold (s)',
+  PERFORMANCE_SCHEMA: 'Performance Schema',
+};
+function analysisValue(key, v) {
+  if (v == null) return 'Unavailable';
+  return key === 'INNODB_BUFFER_POOL_SIZE' ? String(Number(v)/1048576) : v;
+}
+function analysisMetrics(row) {
+  const t = row.Totals, hash = t.INNODB_ADAPTIVE_HASH_HASH_SEARCHES;
+  const lookups = hash + t.INNODB_ADAPTIVE_HASH_NON_HASH_SEARCHES;
+  const requests = t.INNODB_BUFFER_POOL_READ_REQUESTS;
+  return {...row, time: row.Time,
+    qps: row.Seconds ? t.QUESTIONS/row.Seconds : null,
+    sql: t.Statements ? t.Timer/t.Statements/1e9 : null,
+    players: row.PlayerSamples ? row.Players/row.PlayerSamples : null,
+    hash: lookups ? 100*hash/lookups : null,
+    hashCount: hash ?? null,
+    otherCount: t.INNODB_ADAPTIVE_HASH_NON_HASH_SEARCHES ?? null,
+    hit: requests && t.INNODB_BUFFER_POOL_READS <= requests ? 100*(1-t.INNODB_BUFFER_POOL_READS/requests) : null,
+    slow: t.QUESTIONS ? 1000*t.SLOW_QUERIES/t.QUESTIONS : null,
+  };
+}
+
+function analysisPairs(rows, changes, index) {
+  const change = changes[index], windowMs = 48*3600000;
+  const start = Math.max(change.time-windowMs, changes[index-1]?.time || 0);
+  const end = Math.min(change.time+windowMs, changes[index+1]?.time || Infinity);
+  const usable = rows.filter(r => r.Time >= start && r.Time < end && r.Seconds >= 600 &&
+    r.sql != null && r.Totals.TimedSeconds >= 600 && r.PlayerSamples >= 10 && r.qps > 0);
+  const before = usable.filter(r => r.Time < change.time);
+  const pairs = [];
+  for (const after of usable.filter(r => r.Time >= change.time)) {
+    let best = -1, distance = Infinity;
+    before.forEach((b,i) => {
+      const load = Math.abs(after.qps/b.qps-1), players = Math.abs(b.players-after.players);
+      if (load <= 0.2 && players <= 1 && load + players < distance) {
+        distance = load + players;
+        best = i;
+      }
+    });
+    if (best >= 0) pairs.push([before.splice(best,1)[0],after]);
+  }
+  return pairs;
+}
+
+function analysisTable(parent, headers, rows) {
+  const box = element('div','','schema-scroll'), table = element('table');
+  const head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const label of headers) head.append(element('th', label));
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().textContent = value;
+  }
+  box.append(table);
+  parent.append(box);
+}
+
+function setupAnalysis() {
+  const view = $('analysis-view'), range = $('analysis-range'), selector = $('analysis-change');
+  const status = $('analysis-status'), comparison = $('analysis-comparison');
+  const graph = (title,desc,key,unit='',max=0) => databaseChart(title,desc,r=>r[key],unit,max,'analysis');
+  const charts = [
+    graph('SQL execution time','Mean recorded SQL statement duration across the instance, including monitoring queries.','sql',' ms'),
+    graph('Adaptive hash searches','Share of reported index searches served by the adaptive hash index.','hash','%',100),
+    graph('Hash searches','Reported adaptive hash searches per interval.','hashCount'),
+    graph('Non-hash searches','Reported index searches without the adaptive hash path per interval.','otherCount'),
+    graph('Buffer pool hit ratio','Estimated share of logical reads served without a physical read.','hit','%',100),
+    graph('Slow statements','Slow queries per 1,000 client statements.','slow'),
+    graph('Client workload','Average client statements per second.','qps','/s'),
+    graph('Online players','Mean player count from live companion readings.','players'),
+    databaseChart('Monitor response','Average status query round trip from the dashboard.',r=>r.Probe/r.Samples,' ms',0,'analysis'),
+  ];
+  let history = [], changes = [], timer, loading = false;
+  const fmt = n => n == null ? '—' : n.toLocaleString(undefined,{maximumFractionDigits:4});
+  function compare() {
+    comparison.replaceChildren();
+    const index = changes.findIndex(c=>String(c.time)===selector.value);
+    if (index < 0) {
+      comparison.textContent = 'No setting changes recorded in this range. Keep a baseline for 48 hours before testing one setting at a time.';
+      return;
+    }
+    const change = changes[index];
+    const pairs = analysisPairs(history,changes,index);
+    comparison.append(element('strong',change.description));
+    comparison.append(element('p',pairs.length + ' matched intervals · up to 48 hours on each side, bounded by adjacent changes. Matches require SQL timing, player counts within one player and throughput within 20%.'));
+    if (!pairs.length) {
+      comparison.append(element('p','Inconclusive · No comparable intervals yet. Check statement timing and companion coverage.'));
+      return;
+    }
+    const mean = (key,side) => {
+      const valid = pairs.filter(pair => pair.every(r=>r[key]!=null));
+      return valid.length ? valid.reduce((sum,p)=>sum+p[side][key],0)/valid.length : null;
+    };
+    const delta = 100*(mean('sql',1)/mean('sql',0)-1);
+    const agreement = pairs.filter(([a,b])=>Math.sign(b.sql-a.sql)===Math.sign(delta)).length/pairs.length;
+    const uncertain = change.multiple || pairs.length<8 || agreement<0.7 || Math.abs(delta)<5 || !Number.isFinite(delta);
+    const confidence = uncertain ? 'Low' : pairs.length>=96 && agreement>=0.85 ? 'Higher' : 'Moderate';
+    const result = uncertain ? 'Inconclusive' : 'SQL time '+(delta<0?'decreased ':'increased ')+Math.abs(delta).toFixed(1)+'%';
+    comparison.append(element('p',result+' · '+confidence+' confidence. '+(change.multiple?'Several settings changed together. ':'')+Math.round(100*agreement)+'% of pairs agree with the average direction. Query mix and host load may also change.'));
+    analysisTable(comparison,['Interval average','Before','After'],[
+      ['SQL time (ms)','sql'],['Queries/s','qps'],['Players','players'],['Hash searches (%)','hash'],['Buffer hits (%)','hit'],['Slow per 1,000','slow'],
+    ].map(([label,key])=>[label,fmt(mean(key,0)),fmt(mean(key,1))]));
+    const advice = uncertain ? 'Collect more matched intervals before adjusting settings.' : delta>0 ?
+      'Review slow statements and host load. If the increase persists, test the previous setting during a maintenance window.' :
+      'Confirm the improvement during peak activity before making this setting permanent.';
+    comparison.append(element('p',advice));
+  }
+  function render() {
+    const end = Date.now(), start = end-Number(range.value)*86400000;
+    const rows = history.filter(r=>r.Last>=start);
+    const last = rows.at(-1);
+    status.textContent = last ? rows.length+' intervals · up to 15 min each · updated '+new Date(last.Last).toLocaleString() : 'Waiting for the first successful database sample.';
+    if (last && end-last.Last>150000) status.append(element('p','Sampling delayed. Showing historical readings.'));
+    if (last && last.sql==null) status.append(element('p',last.Config.PERFORMANCE_SCHEMA==='OFF' ?
+      'SQL timing unavailable. Performance Schema is disabled.' : 'SQL timing needs consecutive timed samples and SELECT on performance_schema.events_statements_summary_global_by_event_name.'));
+    const settings = $('analysis-settings');
+    settings.replaceChildren();
+    if (last) for (const [key,label] of Object.entries(mariaLabels)) {
+      const cell = element('div',label);
+      cell.append(element('strong',analysisValue(key,last.Config[key])));
+      settings.append(cell);
+    }
+    const previous = selector.value;
+    changes = [];
+    selector.replaceChildren();
+    for (let i=1;i<history.length;i++) {
+      const {Time,Config} = history[i], old = history[i-1].Config;
+      const keys = Object.keys(mariaLabels).filter(k=>old[k]!=null && Config[k]!=null && old[k]!==Config[k]);
+      if (!keys.length) continue;
+      const description = keys.map(k=>mariaLabels[k]+' '+analysisValue(k,old[k])+' → '+analysisValue(k,Config[k])).join(' · ');
+      changes.push({time:Time,description,multiple:keys.length>1});
+      if (Time>=start) selector.prepend(new Option(new Date(Time).toLocaleString()+' · '+mariaLabels[keys[0]],String(Time)));
+    }
+    selector.hidden = !selector.options.length;
+    selector.value = Array.from(selector.options).some(o=>o.value===previous) ? previous : selector.options[0]?.value || '';
+    compare();
+    const work = $('analysis-work'), totals = new Map();
+    work.replaceChildren();
+    for (const row of rows) for (const [name,io] of Object.entries(row.Work)) {
+      const sum = totals.get(name) || [0,0];
+      sum[0]+=io.Reads; sum[1]+=io.Writes;
+      totals.set(name,sum);
+    }
+    const entries = Array.from(totals).sort((a,b)=>b[1][0]+b[1][1]-a[1][0]-a[1][1]);
+    const baseline = rows.filter(r=>r.Time >= (changes.at(-1)?.time || 0));
+    const hours = baseline.reduce((sum,r)=>sum+r.Seconds,0)/3600;
+    if (last && last.Config.INNODB_ADAPTIVE_HASH_INDEX === 'OFF') {
+      let reads = 0, writes = 0;
+      for (const row of baseline) for (const io of Object.values(row.Work)) {
+        reads += io.Reads;
+        writes += io.Writes;
+      }
+      const coverage = baseline.filter(r=>Object.keys(r.Work).length).length;
+      let guidance = 'Low confidence · Collect 48 hours of activity and SQL timing before testing adaptive hashing.';
+      if (end-last.Last<=150000 && hours >= 48 && coverage >= 180 && baseline.filter(r=>r.Totals.TimedSeconds>=600).length >= 180 && reads+writes >= 10000) {
+        guidance = reads >= 4*writes ?
+          'Moderate confidence · Visible activity is read-heavy. Consider a controlled adaptive hash trial if repeated indexed lookups dominate. Keep other settings unchanged.' :
+          'Moderate confidence · Visible activity includes substantial writes. Keep adaptive hashing off unless a controlled test shows a benefit.';
+      }
+      status.append(element('p',guidance));
+    }
+    if (!entries.length) work.textContent='Waiting for table I/O counters from visible databases.';
+    else analysisTable(work,['Database','Read operations','Write operations','Read share','Workload'],entries.map(([name,[reads,writes]])=>{
+      const share=reads/(reads+writes);
+      return [name,number.format(Math.round(reads)),number.format(Math.round(writes)),reads+writes ? (share*100).toFixed(1)+'%' : '—',
+        !reads&&!writes ? 'Idle' : share>=0.8 ? 'Read-heavy' : share<=0.2 ? 'Write-heavy' : 'Mixed'];
+    }));
+    for (const chart of charts) chart(rows,start,end);
+  }
+  async function poll() {
+    if (loading) return;
+    loading=true;
+    try {
+      const cursor=history.at(-1)?.Time || 0;
+      const rows=await request('/api/mariadb/analysis?since='+cursor,{signal:AbortSignal.timeout(12000)});
+      history=history.filter(r=>r.Time<cursor && r.Time>Date.now()-30*86400000).concat(rows.map(analysisMetrics));
+      render();
+    } catch {status.textContent='Analysis unavailable. Retrying in one minute.';}
+    finally {loading=false;if(!view.hidden) timer=setTimeout(poll,60000);}
+  }
+  selector.onchange=compare;
+  range.onchange=render;
+  function show(active) {
+    clearTimeout(timer);
+    view.hidden=!active;
+    $('db-overview-body').hidden=$('db-range').hidden=$('db-caption').hidden=active;
+    $('db-overview').setAttribute('aria-pressed',String(!active));
+    $('db-analysis').setAttribute('aria-pressed',String(active));
+    if (active) poll();
+  }
+  $('db-overview').onclick=()=>show(false);
+  $('db-analysis').onclick=()=>show(true);
+}
+
+function setupSchemas() {
+  const api = '/api/mariadb/schemas';
+  const list = $('schema-list'), filter = $('schema-search'), detail = $('schema-detail');
+  const info = $('schema-info'), summary = $('schema-summary'), range = $('db-range');
+  const mib = 1024 * 1024;
+  const size = n => n >= mib ? (n / mib).toFixed(2) + ' MiB' : (n / 1024).toFixed(1) + ' KiB';
+  const rate = n => n == null ? '—' : n.toLocaleString(undefined, {maximumFractionDigits:3});
+  const graph = (title, description, value, unit) => databaseChart(title, description, value, unit, 0, 'schema');
+  const charts = [
+    graph('Data size', 'Reported table data allocation, including clustered indexes for InnoDB.', r => r.Data / mib, ' MiB'),
+    graph('Index size', 'Reported index allocation, excluding clustered indexes for InnoDB.', r => r.Index / mib, ' MiB'),
+    graph('Reads', 'Table read operations per second. These are logical operations, not disk reads.', r => r.Reads, '/s'),
+    graph('Writes', 'Table insert, update and delete operations per second.', r => r.Writes, '/s'),
+    graph('Estimated rows', 'MariaDB table statistics can vary without changes to the data.', r => r.Rows),
+    graph('Tables', 'Visible base tables, excluding views.', r => r.Tables),
+  ];
+  let inventory = [], selected = '', history = [], generation = 0;
+  function renderDetail() {
+    const end = Date.now(), start = end - Number(range.value)*60000;
+    const rows = history.filter(r => r.time >= start);
+    const total = r => r.Data + r.Index;
+    const last = rows.at(-1);
+    const parts = [rows.length + ' samples'];
+    if (last) parts.push(size(total(last)) + ' allocated');
+    if (rows.length > 1) {
+      const change = total(last) - total(rows[0]);
+      parts.push((change < 0 ? '−' : '+') + size(Math.abs(change)) + ' across recorded samples');
+    }
+    if (last && last.Reads == null) parts.push('Activity requires two consecutive instrumented samples');
+    summary.textContent = parts.join(' · ');
+    for (const chart of charts) chart(rows, start, end);
+  }
+  async function select(name) {
+    const id = ++generation;
+    if (selected !== name) history = [];
+    selected = name;
+    detail.hidden = !name;
+    $('schema-name').textContent = name;
+    for (const row of list.rows) row.setAttribute('aria-selected', String(row.dataset.name === name));
+    if (!name) return;
+    renderDetail();
+    try {
+      const data = await request(api + '?name=' + encodeURIComponent(name), {signal:AbortSignal.timeout(8000)});
+      if (id !== generation) return;
+      history = data.map(r => ({...r,time:r.Time}));
+      renderDetail();
+    } catch {
+      if (id === generation) summary.textContent = 'History unavailable. Retrying on the next check.';
+    }
+  }
+  function renderList() {
+    const query = filter.value.trim().toLowerCase();
+    list.replaceChildren();
+    for (const [name, s] of inventory) {
+      if (!name.toLowerCase().includes(query)) continue;
+      const row = list.insertRow();
+      row.dataset.name = name;
+      row.setAttribute('aria-selected',String(name === selected));
+      const button = element('button', name);
+      button.type = 'button';
+      row.insertCell().append(button);
+      for (const value of [number.format(s.Tables), number.format(s.Rows), size(s.Data), size(s.Index), size(s.Data+s.Index), rate(s.Reads), rate(s.Writes)]) {
+        row.insertCell().textContent = value;
+      }
+      row.onclick = () => {
+        select(name);
+        detail.scrollIntoView({block:'start'});
+      };
+    }
+    if (!list.rows.length && query) {
+      const cell = list.insertRow().insertCell();
+      cell.colSpan = 8;
+      cell.textContent = 'No matching databases';
+    }
+  }
+  filter.oninput = renderList;
+  $('schema-close').onclick = () => {select(''); filter.focus();};
+  range.addEventListener('change', () => {if (selected) renderDetail();});
+  async function poll() {
+    let delay = 60000;
+    try {
+      const data = await request(api, {signal:AbortSignal.timeout(8000)});
+      if (!data) {
+        info.textContent = 'Waiting for a successful MariaDB check.';
+        delay = 15000;
+        return;
+      }
+      inventory = Object.entries(data.Databases || {}).sort(([,a],[,b]) => b.Data+b.Index-a.Data-a.Index);
+      const checked = new Date(data.Checked);
+      const stale = Date.now()-checked.getTime() > 100000;
+      info.textContent = [inventory.length + ' visible', '1 min interval', (stale ? 'Stale · ' : 'Checked ') + checked.toLocaleTimeString(), data.Notice || 'Select a database for details.'].join(' · ');
+      renderList();
+      if (selected) select(inventory.some(([name]) => name === selected) ? selected : '');
+    } catch {
+      info.textContent = 'Could not refresh database inventory.';
+    } finally {setTimeout(poll,delay);}
+  }
+  poll();
+}
+
 function setupDatabase() {
+  if ($('schema-panel')) { setupSchemas(); setupAnalysis(); }
   const range = $('db-range'), caption = $('db-caption');
   const charts = [
     databaseChart('Response time','Status query round trip, including connection setup.',r=>r.Latency,' ms'),

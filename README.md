@@ -165,6 +165,42 @@ Enable **Database health and recovery** in Notifications. An alert fires when an
 
 Recovery and detected restarts are reported immediately. TPS and MSPT alerts include the latest database summary. Linked Discord admins can use `/database`.
 
+### Individual databases
+
+Signed-in dashboard administrators can filter the database list and select a row for 24 hours of table counts, estimated rows, data and index allocation, and table read and write rates. Sampling runs once per minute. The instance graphs and Discord summary remain server-wide. Only the local dashboard SQLite database stores the sampled names and statistics.
+
+The monitor discovers non-system databases visible to its account. A new account with no grants can have an empty list. On MariaDB 11.4 the following grant exposed metadata without allowing access to application rows. Substitute an exact database name and the existing monitoring account's host. Escape wildcard characters in database grants. Repeat for each database you want to monitor.
+
+```sql
+GRANT REFERENCES ON `luckperms`.* TO 'papermcdash_monitor'@'192.0.2.10';
+```
+
+Optional activity graphs need Performance Schema enabled with table I/O instrumentation. Check with `SHOW VARIABLES LIKE 'performance_schema';`. The following additional grant exposes instance-wide table names and I/O counters to the monitoring account. The dashboard only displays activity for databases already visible in its inventory.
+
+```sql
+GRANT SELECT ON performance_schema.table_io_waits_summary_by_table
+TO 'papermcdash_monitor'@'192.0.2.10';
+```
+
+Rates count table operations, so one SQL statement may account for multiple reads or writes. Missing counters, restarts and gaps leave rates blank until two suitable samples are available. The monitor never reads plugin table contents or changes MariaDB settings.
+
+### Performance analysis
+
+Open **Database → Performance analysis** as a signed-in administrator. The dashboard samples once a minute and saves up to 30 days of local aggregates in intervals of up to 15 minutes. Choose 7 or 30 days. Collection starts on upgrade. Analysis includes visible database names and operation totals, aggregate player counts when the companion is live, and selected global settings. No SQL text or player names are collected for this feature.
+
+For SQL timing, enable Performance Schema and grant access to the aggregate statement summary using the existing monitoring account's exact host.
+
+```sql
+GRANT SELECT ON performance_schema.events_statements_summary_global_by_event_name
+TO 'papermcdash_monitor'@'YOUR_EXISTING_HOST';
+```
+
+The SQL duration is the change in recorded statement time divided by the change in statement count, including monitoring queries. It depends on the server's instrumentation. The separate monitor response graph includes network time. Missing or reset counters leave gaps. The workload table uses the table I/O grant above. At least 80% reads or writes is labeled read-heavy or write-heavy respectively.
+
+The dashboard observes adaptive hashing, buffer pool size, connection limit, table cache, flush-at-commit mode, slow query threshold and Performance Schema status. Changes are timestamped when first observed. No settings are changed automatically. Allow 48 hours before and after a single change. Select a change to compare up to 48 hours on each side, stopping at adjacent changes. Each interval needs at least ten minutes of throughput and SQL timing and ten live player readings. Matching pairs use similar player counts (within one) and queries per second (within 20%). Each interval is used once.
+
+Confidence labels are heuristics. Fewer than eight pairs, multiple simultaneous changes, less than 70% directional agreement or a mean difference below 5% are inconclusive. Higher confidence requires 96 pairs and 85% agreement. Workload mix and external load can still affect the result.
+
 ## Personal notifications
 
 Open **Notifications** in the sidebar. Each dashboard OIDC account has its own settings for this server. Basic authentication uses one shared admin profile. Without authentication, only a local loopback connection can manage a separate local profile. No destinations are enabled by default.

@@ -328,6 +328,10 @@ func (app *dashboard) routes(password string) http.Handler {
 	api.HandleFunc("PUT /api/source", app.updateSource)
 	if app.notifications != nil {
 		if monitor := app.notifications.maria; monitor != nil {
+			if authenticated {
+				api.HandleFunc("GET /api/mariadb/schemas", app.notifications.handleSchemas)
+				api.HandleFunc("GET /api/mariadb/analysis", app.notifications.handleAnalysis)
+			}
 			api.HandleFunc("GET /api/mariadb/history", app.notifications.mariaHistory)
 			api.HandleFunc("GET /api/mariadb", func(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 200, monitor.latest.Load())

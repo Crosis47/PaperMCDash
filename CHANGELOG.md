@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Database performance analysis with 7-day and 30-day trends, observed configuration changes, optional statement timing, workload summaries and matched before-and-after comparisons.
+- Admin-only per-database inventory and 24-hour graphs for storage, tables, estimated rows and optional MariaDB table I/O.
+
 ## [0.2.0-beta.26] - 2026-12-18
 
 ### Added

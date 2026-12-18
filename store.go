@@ -58,6 +58,16 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		scope TEXT NOT NULL, recipient TEXT NOT NULL, setting TEXT NOT NULL, value TEXT NOT NULL,
 		PRIMARY KEY(scope,recipient,setting)
 	);
+	CREATE TABLE IF NOT EXISTS maria_analysis (
+		instance TEXT NOT NULL, checked INTEGER NOT NULL, report TEXT NOT NULL,
+		PRIMARY KEY(instance,checked)
+	);
+	CREATE INDEX IF NOT EXISTS maria_analysis_expiry ON maria_analysis(checked);
+	CREATE TABLE IF NOT EXISTS maria_schemas (
+		instance TEXT NOT NULL, name TEXT NOT NULL, checked INTEGER NOT NULL, stats TEXT NOT NULL,
+		PRIMARY KEY(instance,name,checked)
+	);
+	CREATE INDEX IF NOT EXISTS maria_schemas_expiry ON maria_schemas(checked);
 	CREATE TABLE IF NOT EXISTS maria_history (
 		instance TEXT NOT NULL, checked INTEGER NOT NULL, report TEXT NOT NULL,
 		PRIMARY KEY(instance,checked)
