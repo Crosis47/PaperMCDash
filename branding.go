@@ -150,17 +150,21 @@ func (brand branding) displayName() string {
 	return brand.name
 }
 
-func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth) {
+func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notifications *notifier) {
 	data := struct {
 		Name         string
 		CustomAccent bool
 		CustomLogo   bool
 		OIDC         bool
 		ReadOnly     bool
+		SMTPEnabled  bool
+		SMSEnabled   bool
 		EditorNonce  string
 		Page         string
 	}{
 		Name: brand.displayName(), CustomAccent: brand.stylesheet != "", CustomLogo: len(brand.logo) > 0, OIDC: auth != nil,
+		SMTPEnabled: notifications != nil && notifications.enabled("smtp"),
+		SMSEnabled:  notifications != nil && notifications.enabled("sms"),
 	}
 	for route, name := range map[string]string{
 		"GET /updates/history": "history",

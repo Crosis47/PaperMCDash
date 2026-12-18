@@ -76,6 +76,53 @@ func TestCustomJenkinsJob(t *testing.T) {
 	}
 }
 
+func TestJenkinsProtocolLibVariants(t *testing.T) {
+	const job = "ci.dmulloy2.net/job/ProtocolLib/"
+	source, ok := confirmedProjectSource("https://" + job)
+	if !ok || source.Provider != "Jenkins" {
+		t.Fatal(source)
+	}
+	const artifacts = `{"number":779,"timestamp":1796774400000,"result":"SUCCESS","artifacts":[
+		{"fileName":"ProtocolLib-Spigot.jar","relativePath":"build/libs/ProtocolLib-Spigot.jar"},
+		{"fileName":"ProtocolLib.jar","relativePath":"build/libs/ProtocolLib.jar"}]}`
+	for _, tc := range []struct {
+		name, filename, installed, metadata string
+		current                             bool
+	}{
+		{"paper", "ProtocolLib.jar", "paper", artifacts, true},
+		{"spigot", "ProtocolLib-Spigot.jar", "other", artifacts, true},
+		{"different digest", "ProtocolLib.jar", "older", artifacts, false},
+		{"ambiguous", "ProtocolLib-custom.jar", "paper", artifacts, false},
+		{"duplicate filename", "ProtocolLib.jar", "paper", strings.ReplaceAll(artifacts, "ProtocolLib-Spigot.jar", "ProtocolLib.jar"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fakeCatalog(t, "", map[string]string{
+				job + "lastSuccessfulBuild/api/json":                   tc.metadata,
+				job + "779/artifact/build/libs/ProtocolLib.jar":        "paper",
+				job + "779/artifact/build/libs/ProtocolLib-Spigot.jar": "other",
+			})
+			c.publicClient.Transport = c.client.Transport
+			c.beginScan()
+			hash, err := fileSHA256(t.Context(), strings.NewReader(tc.installed))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := Plugin{Key: "protocollib", Name: "ProtocolLib", Filename: tc.filename, Version: "5.5.0-SNAPSHOT", Size: 5, SHA256: hash, Choice: &source}
+			p.Sources = sourceListings(p, nil, nil)
+			c.checkRelease(t.Context(), p, &p.Sources[0], "26.3")
+			l := p.Sources[0]
+			updates := availableUpdates([]Plugin{p})
+			if tc.current {
+				if l.ReleaseState != "current" || l.Match == nil || l.Match.Version != "Build #779" || l.Match.Asset != tc.filename || l.Match.Digest != "SHA-256" || len(updates) != 0 {
+					t.Fatalf("expected verified installed build, got %+v, updates: %v", l, updates)
+				}
+			} else if l.ReleaseState != "build-channel" || l.Match != nil || len(updates) != 1 || updates[0].Status != "review" {
+				t.Fatalf("expected unverified build, got %+v, updates: %v", l, updates)
+			}
+		})
+	}
+}
+
 func TestPublicSourceBoundaries(t *testing.T) {
 	client := newPublicSourceClient()
 	for _, raw := range []string{"http://example.org/a.jar", "https://user:pass@example.org/a.jar", "https://example.org:8443/a.jar", "https://127.0.0.1/a.jar", "https://[::ffff:10.1.1.2]/a.jar", "https://169.254.169.254/a.jar", "https://[::1]/a.jar"} {

@@ -864,6 +864,7 @@ body { --pane-width: clamp(392px, 30vw, 570px); }
 .log-line mark { background: #ffdc75; color: #251b00; border-radius: 2px; }
 #notify-grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit,minmax(min(100%,420px),1fr)); padding-bottom: 32px; }
 #notify-grid form { min-width: 0; display: flex; flex-direction: column; }
+#notify-smtp .notify-fields { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
 .notify-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),1fr)); }
 .notify-fields, #notify-grid fieldset, .notify-footer { padding: 16px 20px; }
 .notify-fields label, #notify-grid fieldset { display: grid; gap: 6px; min-width: 0; }

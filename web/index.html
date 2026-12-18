@@ -316,18 +316,40 @@
           <small>Copy the webhook URL from the channel’s integration settings. Alerts won’t ping users or roles.</small>
         </div>
       </form>
+      {{if .SMTPEnabled}}
       <form id="notify-smtp" class="inventory" autocomplete="off" method="post">
         <div class="inventory-toolbar"><h2>Email via SMTP</h2><span class="badge"></span></div>
         <div class="notify-fields">
-          <label>SMTP host<input name="host" required placeholder="smtp.example.org"></label>
-          <label>Port and encryption<select name="port"><option value="587">587 · STARTTLS</option><option value="465">465 · TLS</option><option value="2525">2525 · STARTTLS</option><option value="25">25 · STARTTLS</option></select></label>
-          <label>Username<input name="username" placeholder="Optional" autocomplete="off"></label>
-          <label>Password<input name="password" type="password" autocomplete="new-password" placeholder="App password"></label>
-          <label>From address<input name="from" type="email" required placeholder="alerts@example.org"></label>
-          <label>Deliver to<input name="to" type="email" required placeholder="you@example.org"></label>
-          <small>Use a public mail server. Re-enter your password if you change the host, port or username.</small>
+          <label>Recipient address<input name="to" type="email" required placeholder="you@example.org"></label>
+          <button type="submit">Send test</button>
+          <small role="status">Changes save automatically. Clear the address to remove it.</small>
         </div>
       </form>
+      {{end}}
+      <form id="notify-telegram" class="inventory" autocomplete="off" method="post">
+        <div class="inventory-toolbar"><h2>Telegram</h2><span class="badge"></span></div>
+        <div class="notify-fields">
+          <label>Bot token<input name="secret" type="password" autocomplete="new-password" required placeholder="Token from @BotFather"></label>
+          <label>Chat ID<input name="to" required placeholder="Numeric chat ID"></label>
+          <small>Start a conversation with your bot or add it to a group before sending a test.</small>
+        </div>
+      </form>
+      <form id="notify-ntfy" class="inventory" autocomplete="off" method="post">
+        <div class="inventory-toolbar"><h2>ntfy push</h2><span class="badge"></span></div>
+        <div class="notify-fields">
+          <label>Topic on ntfy.sh<input name="secret" type="password" autocomplete="new-password" required placeholder="Random topic, 20–64 characters"></label>
+          <small>Subscribe to the same topic in the ntfy app. Anyone who knows this public topic can read or post alerts. Use a long random name and keep it secret.</small>
+        </div>
+      </form>
+      {{if .SMSEnabled}}
+      <form id="notify-sms" class="inventory" autocomplete="off" method="post">
+        <div class="inventory-toolbar"><h2>SMS</h2><span class="badge"></span></div>
+        <div class="notify-fields">
+          <label>Recipient number<input name="to" type="tel" required placeholder="+12025550123"></label>
+          <small>Use a number approved by the server administrator. Tests and alerts use the gateway phone’s SMS plan. Carrier charges may apply.</small>
+        </div>
+      </form>
+      {{end}}
     </div>
   </main>
   {{end}}

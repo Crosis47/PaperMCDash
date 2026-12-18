@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Per-user Telegram bot and ntfy.sh push alerts, plus optional SMS through an Android gateway with an administrator-approved recipient list.
+
+### Changed
+
+- Email notifications now require container configuration via `PPU_SMTP_HOST` and `PPU_SMTP_FROM`, with optional port and credentials. The email panel is hidden until configured. Recipient and notification choices save automatically.
+
+### Fixed
+
+- Jenkins jobs with multiple JAR variants now prefer a unique installed filename match. The Plugins page shows the verified build number beside the installed version and removes matching builds from the update list.
+
 ## [0.2.0-beta.19] - 2026-12-18
 
 ### Added

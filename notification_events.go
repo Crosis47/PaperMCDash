@@ -21,8 +21,8 @@ func (n *notifier) emit(ctx context.Context, kind, key, body string) {
 	}
 	_, err := n.store.db.ExecContext(ctx, `INSERT OR IGNORE INTO notification_queue(scope,owner,channel,event_id,body)
 		SELECT scope,owner,channel,?,? FROM notification_settings
-		WHERE scope=? AND instr(events,?)>0 AND NOT EXISTS
-		(SELECT 1 FROM skipped_updates WHERE server_path=? AND update_id=?)`, kind+":"+key, body, n.scope, ","+kind+",", n.directory, key)
+		WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND instr(events,?)>0 AND NOT EXISTS
+		(SELECT 1 FROM skipped_updates WHERE server_path=? AND update_id=?)`, kind+":"+key, body, n.scope, n.smtp != nil, n.sms != nil, ","+kind+",", n.directory, key)
 	if err != nil && ctx.Err() == nil {
 		log.Print("Cannot queue dashboard notification")
 	}
@@ -227,8 +227,8 @@ func (n *notifier) monitorHealth(ctx context.Context) {
 			return
 		case <-ticker.C:
 			var active bool
-			if err := n.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_settings WHERE scope=? AND
-				(events LIKE '%,heartbeat,%' OR events LIKE '%,tps,%' OR events LIKE '%,mspt,%' OR events LIKE '%,empty,%' OR events LIKE '%,restart,%'))`, n.scope).Scan(&active); err != nil || !active {
+			if err := n.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_settings WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND
+				(events LIKE '%,heartbeat,%' OR events LIKE '%,tps,%' OR events LIKE '%,mspt,%' OR events LIKE '%,empty,%' OR events LIKE '%,restart,%'))`, n.scope, n.smtp != nil, n.sms != nil).Scan(&active); err != nil || !active {
 				health = notificationHealth{}
 				continue
 			}
@@ -259,7 +259,7 @@ func (n *notifier) flush(ctx context.Context) error {
 	db := n.store.db
 	now := time.Now().Unix()
 	var owner, channel string
-	err := db.QueryRowContext(ctx, "SELECT owner,channel FROM notification_queue WHERE scope=? AND tries<3 AND due<=? ORDER BY due,rowid LIMIT 1", n.scope, now).Scan(&owner, &channel)
+	err := db.QueryRowContext(ctx, "SELECT owner,channel FROM notification_queue WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND tries<3 AND due<=? ORDER BY due,rowid LIMIT 1", n.scope, n.smtp != nil, n.sms != nil, now).Scan(&owner, &channel)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -289,6 +289,9 @@ func (n *notifier) flush(ctx context.Context) error {
 		}
 		batch = append(batch, i)
 		text.WriteString(body + "\n")
+		if channel == "sms" {
+			break
+		}
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil || len(batch) == 0 {
@@ -304,6 +307,9 @@ func (n *notifier) flush(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	result := "Delivered"
+	if channel == "sms" {
+		result = "Accepted by SMS gateway"
+	}
 	for _, i := range batch {
 		tries, due := 3, int64(0)
 		if !ok {

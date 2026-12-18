@@ -296,7 +296,7 @@ func (app *dashboard) routes(password string) http.Handler {
 	for _, route := range []string{"GET /styles.css", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
 		api.Handle(route, static)
 	}
-	app.branding.registerRoutes(api, app.oidc)
+	app.branding.registerRoutes(api, app.oidc, app.notifications)
 	if app.oidc != nil {
 		app.registerAuthRoutes(api)
 	}

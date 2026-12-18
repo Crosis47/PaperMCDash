@@ -133,9 +133,40 @@ Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To mi
 
 Open **Notifications** in the sidebar. Each dashboard OIDC account has its own settings for this server. Basic authentication uses one shared admin profile. Without authentication, only a local loopback connection can manage a separate local profile. No destinations are enabled by default.
 
-1. Paste a Discord channel webhook URL or enter a public SMTP hostname, sender and recipient. Port 465 uses implicit TLS. Ports 587, 2525 and 25 require STARTTLS. Use an app password if your provider requires one. SMTP supports PLAIN authentication over TLS or a relay that needs no login.
-2. Select events separately for each channel. **Send test** sends one message using the current fields without saving changes. **Save changes** applies to that channel only.
-3. Clear all event choices and save to pause. **Remove** deletes the destination and its pending messages. Saved webhook URLs and passwords stay masked. Leave a secret blank to keep it, or re-enter the SMTP password when changing the server, port or username.
+For **Discord**, paste a webhook URL, choose events and select **Save changes**. Leave the masked webhook blank to keep it. **Send test** tests the current fields without saving. **Remove** deletes the destination and pending messages.
+
+For **Telegram**, create a bot with [@BotFather](https://t.me/BotFather). Start a conversation with it or add it to a group. Enter its bot token and the numeric chat ID, including the minus sign for a group. Use a dedicated bot that can send messages to that chat. See the [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage).
+
+For **ntfy push**, subscribe in the [ntfy app](https://ntfy.sh/) to a random topic on ntfy.sh. Enter the identical topic in the dashboard. Use 20–64 letters, digits, underscores or hyphens. Anyone with that topic can read or publish messages. Use a password manager to generate a unique topic and avoid this channel for sensitive alerts.
+
+Telegram tokens and ntfy topics are encrypted with the dashboard's notification settings. Leave the masked field blank when editing an existing subscription to retain it. Choose events, then select **Save changes**.
+
+**SMS** is optional. [SMS Gateway for Android in local mode](https://docs.sms-gate.app/getting-started/local-server/) can send through an Android phone with an active SIM instead of a separate commercial SMS account. The phone must stay reachable from the dashboard. Carrier charges, multipart messages and retries can apply. Use a dedicated gateway phone if you do not want recipients to see your personal number.
+
+Set the following in the dashboard container and recreate it. The URL must point to the gateway's message endpoint. Prefer HTTPS. Plain HTTP is accepted only for private or loopback IP addresses and exposes credentials on that network. Use it only on a trusted, isolated network. Never expose the phone's API to the internet.
+
+```dotenv
+PPU_SMS_URL=http://192.168.1.50:8080/message
+PPU_SMS_USERNAME=gateway-user
+PPU_SMS_PASSWORD='replace-with-gateway-password'
+PPU_SMS_RECIPIENTS=+12025550123,+12025550124
+```
+
+The comma-separated list controls which numbers dashboard users may text. An approved number must include its country code and leading plus sign. SMS starts with no events selected. Choose only essential alerts. Each event is shortened to at most 150 characters and submitted separately. A successful test means the gateway accepted the request. Confirm receipt on the destination phone.
+
+**Email via SMTP** appears only when the dashboard container has a valid SMTP configuration. Enter a **Recipient address**, choose the alerts you want and use **Send test** to check delivery. Email changes save automatically when you leave the address field or toggle an event. Clear all events to pause delivery or clear the address to remove the subscription.
+
+To enable email, use the SMTP entries in `compose.example.yaml`, set these variables in `.env` and recreate the dashboard container.
+
+```dotenv
+PPU_SMTP_HOST=smtp.example.org
+PPU_SMTP_PORT=587
+PPU_SMTP_FROM=alerts@example.org
+PPU_SMTP_USERNAME=alerts@example.org
+PPU_SMTP_PASSWORD='your-app-password'
+```
+
+The host must be public. Port 587 is the default. Ports 587, 2525 and 25 require STARTTLS. Port 465 uses implicit TLS. Supply both credentials for PLAIN authentication over TLS or omit both for an unauthenticated relay. Only the recipient and event choices are user-specific. Existing recipients and subscriptions are retained, and previously saved server credentials are ignored. Without valid SMTP settings the dashboard suspends email delivery and queues no new emails.
 
 | Event group | When alerts arrive |
 | --- | --- |
@@ -474,7 +505,7 @@ When a rate-limited response includes a retry time, the Sources page and source 
 | Guizhan Resources | Finds Paper-family plugins, checks Minecraft compatibility and published SHA-256 or SHA-512 hashes, and links to hosted JARs. |
 | LuckPerms | Reads the official version and links to the matching Bukkit download. |
 | Blob Builds | Accepts a project channel URL such as `https://blob.build/project/Slimefun4/Dev`, previews its latest build, and checks its published SHA-256. |
-| Jenkins | Confirm a public job, build or artifact URL to follow the latest successful build, including jobs inside folders. When there is one matching JAR or a single candidate and the installed file is at most 32 MiB, the dashboard compares SHA-256 and caches the digest for 24 hours per build. Direct staging is limited to matching artifacts on CodeMC, Athion, Ender Zone and ci.lucko.me. |
+| Jenkins | Confirm a public job, build or artifact URL to follow the latest successful build, including jobs inside folders. When several variants match, a unique installed filename takes priority. For one matching JAR or a single candidate, the dashboard compares SHA-256 for installed files up to 32 MiB and caches the digest for 24 hours per artifact. An exact match shows the installed build number alongside the plugin version. Direct staging is limited to matching artifacts on CodeMC, Athion, Ender Zone and ci.lucko.me. |
 | Direct JAR | Reads the plugin descriptor and compares SHA-256 for a public download up to 128 MiB. The plugin name and main class must match. A changed file with the same version goes to review. The temporary JAR is removed after inspection and the result is cached for 15 minutes. |
 | Maven | Accepts a confirmed artifact directory URL on Maven Central or the EssentialsX releases repository. Shows the published release version. |
 | BuiltByBit, MineBBS, HiMCBBS, MCModels, and ModRepo | Keeps a link to the listing or download page in Details. |

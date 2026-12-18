@@ -40,6 +40,11 @@ func notificationDashboard(t *testing.T) *dashboard {
 }
 
 func TestNotificationAccounts(t *testing.T) {
+	t.Setenv("PPU_SMTP_HOST", "smtp.example.org")
+	t.Setenv("PPU_SMTP_PORT", "465")
+	t.Setenv("PPU_SMTP_FROM", "a@example.org")
+	t.Setenv("PPU_SMTP_USERNAME", "user")
+	t.Setenv("PPU_SMTP_PASSWORD", "topsecret")
 	app := notificationDashboard(t)
 	n := app.notifications
 	handler := app.routes("")
@@ -62,7 +67,7 @@ func TestNotificationAccounts(t *testing.T) {
 	}
 	empty := notificationConfig{}
 	call("", "GET", empty, 401)
-	smtp := notificationConfig{Channel: "smtp", Host: "smtp.example.org", Port: 465, Username: "user", Password: "topsecret", From: "a@example.org", To: "b@example.org", Events: []string{"verified"}}
+	smtp := notificationConfig{Channel: "smtp", To: "b@example.org", Events: []string{"verified"}}
 	call("a", "PUT", smtp, 200)
 	call("b", "PUT", smtp, 400)
 	discord := notificationConfig{Channel: "discord", Webhook: testHook, Events: []string{"empty"}}
@@ -70,22 +75,19 @@ func TestNotificationAccounts(t *testing.T) {
 	if got := call("b", "GET", empty, 200); strings.Contains(got, "secret") || strings.Contains(got, "example.org") || !strings.Contains(got, "empty") {
 		t.Fatal(got)
 	}
-	if got := call("again", "GET", empty, 200); strings.Contains(got, "secret") || !strings.Contains(got, "b@example.org") || strings.Contains(got, "empty") {
+	if got := call("again", "GET", empty, 200); strings.Contains(got, "secret") || strings.Contains(got, "smtp.example.org") || strings.Contains(got, "a@example.org") || !strings.Contains(got, "b@example.org") || strings.Contains(got, "empty") {
 		t.Fatal(got)
 	}
 	var count int
 	if err := app.db.QueryRow("SELECT count(*) FROM notification_settings WHERE instr(config,'secret')>0 OR instr(config,'example.org')>0").Scan(&count); err != nil || count != 0 {
 		t.Fatal("plaintext in settings", err)
 	}
-	smtp.Password = ""
-	smtp.Host = "other.example.org"
-	call("a", "POST", smtp, 400)
-	smtp.Host = "smtp.example.org"
+	call("a", "POST", notificationConfig{Channel: "smtp", To: "invalid"}, 400)
 	var calls int
 	n.send = func(_ context.Context, c notificationConfig, _ string) error {
 		calls++
-		if c.Password != "topsecret" {
-			t.Fatal("lost stored secret")
+		if c.Password != "topsecret" || c.Host != "smtp.example.org" || c.Port != 465 || c.From != "a@example.org" || c.To != smtp.To || c.Username != "user" {
+			t.Fatal("missing environment transport or user recipient")
 		}
 		return nil
 	}
@@ -97,6 +99,78 @@ func TestNotificationAccounts(t *testing.T) {
 	call("b", "DELETE", discord, 200)
 	if strings.Contains(call("b", "GET", empty, 200), "empty") {
 		t.Fatal("not removed")
+	}
+}
+
+func TestSMTPEnvironment(t *testing.T) {
+	for _, key := range []string{"HOST", "FROM", "USERNAME", "PASSWORD", "PORT"} {
+		t.Setenv("PPU_SMTP_"+key, "")
+	}
+	app := notificationDashboard(t)
+	n := app.notifications
+	ctx := t.Context()
+	c := notificationConfig{Channel: "smtp", To: "recipient@example.org", Events: []string{"available"}}
+	if err := n.save(ctx, "owner", c, false); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: "session", Value: "a"})
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		app.routes("").ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	const endpoint = "/api/notifications"
+	if strings.Contains(request("GET", "/notifications", "", 200), "notify-smtp") || strings.Contains(request("GET", endpoint, "", 200), "smtp") {
+		t.Fatal("unconfigured SMTP visible")
+	}
+	request("PUT", endpoint, `{"channel":"smtp","to":"me@example.org"}`, 400)
+	request("POST", endpoint+"/test", `{"channel":"smtp","to":"me@example.org"}`, 400)
+	n.emit(ctx, "available", "disabled", "should not queue")
+	t.Setenv("PPU_SMTP_HOST", "smtp.example.org")
+	if smtpFromEnv() != nil {
+		t.Fatal("missing sender accepted")
+	}
+	t.Setenv("PPU_SMTP_FROM", "sender@example.org")
+	t.Setenv("PPU_SMTP_USERNAME", "username")
+	if smtpFromEnv() != nil {
+		t.Fatal("missing password accepted")
+	}
+	t.Setenv("PPU_SMTP_USERNAME", "")
+	t.Setenv("PPU_SMTP_PORT", "bad")
+	if smtpFromEnv() != nil {
+		t.Fatal("invalid port accepted")
+	}
+	t.Setenv("PPU_SMTP_PORT", "")
+	n.smtp = smtpFromEnv()
+	if n.smtp == nil || n.smtp.Port != 587 {
+		t.Fatal("expected default STARTTLS port")
+	}
+	request("PUT", endpoint, `{"channel":"smtp","to":"me@example.org","host":"other.example.org"}`, 400)
+	if !strings.Contains(request("GET", "/notifications", "", 200), "notify-smtp") {
+		t.Fatal("SMTP hidden")
+	}
+	n.emit(ctx, "available", "enabled", "queued")
+	calls := 0
+	n.send = func(_ context.Context, got notificationConfig, body string) error {
+		calls++
+		if got.Host != "smtp.example.org" || got.To != c.To || strings.Contains(body, "should not queue") {
+			t.Fatal("unexpected queued email")
+		}
+		return nil
+	}
+	n.smtp = nil
+	if err := n.flush(ctx); err != nil || calls != 0 {
+		t.Fatal("disabled SMTP delivered", err)
+	}
+	n.smtp = smtpFromEnv()
+	if err := n.flush(ctx); err != nil || calls != 1 {
+		t.Fatal("enabled SMTP failed", err)
 	}
 }
 

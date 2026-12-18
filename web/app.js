@@ -80,7 +80,7 @@ function sourceStatus(plugin) {
 
 function releaseStatus(item) {
   switch (item.releaseState) {
-    case 'current': return ['Matches installed JAR', ''];
+    case 'current': return item.provider === 'Jenkins' ? ['Up to date', 'good'] : ['Matches installed JAR', ''];
     case 'same-version': return ['Same version installed', ''];
     case 'newer-release': return ['Newer release', 'good'];
     case 'installed-newer': return ['Installed build is newer', ''];
@@ -167,11 +167,18 @@ const filters = {
   issues: (plugin) => Boolean(plugin.issues?.length),
 };
 
+function installedVersion(plugin) {
+  const build = plugin.sources?.find(source => source.tracked && source.provider === 'Jenkins'
+    && source.match?.digest === 'SHA-256')?.match.version;
+  if (!build || build === plugin.version) return plugin.version;
+  return plugin.version ? `${plugin.version} (${build})` : build;
+}
+
 function renderTable() {
   const query = $('search').value.trim().toLowerCase();
   const filter = filters[$('filter').value] || filters.all;
   const results = state.plugins.filter((plugin) => filter(plugin) && [
-    plugin.name, plugin.filename, plugin.version, ...(plugin.sources || []).flatMap((source) => [
+    plugin.name, plugin.filename, installedVersion(plugin), ...(plugin.sources || []).flatMap((source) => [
       source.provider, source.project, source.release?.version, source.latestRelease?.version,
     ]),
   ].some((value) => value?.toLowerCase().includes(query)));
@@ -185,7 +192,7 @@ function renderTable() {
     if (plugin.name) title.append(element('small', plugin.filename));
     if (plugin.issues?.length) title.append(element('span', plugin.duplicate ? 'Duplicate plugin name' : 'JAR issue', 'badge issue'));
     const installed = element('td');
-    installed.append(element('span', plugin.version || '—', 'version'));
+    installed.append(element('span', installedVersion(plugin) || '—', 'version'));
     if (plugin.apiVersion) installed.append(element('small', `API ${plugin.apiVersion}`));
     const source = element('td');
     const [sourceLabel, provider, sourceStyle, suggested] = sourceStatus(plugin);
@@ -1574,7 +1581,7 @@ function renderDetails(plugin) {
   details.append(renderSourceListings(plugin));
   const fields = element('dl', '', 'metadata');
   for (const [label, value, code] of [
-    ['Installed version', plugin.version], ['Descriptor', plugin.descriptor], ['Main class', plugin.main, true], ['API version', plugin.apiVersion],
+    ['Installed version', installedVersion(plugin)], ['Descriptor', plugin.descriptor], ['Main class', plugin.main, true], ['API version', plugin.apiVersion],
     ['Authors', plugin.authors], ['Contributors', plugin.contributors], ['Website', plugin.website], ['BukkitDev URL', plugin.devUrl],
     ['Required plugins', plugin.required], ['Optional plugins', plugin.optional], ['Loads before', plugin.loadBefore], ['Provides', plugin.provides],
     ['Libraries', plugin.libraries], ['Commands', plugin.commands], ['Permissions', plugin.permissions], ['Maven entries', plugin.maven],
@@ -2165,6 +2172,57 @@ $('console-form').addEventListener('submit', async (event) => {
   }
 });
 
+function setupEmail(form, settings, endpoint) {
+  const recipient = form.elements.to;
+  const feedback = form.querySelector('[role=status]');
+  const badge = form.querySelector('.badge');
+  const test = form.querySelector('button');
+  const boxes = [...form.querySelectorAll('[name=events]')];
+  recipient.value = settings.config.to || '';
+  for (const box of boxes) box.checked = settings.config.events?.includes(box.value) || false;
+  function status(saved, active) {
+    badge.textContent = !saved ? 'Not configured' : active ? 'Active' : 'Paused';
+    badge.classList.toggle('good', saved && active);
+  }
+  status(settings.saved, settings.config.events?.length > 0);
+  if (settings.result) feedback.textContent = settings.result;
+  let pending = Promise.resolve();
+  function update(testing, clearing = false) {
+    const to = recipient.value.trim();
+    if (!to && !clearing && !testing) {
+      feedback.textContent = 'Enter a recipient address to save these choices.';
+      return;
+    }
+    if ((to || testing) && !recipient.reportValidity()) return;
+    const events = boxes.filter(box => box.checked).map(box => box.value);
+    const config = { channel: 'smtp', to, events };
+    if (testing) test.disabled = true;
+    // Serialize saves so a slow response cannot undo a later toggle.
+    pending = pending.then(async () => {
+      feedback.textContent = testing ? 'Sending test…' : 'Saving…';
+      try {
+        await request(endpoint + (testing ? '/test' : ''), {
+          method: testing ? 'POST' : to ? 'PUT' : 'DELETE',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config),
+        });
+        if (!testing) {
+          status(Boolean(to), events.length > 0);
+        }
+        feedback.textContent = testing ? 'Test sent.' : to ? 'Changes saved.' : 'Recipient removed.';
+      } catch (error) {
+        feedback.textContent = (testing ? '' : 'Changes not saved. ') + error.message;
+      } finally {
+        if (testing) test.disabled = false;
+      }
+    });
+  }
+  form.addEventListener('change', event => update(false, event.target === recipient));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    update(true);
+  });
+}
+
 async function setupNotifications() {
   const groups = [
     ['Plugin checks', [
@@ -2193,8 +2251,9 @@ async function setupNotifications() {
     $('notify-loading').textContent = error.message;
     return;
   }
-  for (const channel of ['discord', 'smtp']) {
+  for (const channel of ['discord', 'smtp', 'telegram', 'ntfy', 'sms']) {
     const form = $('notify-' + channel);
+    if (!form || !settings[channel]) continue;
     const fields = form.elements;
     for (const [heading, events] of groups) {
       const group = element('fieldset');
@@ -2210,6 +2269,10 @@ async function setupNotifications() {
       }
       form.append(group);
     }
+    if (channel === 'smtp') {
+      setupEmail(form, settings[channel], endpoint);
+      continue;
+    }
     const footer = element('div', '', 'notify-footer');
     const actions = element('div', '', 'form-actions');
     const result = element('small');
@@ -2222,16 +2285,17 @@ async function setupNotifications() {
     actions.append(save, test, remove);
     footer.append(actions, result, feedback);
     form.append(footer);
-    function render({ saved, config, hasPassword, result: last }) {
+    const secret = fields.webhook || fields.secret;
+    const placeholder = secret?.placeholder;
+    function render({ saved, config, result: last }) {
       form.reset();
-      for (const key of ['host', 'port', 'from', 'to', 'username']) {
-        if (config[key]) fields[key].value = config[key];
+      if (fields.to) fields.to.value = config.to || '';
+      if (secret) {
+        secret.value = '';
+        secret.placeholder = saved ? 'Saved · leave blank to keep' : placeholder;
+        secret.required = !saved;
       }
-      const secret = fields.webhook || fields.password;
-      secret.value = '';
-      secret.placeholder = (fields.webhook ? saved : hasPassword) ? 'Saved · leave blank to keep' : fields.webhook ? 'https://discord.com/api/webhooks/…' : 'App password';
-      if (fields.webhook) fields.webhook.required = !saved;
-      const events = saved ? config.events || [] : ['available', 'failed', 'heartbeat'];
+      const events = saved || channel === 'sms' ? config.events || [] : ['available', 'failed', 'heartbeat'];
       for (const box of form.querySelectorAll('[name=events]')) box.checked = events.includes(box.value);
       const badge = form.querySelector('.badge');
       badge.textContent = !saved ? 'Not configured' : !events.length ? 'Paused' : 'Active';
@@ -2247,7 +2311,6 @@ async function setupNotifications() {
       if (deleting && !confirm('Remove this destination and its saved credentials?')) return;
       const data = new FormData(form);
       const config = deleting ? { channel } : { ...Object.fromEntries(data), channel, events: data.getAll('events') };
-      if (config.port) config.port = Number(config.port);
       feedback.textContent = testing ? 'Sending test…' : 'Saving…';
       for (const control of fields) control.disabled = true;
       try {
@@ -2256,7 +2319,8 @@ async function setupNotifications() {
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config),
         });
         if (!testing) render((await request(endpoint))[channel]);
-        feedback.textContent = testing ? 'Test sent. Changes have not been saved.' : deleting ? 'Destination removed.' : 'Settings saved.';
+        const sent = channel === 'sms' ? 'Test accepted by SMS gateway.' : 'Test sent.';
+        feedback.textContent = testing ? sent + ' Changes have not been saved.' : deleting ? 'Destination removed.' : 'Settings saved.';
       } catch (error) {
         feedback.textContent = error.message;
       } finally {

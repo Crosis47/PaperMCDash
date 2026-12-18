@@ -24,12 +24,32 @@ var discordHook = regexp.MustCompile("^https://(?:canary\\.|ptb\\.)?discord\\.co
 var mailHost = regexp.MustCompile("^[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+$")
 
 func (c notificationConfig) validate() error {
-	if c.Channel == "discord" {
+	switch c.Channel {
+	case "telegram":
+		if !botToken.MatchString(c.Secret) || !chatID.MatchString(c.To) {
+			return errors.New("Enter a Telegram bot token and numeric chat ID.")
+		}
+	case "ntfy":
+		if !topicName.MatchString(c.Secret) {
+			return errors.New("Use a private, random topic name of 20–64 letters, numbers, underscores or hyphens.")
+		}
+	case "sms":
+		if !phoneNumber.MatchString(c.To) {
+			return errors.New("Enter an international phone number with a leading +.")
+		}
+	case "smtp":
+		return validateAddress(c.To)
+	case "discord":
 		if !discordHook.MatchString(c.Webhook) || len(c.Webhook) > 512 {
 			return errors.New("Enter a Discord webhook URL from discord.com.")
 		}
-		return nil
+	default:
+		return errors.New("Invalid notification channel.")
 	}
+	return nil
+}
+
+func (c notificationConfig) validateSMTP() error {
 	if !mailHost.MatchString(c.Host) || len(c.Host) > 253 || (c.Port != 465 && c.Port != 587 && c.Port != 2525 && c.Port != 25) {
 		return errors.New("Enter a public SMTP hostname and port 465, 587, 2525 or 25.")
 	}
@@ -37,13 +57,15 @@ func (c notificationConfig) validate() error {
 		return errors.New("Use a public SMTP server.")
 	}
 	if (c.Username == "") != (c.Password == "") || strings.ContainsAny(c.Username+c.Password, "\r\n\x00") {
-		return errors.New("Provide both SMTP username and password, or leave both blank. Re-enter the password when changing servers.")
+		return errors.New("Provide both SMTP username and password, or leave both blank.")
 	}
-	for _, raw := range []string{c.From, c.To} {
-		addr, err := mail.ParseAddress(raw)
-		if err != nil || raw != addr.Address || strings.ContainsAny(raw, "\r\n<>") || len(raw) > 254 {
-			return errors.New("Enter a single plain email address in each address field.")
-		}
+	return validateAddress(c.From)
+}
+
+func validateAddress(raw string) error {
+	addr, err := mail.ParseAddress(raw)
+	if err != nil || raw != addr.Address || strings.ContainsAny(raw, "\r\n<>") || len(raw) > 254 {
+		return errors.New("Enter a single plain email address.")
 	}
 	return nil
 }
@@ -52,10 +74,19 @@ func sendNotification(ctx context.Context, c notificationConfig, body string) er
 	if err := c.validate(); err != nil {
 		return err
 	}
-	if c.Channel == "discord" {
+	if c.Channel == "sms" {
+		return sendMobile(ctx, &http.Client{}, c, body)
+	}
+	if c.Channel != "smtp" {
 		client := newPublicSourceClient()
 		defer client.CloseIdleConnections()
+		if c.Channel != "discord" {
+			return sendMobile(ctx, client, c, body)
+		}
 		return sendDiscord(ctx, client, c.Webhook, body)
+	}
+	if err := c.validateSMTP(); err != nil {
+		return err
 	}
 	dialer := net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)

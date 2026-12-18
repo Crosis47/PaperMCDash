@@ -8,27 +8,32 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 type notificationConfig struct {
-	Channel  string   `json:"channel"`
-	Events   []string `json:"events"`
-	Webhook  string   `json:"webhook,omitempty"`
-	Host     string   `json:"host,omitempty"`
-	Port     int      `json:"port,omitempty"`
-	Username string   `json:"username,omitempty"`
-	Password string   `json:"password,omitempty"`
-	From     string   `json:"from,omitempty"`
-	To       string   `json:"to,omitempty"`
+	Channel string   `json:"channel"`
+	Events  []string `json:"events"`
+	Webhook string   `json:"webhook,omitempty"`
+	Secret  string   `json:"secret,omitempty"`
+	// Transport settings never enter the API or per-user storage. This also
+	// ignores legacy server settings when reading existing subscriptions.
+	Host, Username, Password, From string `json:"-"`
+	Port                           int    `json:"-"`
+	To                             string `json:"to,omitempty"`
 }
 
 type notifier struct {
+	sms                    *smsGateway
+	smtp                   *notificationConfig
 	console                *paperConsole
 	store                  *credentialStore
 	auth                   *oidcAuth
@@ -38,6 +43,21 @@ type notifier struct {
 	mu                     sync.Mutex
 	lastTest               map[string]time.Time
 	scanFailed             bool
+}
+
+func smtpFromEnv() *notificationConfig {
+	c := notificationConfig{Channel: "smtp", Host: strings.TrimSpace(os.Getenv("PPU_SMTP_HOST")),
+		Username: os.Getenv("PPU_SMTP_USERNAME"), Password: os.Getenv("PPU_SMTP_PASSWORD"),
+		From: strings.TrimSpace(os.Getenv("PPU_SMTP_FROM"))}
+	if c.Host == "" && c.From == "" && c.Username == "" && c.Password == "" {
+		return nil
+	}
+	c.Port, _ = strconv.Atoi(envOr("PPU_SMTP_PORT", "587"))
+	if err := c.validateSMTP(); err != nil {
+		log.Printf("Email notifications disabled. Check PPU_SMTP_* settings. %v", err)
+		return nil
+	}
+	return &c
 }
 
 func newNotifier(app *dashboard, basic bool) *notifier {
@@ -50,7 +70,19 @@ func newNotifier(app *dashboard, basic bool) *notifier {
 	}
 	return &notifier{store: app.credentials, auth: app.oidc, basic: basic, directory: app.state.Directory, console: app.console,
 		scope: fmt.Sprintf("%x", sha256.Sum256([]byte(realm+"\x00"+app.state.Directory))), name: app.branding.displayName(),
-		send: sendNotification, lastTest: make(map[string]time.Time)}
+		smtp: smtpFromEnv(), sms: smsFromEnv(), send: sendNotification, lastTest: make(map[string]time.Time)}
+}
+
+func (n *notifier) enabled(channel string) bool {
+	switch channel {
+	case "discord", "telegram", "ntfy":
+		return true
+	case "smtp":
+		return n.smtp != nil
+	case "sms":
+		return n.sms != nil
+	}
+	return false
 }
 
 func (n *notifier) identity(r *http.Request) (string, bool) {
@@ -144,16 +176,18 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
 		configs := map[string]any{}
-		for _, channel := range []string{"discord", "smtp"} {
+		for _, channel := range []string{"discord", "smtp", "telegram", "ntfy", "sms"} {
+			if !n.enabled(channel) {
+				continue
+			}
 			c, result, err := n.load(ctx, owner, channel)
 			if err != nil {
 				fail()
 				return
 			}
-			saved := c.Webhook != "" || c.Host != ""
-			hasPassword := c.Password != ""
-			c.Webhook, c.Password = "", ""
-			configs[channel] = map[string]any{"config": c, "saved": saved, "hasPassword": hasPassword, "result": result}
+			saved := c.Webhook != "" || c.To != "" || c.Secret != ""
+			c.Webhook, c.Secret = "", ""
+			configs[channel] = map[string]any{"config": c, "saved": saved, "result": result}
 		}
 		writeJSON(w, 200, configs)
 		return
@@ -162,27 +196,33 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 	var c notificationConfig
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	d.DisallowUnknownFields()
-	if media != "application/json" || d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF || (c.Channel != "discord" && c.Channel != "smtp") {
+	if media != "application/json" || d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF || !n.enabled(c.Channel) {
 		writeError(w, 400, "Invalid notification settings.")
 		return
 	}
 	remove := r.Method == "DELETE"
 	if !remove {
-		if c.Channel == "discord" {
-			c = notificationConfig{Channel: c.Channel, Webhook: c.Webhook, Events: c.Events}
-		} else {
+		c.To = strings.TrimSpace(c.To)
+		if c.Channel != "discord" {
 			c.Webhook = ""
 		}
-		prev, _, err := n.load(ctx, owner, c.Channel)
-		if err != nil {
-			fail()
+		if c.Channel != "telegram" && c.Channel != "ntfy" {
+			c.Secret = ""
+		}
+		if c.Channel == "discord" || c.Channel == "ntfy" {
+			c.To = ""
+		}
+		if c.Channel == "discord" && c.Webhook == "" || (c.Channel == "telegram" || c.Channel == "ntfy") && c.Secret == "" {
+			prev, _, err := n.load(ctx, owner, c.Channel)
+			if err != nil {
+				fail()
+				return
+			}
+			c.Webhook, c.Secret = prev.Webhook, prev.Secret
+		}
+		if c.Channel == "sms" && !n.sms.allowed[c.To] {
+			writeError(w, 400, "Enter an approved SMS number with country code.")
 			return
-		}
-		if c.Webhook == "" {
-			c.Webhook = prev.Webhook
-		}
-		if c.Password == "" && c.Host == prev.Host && c.Port == prev.Port && c.Username == prev.Username {
-			c.Password = prev.Password
 		}
 		events := []string{"available", "review", "scan", "heartbeat", "tps", "mspt", "empty", "restart"}
 		if admin {
@@ -223,6 +263,18 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *notifier) deliver(ctx context.Context, c notificationConfig, body string) error {
+	if c.Channel == "sms" {
+		if n.sms == nil || !n.sms.allowed[c.To] {
+			return errors.New("SMS destination unavailable")
+		}
+		c.Host, c.Username, c.Password = n.sms.endpoint, n.sms.username, n.sms.password
+	}
+	if c.Channel == "smtp" {
+		if n.smtp == nil {
+			return errors.New("email notifications disabled")
+		}
+		c.Host, c.Port, c.Username, c.Password, c.From = n.smtp.Host, n.smtp.Port, n.smtp.Username, n.smtp.Password, n.smtp.From
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return n.send(ctx, c, n.name+"\n"+body)

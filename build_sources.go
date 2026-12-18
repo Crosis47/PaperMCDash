@@ -86,7 +86,7 @@ func (c *sourceCatalog) jenkinsRelease(ctx context.Context, source Source, plugi
 	pluginName := normalizedName(plugin.Name)
 	installedFile, _, _ := strings.Cut(strings.TrimSuffix(plugin.Filename, path.Ext(plugin.Filename)), "-")
 	installedName := normalizedName(installedFile)
-	var options, jars []string
+	var exact, options, jars []string
 	for _, asset := range build.Artifacts {
 		if !isPluginAsset(asset.Name, "") || path.Base(asset.Path) != asset.Name {
 			continue
@@ -103,6 +103,14 @@ func (c *sourceCatalog) jenkinsRelease(ctx context.Context, source Source, plugi
 			continue
 		}
 		options = append(options, escaped)
+		if strings.EqualFold(asset.Name, plugin.Filename) {
+			exact = append(exact, escaped)
+		}
+	}
+	// Jobs can publish multiple platform variants. A unique filename picks
+	// the artifact to check, but only its digest identifies the installed build.
+	if len(exact) == 1 {
+		options = exact
 	}
 	// A renamed, single artifact can prove an exact match without making
 	// the unrelated filename eligible for direct staging.
