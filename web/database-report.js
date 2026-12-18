@@ -185,15 +185,16 @@ function reportHTML(report) {
     return '<div><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
       rows.map(row=>'<tr>'+row.map(cell=>'<td>'+esc(cell)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   }
+  const span = esc(report.period.fromUTC) + ' to ' + esc(report.period.untilUTC);
   const trends=['players','mspt','qps','sqlMs'].map(key=>{
     const values=report.intervals.map(r=>r[key]);
     const peak=Math.max(0,...values.filter(Number.isFinite));
     const data=values.map((v,i)=>v==null?'':'M'+(i*600/values.length).toFixed(2)+' 65v-'+(60*v/(peak||1)).toFixed(2)).join('');
-    return '<h3>'+key+' · peak '+esc(report.summary[key]?.max)+'</h3><svg viewBox="0 0 600 66"><path stroke="#087b76" stroke-width="2" d="'+data+'"/></svg>';
+    return '<h3>'+key+' · peak '+esc(report.summary[key]?.max)+'</h3><small>'+span+'</small><svg viewBox="0 0 600 66"><path stroke="#087b76" stroke-width="2" d="'+data+'"/></svg>';
   }).join('');
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>MariaDB diagnostics</title>'+
     '<style>body{font:15px system-ui;margin:4% auto;padding:0 20px;max-width:980px;color:#20353a}div{overflow:auto}td,th{padding:8px;text-align:left;border-bottom:1px solid #ccd}table{width:100%;border-collapse:collapse}h2{margin-top:2em}pre{white-space:pre-wrap;overflow-wrap:anywhere}svg{width:100%;background:#edf6f6}</style>'+
-    '<h1>MariaDB diagnostics</h1><p>'+esc(report.period.fromUTC)+' to '+esc(report.period.untilUTC)+'</p>'+
+    '<h1>MariaDB diagnostics</h1><p>'+span+'</p>'+
     '<h2>'+esc(report.coverage.readiness)+'</h2><p>'+esc(report.coverage.gaps.join(' · '))+'</p>'+
     table(['Metric','Intervals','Min','Mean','Max'],Object.entries(report.summary).map(([key,v])=>[key,v?.intervals,v?.min,v?.mean,v?.max]))+
     '<h2>Trends</h2><p>Recorded intervals in order. Time gaps are compressed.</p>'+trends+

@@ -35,6 +35,8 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private final ArrayDeque<Point> history = new ArrayDeque<>();
     private final Gson gson = new Gson();
     private final TickMetrics metrics = new TickMetrics();
+    private final Bandwidth bandwidth = new Bandwidth();
+    private Bandwidth.Rate network;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("PaperMCDash telemetry").factory());
     private LiveConnection live;
@@ -51,7 +53,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private PlanHistory plan;
     private boolean autoProfile;
 
-    private record Point(long time, int online, Double ping, double tps, double mspt, long heap) {}
+    private record Point(long time, int online, Double ping, double tps, double mspt, long heap, Bandwidth.Rate network) {}
     private record PlayerPing(String name, int ping, String excluded) {}
     private record Audience(List<PlayerPing> roster, long pingSum, int measured) {}
     private record Snapshot(String minecraft, int capacity, double[] tps, double mspt, String script,
@@ -209,19 +211,22 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
             long seq = metrics.sequence();
             if (state == null || players == null || seq == lastSequence) return;
             long wall = System.currentTimeMillis();
+            long now = System.nanoTime();
             boolean connected = live.ready(wall);
             boolean historyDue = wall - lastHistory >= 950;
             if (!historyDue && (!connected || !live.watching())) return;
             lastSequence = seq;
             Runtime runtime = Runtime.getRuntime();
+            if (historyDue) network = bandwidth.sample();
             var point = new Point(wall, players.roster.size(), players.measured == 0 ? null : (double)players.pingSum / players.measured,
-                    Math.min(20, state.tps[0]), state.mspt, runtime.totalMemory() - runtime.freeMemory());
+                    Math.min(20, state.tps[0]), state.mspt, runtime.totalMemory() - runtime.freeMemory(), network);
             if (historyDue) {
                 lastHistory = wall;
                 history.addLast(point);
                 while (history.size() > 120) history.removeFirst();
             }
-            var stats = metrics.snapshot(seq, wall, System.nanoTime(), state.tps[1], state.tps[2], players.measured, excludeLan);
+            boolean fileDue = historyDue && (!connected || wall - lastFile >= 4900);
+            var stats = metrics.snapshot(seq, wall, now, state.tps[1], state.tps[2], players.measured, excludeLan, fileDue);
             long uptime = ManagementFactory.getRuntimeMXBean().getUptime() / 1000;
             boolean ready = restartReady(state.script);
             var context = plan == null ? null : plan.latest;
@@ -229,7 +234,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
                 live.send(gson.toJson(new Report(1, state.minecraft, state.capacity, runtime.maxMemory(), uptime,
                         ready, state.pending, state.remaining, List.of(point), state.profile, stats, context, players.roster)), wall);
             }
-            if (historyDue && (!connected || wall - lastFile >= 4900)) {
+            if (fileDue) {
                 publish(new Report(1, state.minecraft, state.capacity, runtime.maxMemory(), uptime,
                         ready, state.pending, state.remaining, List.copyOf(history), state.profile, stats, context, players.roster));
                 lastFile = wall;

@@ -32,7 +32,9 @@ test('old samples retain nulls and HTML escapes opted-in names',()=>{
   assert.equal(r.intervals[0].tps,null);
   assert.equal(r.coverage.readiness,'Partial baseline');
   assert.equal(r.databases[0].database,name);
-  assert.doesNotMatch(lib.reportHTML(r),/<script>|secret/);
+  const html = lib.reportHTML(r);
+  assert.doesNotMatch(html,/<script>|secret/);
+  assert.equal(html.split('<small>'+r.period.fromUTC+' to '+r.period.untilUTC+'</small><svg').length-1,4);
 });
 test('profiles and database names have separate opt-ins',()=>{
   const samples=[{...rows[0],Profiles:[{End:123,Samples:10,Hits:{SecretPlugin:5}}],

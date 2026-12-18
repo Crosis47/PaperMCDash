@@ -43,10 +43,12 @@ final class TickMetrics {
     }
 
     // One background reader. Leave half the buffer free for concurrent writes.
-    Stats snapshot(long seq, long wall, long now, double fiveMinutes, double fifteenMinutes, int pingPlayers, boolean excludeLan) {
+    Stats snapshot(long seq, long wall, long now, double fiveMinutes, double fifteenMinutes, int pingPlayers, boolean excludeLan, boolean fullHistory) {
         if (seq == 0) return null;
         Summary five = new Summary(), ten = new Summary(), minute = new Summary();
-        List<Tick> ticks = new ArrayList<>(24);
+        // Overlap live batches. File snapshots also cover the entire delayed chart.
+        long history = fullHistory ? 12_000_000_000L : 2_000_000_000L;
+        List<Tick> ticks = new ArrayList<>(fullHistory ? 240 : 40);
         long newest = times[(int)(seq - 1) & (SIZE - 1)];
         long first = newest, firstFive = newest;
         int intervals = 0, fiveTicks = 0;
@@ -56,7 +58,7 @@ final class TickMetrics {
             long age = newest - stamp;
             if (age >= 60_000_000_000L) break;
             double duration = durations[i];
-            if (age < 1_000_000_000L) ticks.add(new Tick(s + 1, wall - TimeUnit.NANOSECONDS.toMillis(now - stamp), duration));
+            if (age < history && ticks.size() < 512) ticks.add(new Tick(s + 1, wall - TimeUnit.NANOSECONDS.toMillis(now - stamp), duration));
             // Include the interval crossing the edge so a single slow tick
             // does not disappear from the short-term rate.
             if (newest - first < 500_000_000L) { first = stamp; intervals++; }

@@ -439,6 +439,12 @@ Choose **Server health → View players** to search online names and sort by nam
 
 The dashboard shows the list to admins and direct localhost users on installations without authentication. Read-only dashboard viewers receive aggregate metrics only. The updated companion includes the latest names and pings in its WebSocket reports and in `plugins/PaperMCDash/health.json`. Restrict access to that file accordingly. The roster contains no IP addresses.
 
+#### Network bandwidth
+
+**Server health → Network bandwidth** shows incoming and outgoing traffic in bits per second over the last two minutes. The companion samples network counters about once per second on the Paper host or container. The solid blue and dashed orange lines share a scale set by the highest rate in either direction.
+
+The totals include other applications using the same interfaces. Loopback is excluded. Virtual adapters and bridges can count traffic more than once. The graph appears after two usable counter readings and stays hidden on older companions or systems without supported counters. Counter resets and interface changes leave gaps. Only aggregate rates are sent to the dashboard.
+
 #### Plan history
 
 When Plan (Player Analytics) is enabled on the same Paper server at startup, **Server health** and TPS/MSPT incident and recovery notifications include the latest recorded minute of peak players, entities, loaded chunks and TPS. The comparison averages available samples from the preceding hour, excluding the latest minute. It appears with at least five prior samples. Check the sample age when investigating lag. A sample can predate the incident, and changes in counts alone cannot identify its cause.
@@ -467,6 +473,8 @@ The companion defaults to `exclude-lan-ping: true`. It excludes loopback, privat
 | Unavailable | No fresh readable report |
 
 The tick-end listener records a timestamp and duration in a fixed buffer. Bukkit player and server reads stay on Paper’s thread. A worker calculates the rolling values, encodes data and handles network and disk I/O. No player addresses or names are transmitted. When a browser watches the live dashboard, the companion batches tick readings about every 250 ms and refreshes player ping every 10 ticks. With no live viewers the feed drops to about one update per second.
+
+The tick duration graph plays ten seconds of readings about one second behind the live feed. This lets individual ticks scroll into view between updates. The duration above the chart follows the newest visible bar. The chart pauses when the buffer runs out. Missing ticks and long stalls can still leave gaps. With reduced motion enabled or when polling over HTTP, the graph shows a static snapshot through the latest reading.
 
 The companion connects to `ws://127.0.0.1:8080/api/health/push` by default. If the dashboard listens elsewhere, set `live-url` in the companion config and restart Paper. Use `wss://your-dashboard.example/api/health/push` for other hosts. Only loopback supports plain WebSockets. The dashboard must be able to read `plugins/PaperMCDash/live.key` from the same plugins directory. The companion rotates this key at startup and the endpoint only accepts telemetry. Keep the key private and use matching file permissions. A reverse proxy must allow WebSocket upgrades and pass the `X-PaperMCDash-Key` header.
 

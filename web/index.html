@@ -21,8 +21,8 @@
       <div id="tick-stats" hidden>
         <div class="tick-live">
           <div class="tick-head"><strong>Tick duration</strong><span id="tick-latest"></span><small id="tick-mode"></small></div>
-          <canvas id="tick-graph" height="80" aria-label="Individual tick durations over the last ten seconds, with a 50 millisecond budget"></canvas>
-          <div class="tick-scale"><span>10s ago</span><span>50 ms budget</span><span>Now</span></div>
+          <canvas id="tick-graph" height="80" aria-label="Individual tick durations over ten seconds, with a 50 millisecond budget"></canvas>
+          <div class="tick-scale"><span id="tick-start">11s ago</span><span>50 ms budget</span><span id="tick-end">1s ago</span></div>
           <div id="tps-windows"></div>
         </div>
         <div class="tick-history">
@@ -35,6 +35,17 @@
           <progress id="heap-gauge" aria-label="Heap used as a share of maximum heap"></progress>
         </div>
       </div>
+      <section id="bandwidth" aria-label="Network bandwidth" hidden>
+        <div class="tick-head">
+          <strong>Network bandwidth</strong>
+          <span class="rx">↓ In <b id="network-in"></b></span>
+          <span class="tx">↑ Out <b id="network-out"></b></span>
+        </div>
+        <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true">
+          <path class="rx"></path><path class="tx"></path>
+        </svg>
+        <div class="tick-scale"><span>2 min ago</span><span id="network-scale"></span><span>Now</span></div>
+      </section>
       <section id="plan-history" aria-label="Plan server history" hidden>
         <div class="tick-head"><strong>Plan history</strong><small id="plan-age"></small></div>
         <div class="plan-table">

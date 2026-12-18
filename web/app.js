@@ -996,7 +996,7 @@ function setupHealth() {
   const graph = $('tick-graph');
   const ctx = graph.getContext('2d');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let ticks = [], history = [], frame = 0, received = 0, accent, danger;
+  let ticks = [], history = [], frame = 0, playback, accent, danger;
 
   // Keep the target and its accessible description stable across live updates.
   let activeTip;
@@ -1039,12 +1039,36 @@ function setupHealth() {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTip(); });
   document.addEventListener('scroll', hideTip, true);
   window.addEventListener('resize', hideTip);
-  explain(graph, 'tick-help', 'Each bar shows the time Paper spent processing one tick over the last 10 seconds. New ticks enter on the right. The dashed line marks 50 ms, the budget for 20 ticks per second. Red bars meet or exceed that budget. The scale expands to fit spikes.');
+  explain(graph, 'tick-help', 'Each bar shows how long Paper spent processing one tick. Live playback runs about one second behind to smooth out incoming batches. The number above matches the newest visible tick. Gaps can indicate a server stall or missing readings. Red bars reach or exceed the dashed 50 ms budget for 20 TPS.');
   explain($('tps-windows'), 'tps-help', 'Ticks completed per second. The 5-second reading reacts quickly to stalls. Paper’s 1, 5 and 15-minute averages show whether the slowdown persists. At 20 TPS, game time runs at normal speed.');
   explain($('mspt-windows').closest('table'), 'mspt-help', 'Average, shortest and longest tick in each rolling time window, in milliseconds. A high maximum with a low average suggests a brief spike. A sustained average above 50 ms makes 20 TPS difficult to maintain.');
   explain($('cpu-load').parentElement, 'cpu-help', 'System measures recent CPU use across the host. JVM measures the share used by the Java server process across all cores. A busy main thread can slow ticks even when overall CPU use is low.');
   explain($('heap-gauge'), 'heap-help', 'The bar shows Java heap used as a share of the maximum. The numbers above show used, committed and maximum memory in MiB. Committed memory is already reserved for the JVM heap and can grow.');
   explain($('profile-rows'), 'profile-help', 'Each bar shows the share of main-thread samples where this plugin was the innermost plugin on the stack. Samples include waiting time. The method beside the bar appeared most often for that plugin.');
+
+  // Advance on the browser clock between reports. Never scroll past known data.
+  function tickTime(clock) {
+    return Math.min(clock.end, clock.start + (performance.now() - clock.received) * clock.speed);
+  }
+
+  function bufferTicks(batch, end, animate) {
+    const target = end - (animate ? 1000 : 0);
+    const current = playback && tickTime(playback);
+    const reset = !animate || !playback?.speed || !ticks.length || end < playback.end ||
+      Math.abs(target - current) > 1500;
+    // Correct small timing differences gradually, without snapping to each batch.
+    const start = reset ? target : current;
+    const speed = animate ? 1 + Math.max(-0.05, Math.min(0.05, (target - start) / 5000)) : 0;
+    playback = {start, end, speed, received: performance.now()};
+    // Longer file snapshots may arrive mid-stream. Fill holes, but don't pop
+    // older history into the empty left side of a newly opened chart.
+    const cutoff = Math.max(start - 10000, ticks[0]?.time ?? -Infinity);
+    const byNumber = new Map(ticks.filter(t => t.time >= cutoff).map(t => [t.number, t]));
+    for (const t of batch) {
+      if (t.time >= cutoff && !byNumber.has(t.number)) byNumber.set(t.number, t);
+    }
+    ticks = [...byNumber.values()].sort((a, b) => a.number - b.number);
+  }
 
   function drawTicks() {
     frame = 0;
@@ -1057,40 +1081,49 @@ function setupHealth() {
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const elapsed = reducedMotion.matches ? 0 : performance.now() - received;
-    const now = latest.samples.at(-1).time + elapsed;
+    const now = tickTime(playback);
     let max = 60;
-    for (const t of ticks) if (now - t.time <= 10000) max = Math.max(max, t.ms);
-    const scale = (height - 4) / max;
-    ctx.fillStyle = accent;
-    const bar = Math.max(1, width / 200 - 0.7);
+    let visible;
     for (const t of ticks) {
+      if (t.time > now || now - t.time > 10000) continue;
+      max = Math.max(max, t.ms);
+      visible = t;
+    }
+    const label = visible ? visible.ms.toFixed(2) + ' ms' : '';
+    if ($('tick-latest').textContent !== label) $('tick-latest').textContent = label;
+    const scale = (height - 4) / max;
+    for (let i = 0; i < ticks.length; i++) {
+      const t = ticks[i], next = ticks[i + 1];
+      if (t.time > now || now - t.time > 10000) continue;
       const x = width * (1 - (now - t.time) / 10000);
-      if (x < 0) continue;
+      // Follow normal tick jitter, but don't stretch a bar across a stall or lost ticks.
+      const interval = next?.number === t.number + 1 ? next.time - t.time : 50;
+      const span = interval > 0 && interval <= 80 ? interval : 50;
+      const bar = Math.max(1, width * span / 10000 - 0.7);
+      if (x + bar <= 0) continue;
       ctx.fillStyle = t.ms >= 50 ? danger : accent;
-      ctx.fillRect(x - bar, height, bar, -Math.max(1, t.ms * scale));
+      ctx.fillRect(x, height, bar, -Math.max(1, t.ms * scale));
     }
     ctx.fillStyle = danger;
     for (let x = 0; x < width; x += 8) ctx.fillRect(x, height - 50 * scale, 4, 1);
-    if (!reducedMotion.matches && elapsed < 10000) frame = requestAnimationFrame(drawTicks);
+    if (playback.speed && now < playback.end) frame = requestAnimationFrame(drawTicks);
   }
 
   function renderTicks(report) {
     const stats = report?.stats;
     $('tick-stats').hidden = !stats;
-    if (!stats) { ticks = []; return; }
+    if (!stats) { ticks = []; playback = null; return; }
     const p = report.samples.at(-1);
-    const last = ticks.at(-1)?.number || 0;
-    ticks = ticks.filter(t => p.time - t.time <= 10000);
-    ticks.push(...stats.ticks.filter(t => t.number > last));
-    received = performance.now();
+    const animate = streaming && !reducedMotion.matches;
+    bufferTicks(stats.ticks, p.time, animate);
     accent = getComputedStyle(graph).color;
     danger = getComputedStyle($('health-rating')).getPropertyValue('--error-text').trim();
     // Resolve theme functions such as light-dark() in the browser.
     if (!CSS.supports('color', danger) || danger.includes('(')) danger = '#e67566';
     if (!frame) frame = requestAnimationFrame(drawTicks);
-    $('tick-latest').textContent = ticks.length ? ticks.at(-1).ms.toFixed(2) + ' ms' : '';
-    $('tick-mode').textContent = report.direct && streaming ? 'Live · 10s' : 'Snapshot · 10s';
+    $('tick-mode').textContent = animate ? 'Buffered · 10s' : 'Snapshot · 10s';
+    $('tick-start').textContent = animate ? '11s ago' : '10s ago';
+    $('tick-end').textContent = animate ? '1s ago' : 'Latest';
     const tps = [stats.tps5, p.tps, stats.tps5m, stats.tps15m];
     $('tps-windows').replaceChildren(...['5s', '1m', '5m', '15m'].map((label, index) => {
       const group = element('div');
@@ -1124,7 +1157,9 @@ function setupHealth() {
       svg.setAttribute('preserveAspectRatio', 'none');
       svg.setAttribute('aria-hidden', 'true');
       svg.append(document.createElementNS(svg.namespaceURI, 'path'));
-      card.append(element('span'), line, svg);
+      const scale = element('div', '', 'tick-scale');
+      scale.append(element('span', '2 min ago'), element('span', 'Now'));
+      card.append(element('span'), line, svg, scale);
       values.append(card);
     }
     card.querySelector('span').textContent = label;
@@ -1135,31 +1170,62 @@ function setupHealth() {
       ping: 'Average round-trip latency in milliseconds ' + (latest.stats?.excludeLan ? 'for eligible non-LAN players.' : 'for players with ping readings.') + ' Lower is better. The line tops out at 200 ms. Gaps mean no reading was available.',
       instant: 'Ticks per second over roughly the last half second. Dips below 20 show short slowdowns that longer averages can hide.',
       tps: 'Paper’s one-minute average ticks per second. The top is 20 TPS, normal game speed. The average can stay low briefly after recovery.',
-      mspt: 'Paper’s average processing time per tick, in milliseconds. Lower is better. The line tops out at 50 ms, the budget for 20 TPS. Check the tick chart for individual spikes.',
+      mspt: 'Paper’s average processing time per tick over the last 5 seconds, in milliseconds. Lower is better. The line tops out at 50 ms, the budget for 20 TPS. Check the tick chart for individual spikes.',
       heap: 'Java heap in use, in GiB, relative to the maximum heap. Drops often reflect garbage collection. This excludes memory used outside the Java heap.',
     };
     explain(card, 'metric-help-' + index, descriptions[key] + ' The graph covers up to 2 minutes, newest on the right.');
+    card.querySelector('path').setAttribute('d', historyPath(points, key, scale, 160, 32, 15000));
+  }
+
+  function historyPath(points, key, scale, width, height, maxGap) {
     let d = '';
     points.forEach((point, index) => {
       if (point[key] == null) return;
       const elapsed = points.at(-1).time - point.time;
       if (elapsed > 120000) return;
       const previous = points[index - 1];
-      const join = d && previous && previous[key] != null && point.time - previous.time < 15000;
-      const x = 159 - elapsed * 158 / 120000;
-      const y = 29 - 26 * Math.min(1, point[key] / scale);
+      const join = d && previous && previous[key] != null && point.time - previous.time < maxGap;
+      const x = width - 1 - elapsed * (width - 2) / 120000;
+      const y = height - 3 - (height - 6) * Math.min(1, point[key] / scale);
       d += `${join ? 'L' : 'M'}${x} ${y.toFixed(1)}`;
     });
-    card.querySelector('path').setAttribute('d', d);
+    return d;
   }
 
+  const bandwidth = $('bandwidth');
+  explain(bandwidth, 'bandwidth-help', 'Incoming and outgoing traffic across network interfaces on the Paper host or container, including other applications. Loopback is excluded. Rates use bits per second, sampled about once a second. Both lines share a scale based on the highest rate in the last 2 minutes. Gaps indicate unavailable readings.');
+  function bitRate(value) {
+    if (value == null) return '—';
+    const units = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s', 'Tbit/s'];
+    let i = 0;
+    while (value >= 1000 && i < units.length - 1) { value /= 1000; i++; }
+    return Number(value.toPrecision(3)) + ' ' + units[i];
+  }
+
+  function renderBandwidth(points) {
+    bandwidth.hidden = !points.some(p => p.network);
+    if (bandwidth.hidden) return;
+    const current = points.at(-1).network;
+    $('network-in').textContent = bitRate(current?.rxBps);
+    $('network-out').textContent = bitRate(current?.txBps);
+    const rates = points.map(p => ({time:p.time, ...p.network}));
+    const peak = rates.reduce((max, p) => Math.max(max, p.rxBps ?? 0, p.txBps ?? 0), 0);
+    $('network-scale').textContent = 'Peak ' + bitRate(peak);
+    for (const direction of ['rx', 'tx']) {
+      const path = historyPath(rates, direction + 'Bps', peak || 1, 1000, 64, 5000);
+      bandwidth.querySelector('path.' + direction).setAttribute('d', path);
+    }
+  }
+
+  explain($('plan-age'), 'plan-age-help', 'The time shown is the gap between the end of the latest recorded minute and the latest live reading. Plan records one minute at a time. PaperMCDash checks for completed minutes every 30 seconds, so the gap can exceed a minute. Live graphs update independently.');
   let planKey;
   function renderPlan(report) {
     const plan = report?.plan;
     $('plan-history').hidden = !plan;
     if (!plan) return;
     const seconds = Math.floor((report.samples.at(-1).time - plan.time) / 1000);
-    $('plan-age').textContent = `Minute ending ${seconds}s ago`;
+    const age = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    $('plan-age').textContent = `Latest recorded minute ended ${age} ago`;
     if (planKey === plan.time) return;
     planKey = plan.time;
     function row(period, data) {
@@ -1170,7 +1236,7 @@ function setupHealth() {
       return tr;
     }
     const rows = $('plan-rows');
-    rows.replaceChildren(row('Latest minute', plan));
+    rows.replaceChildren(row('Latest recorded minute', plan));
     if (plan.average) rows.append(row(`Prior hour avg · ${plan.average.samples} samples`, plan.average));
   }
 
@@ -1221,6 +1287,7 @@ function setupHealth() {
     viewPlayers.hidden = readOnly || !latest?.players;
     renderPlayers();
     renderTicks(latest);
+    renderBandwidth(history);
     renderPlan(latest);
     renderProfile(latest?.profile);
     panel.hidden = !report && !error;
@@ -1250,7 +1317,7 @@ function setupHealth() {
       p.ping == null ? p.online ? 'No eligible players' : 'No players' : stats ? 'ms · ' + stats.pingPlayers + '/' + p.online : 'ms', samples, 'ping', 200);
     if (stats) metric(2, 'Live TPS', stats.instant.toFixed(1), '0.5 s', samples, 'instant', 20);
     else metric(2, 'TPS', p.tps.toFixed(1), '1 min', samples, 'tps', 20);
-    metric(3, 'MSPT', p.mspt.toFixed(1), 'ms / tick', samples, 'mspt', 50);
+    metric(3, 'MSPT', p.mspt.toFixed(1), 'ms / tick · 5 s', samples, 'mspt', 50);
     metric(4, 'Heap used', gib(p.heap), `/ ${gib(maxHeap)} GiB`, samples, 'heap', maxHeap);
     if (requested && (pending === (requested === 'wait-empty') || Date.now() > deadline)) {
       feedback.textContent = pending === (requested === 'wait-empty') ? '' : 'No confirmation received. Check Console before retrying.';
@@ -2355,7 +2422,9 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
   canvas.tabIndex = 0;
   canvas.setAttribute('aria-label', title + '. Use left and right arrows to inspect samples.');
   const output = element('output');
-  section.append(element('h2', title), element('p', description), canvas, output);
+  const range = $(analysis ? 'analysis-range' : 'db-range');
+  const heading = element('h2');
+  section.append(heading, element('p', description), canvas, output);
   $(analysis ? 'analysis-charts' : schema ? 'schema-charts' : 'db-charts').append(section);
   let points = [], start, end, selected = -1;
   const clock = new Intl.DateTimeFormat(undefined, analysis ? {month:'short',day:'numeric'} : {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
@@ -2423,6 +2492,7 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
   canvas.onpointerleave = canvas.onblur = () => {selected=-1; draw();};
   new ResizeObserver(draw).observe(canvas);
   return (rows, from, to) => {
+    heading.textContent = title + ' · ' + range.selectedOptions[0].textContent;
     start=from; end=to; selected=-1;
     points=rows.map(r => ({t:r.time,v:analysis || schema || r.Limit ? value(r) : null}));
     draw();

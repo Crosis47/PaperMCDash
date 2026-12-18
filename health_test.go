@@ -13,6 +13,16 @@ import (
 	"github.com/Crosis47/PaperMCDash/internal/control"
 )
 
+func TestBandwidthHistory(t *testing.T) {
+	r, err := parseHealth([]byte(`{"schema":1,"maxHeap":500,"samples":[
+		{"time":1},{"time":2,"network":{"rxBps":1200,"txBps":0}},
+		{"time":3,"network":{"rxBps":0,"txBps":-1}}]}`))
+	if err != nil || r.Samples[0].Network != nil || r.Samples[1].Network == nil ||
+		*r.Samples[1].Network != (networkRate{1200, 0}) || r.Samples[2].Network != nil {
+		t.Fatalf("bandwidth samples: %+v %v", r.Samples, err)
+	}
+}
+
 func TestPlanHistory(t *testing.T) {
 	const now = 500000
 	for _, tc := range []struct {

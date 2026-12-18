@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Server health now graphs incoming and outgoing bandwidth on the Paper host or container over the last two minutes. Update the companion JAR and restart Paper to enable the graph.
+
+### Changed
+
+- Live tick duration playback runs about one second behind the feed so individual ticks scroll into view between updates. The reading above the graph follows the newest visible bar.
+- Health and database graphs show their time ranges. The MSPT card identifies its five-second average, and Plan history explains the delay since the latest recorded minute.
+
+### Fixed
+
+- Overlapping tick reports and spacing based on tick timestamps reduce random gaps in the duration graph while keeping server stalls visible.
+
 ## [0.2.0-beta.28] - 2026-12-18
 
 ### Added

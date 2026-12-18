@@ -11,13 +11,19 @@ import (
 	"unicode"
 )
 
+type networkRate struct {
+	RxBps float64 `json:"rxBps"`
+	TxBps float64 `json:"txBps"`
+}
+
 type healthPoint struct {
-	Time   int64    `json:"time"`
-	Online int      `json:"online"`
-	Ping   *float64 `json:"ping"`
-	TPS    float64  `json:"tps"`
-	MSPT   float64  `json:"mspt"`
-	Heap   int64    `json:"heap"`
+	Network *networkRate `json:"network,omitempty"`
+	Time    int64        `json:"time"`
+	Online  int          `json:"online"`
+	Ping    *float64     `json:"ping"`
+	TPS     float64      `json:"tps"`
+	MSPT    float64      `json:"mspt"`
+	Heap    int64        `json:"heap"`
 }
 
 type profileEntry struct {
@@ -135,7 +141,10 @@ func parseHealth(data []byte) (healthReport, error) {
 		return healthReport{}, invalid
 	}
 	var previous int64
-	for _, p := range report.Samples {
+	for i, p := range report.Samples {
+		if n := p.Network; n != nil && (n.RxBps < 0 || n.TxBps < 0) {
+			report.Samples[i].Network = nil
+		}
 		if p.Time <= previous || p.Online < 0 || p.TPS < 0 || p.TPS > 20 || p.MSPT < 0 || p.Heap < 0 || p.Heap > report.MaxHeap ||
 			(p.Ping != nil && *p.Ping < 0) {
 			return healthReport{}, invalid
