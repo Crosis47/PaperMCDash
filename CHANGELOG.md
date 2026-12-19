@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.30] - 2026-12-19
+
 ### Added
 
 - The Network page shows host bandwidth, a stacked graph of Minecraft packet types, and per-player rates and session totals. Player and plugin details require roster access. Update the companion JAR and restart Paper to enable these details.
@@ -313,7 +315,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.29...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.30...HEAD
+[0.2.0-beta.30]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.29...v0.2.0-beta.30
 [0.2.0-beta.29]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.28...v0.2.0-beta.29
 [0.2.0-beta.28]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.27...v0.2.0-beta.28
 [0.2.0-beta.27]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.26...v0.2.0-beta.27
