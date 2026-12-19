@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.32] - 2026-12-19
+
 ### Changed
 
 - Network → Plugin sockets now shows how SQL traffic was matched to a plugin. The companion checks plugin packages and class loaders, recognizes relocated MySQL and MariaDB drivers, and labels matches based on pool or worker names as estimates.
@@ -327,7 +329,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.31...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.32...HEAD
+[0.2.0-beta.32]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.31...v0.2.0-beta.32
 [0.2.0-beta.31]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.30...v0.2.0-beta.31
 [0.2.0-beta.30]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.29...v0.2.0-beta.30
 [0.2.0-beta.29]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.28...v0.2.0-beta.29
