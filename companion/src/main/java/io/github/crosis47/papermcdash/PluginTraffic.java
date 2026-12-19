@@ -36,7 +36,12 @@ final class PluginTraffic implements AutoCloseable {
 
     private static String merge(String a, String b) { return a.equals(b) ? a : "Shared channel"; }
 
-    void start(Logger logger) {
+    void setEnabled(boolean enabled, Logger logger) {
+        if (!enabled) {
+            if (stream != null) close();
+            return;
+        }
+        if (stream != null) return;
         try {
             stream = new RecordingStream();
             stream.setMaxAge(Duration.ofSeconds(15));
@@ -113,5 +118,8 @@ final class PluginTraffic implements AutoCloseable {
     @Override public void close() {
         if (stream != null) stream.close();
         stream = null;
+        totals.clear();
+        prior.clear();
+        last = 0;
     }
 }

@@ -165,7 +165,7 @@ function setupNetwork() {
     table('net-sockets', transfers(sockets),plugin?.sockets ? 'Waiting for attributable socket activity.' : 'Socket counters unavailable.');
     $('net-socket-note').textContent = plugin?.sockets ?
       'JVM socket events since monitoring started, including loopback. Attribution uses plugin packages on the call stack. Asynchronous transfers may be missing or delayed. These figures can overlap other counters.' :
-      'For BlueMap’s built-in web server and other identifiable JVM connections, set plugin-sockets: true in PaperMCDash/config.yml and restart Paper. Flight Recorder adds overhead and requires a supported JVM.';
+      'For BlueMap’s built-in web server and other identifiable JVM connections, set plugin-sockets: true in PaperMCDash/config.yml and run dashreload. Flight Recorder adds overhead and requires a supported JVM.';
   }
 
   if (details) {

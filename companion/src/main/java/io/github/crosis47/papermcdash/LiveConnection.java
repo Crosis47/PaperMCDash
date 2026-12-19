@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.logging.Logger;
 
 // Outbound only. A shared secret grants write-only access to health telemetry.
 final class LiveConnection implements AutoCloseable {
@@ -27,23 +26,24 @@ final class LiveConnection implements AutoCloseable {
 
     boolean watching() { return watching; }
 
-    LiveConnection(Path folder, String url, Logger logger) {
+    LiveConnection(Path folder, URI endpoint) {
         this.folder = folder;
-        URI target = null;
-        if (!url.isBlank()) {
-            try {
-                URI uri = URI.create(url);
+        this.endpoint = endpoint;
+    }
+
+    static URI endpoint(String url) throws IOException {
+        if (url.isBlank()) return null;
+        try {
+            URI uri = URI.create(url);
+            if (uri.getHost() != null && uri.getUserInfo() == null && uri.getFragment() == null &&
+                    uri.getPort() <= 65535 && uri.getPort() != 0 && "/api/health/push".equals(uri.getPath())) {
                 boolean local = Set.of("localhost", "127.0.0.1", "[::1]").contains(uri.getHost());
-                if (uri.getUserInfo() != null || !"/api/health/push".equals(uri.getPath()) ||
-                        !("wss".equals(uri.getScheme()) || local && "ws".equals(uri.getScheme()))) {
-                    throw new IllegalArgumentException();
-                }
-                target = uri;
-            } catch (IllegalArgumentException | NullPointerException e) {
-                logger.warning("Invalid live-url. Use wss or loopback ws ending in /api/health/push. Using health.json.");
+                if ("wss".equals(uri.getScheme()) || local && "ws".equals(uri.getScheme())) return uri;
             }
+        } catch (IllegalArgumentException ignored) {
+            // Avoid echoing the configured URL in command replies and logs.
         }
-        endpoint = target;
+        throw new IOException("Invalid live-url. Use wss or loopback ws ending in /api/health/push, or '' for files only.");
     }
 
     boolean ready(long now) {
@@ -102,7 +102,10 @@ final class LiveConnection implements AutoCloseable {
 
     @Override
     public void close() {
-        if (connecting != null) connecting.cancel(true);
+        if (connecting != null) {
+            connecting.thenAccept(WebSocket::abort);
+            connecting.cancel(true);
+        }
         if (socket != null) socket.abort();
         if (client != null) client.shutdownNow();
     }

@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Reload companion settings with `/dashreload` or `/papermcdash reload`. Both commands require `papermcdash.reload`, granted to operators by default. Replacing the companion JAR still requires a Paper restart.
+- The companion now checks `config-version` on startup and reload. It backs up older or incomplete configurations before adding missing defaults and preserves existing values and extra keys. Invalid or newer configurations are left untouched, and a failed reload keeps the previous settings active.
+
 ## [0.2.0-beta.30] - 2026-12-19
 
 ### Added

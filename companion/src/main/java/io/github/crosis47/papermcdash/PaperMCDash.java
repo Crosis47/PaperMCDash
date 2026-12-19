@@ -38,15 +38,14 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private final Bandwidth bandwidth = new Bandwidth();
     private Bandwidth.Rate network;
     private final java.util.Map<String, PlayerTraffic> traffic = new java.util.concurrent.ConcurrentHashMap<>();
-    private boolean monitorPlayers;
+    private CompanionConfig settings;
     private final PluginTraffic plugins = new PluginTraffic();
     private PluginTraffic.Snapshot pluginSnapshot;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("PaperMCDash telemetry").factory());
-    private LiveConnection live;
+    private volatile LiveConnection live;
     private volatile Snapshot snapshot;
     private volatile Audience audience;
-    private boolean excludeLan;
     private final PlayerLatency latency = new PlayerLatency();
     private int halfSeconds;
     private long lastSequence, lastFile, lastHistory;
@@ -55,12 +54,11 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private long emptySince;
     private volatile boolean writeFailed;
     private TickProfiler profiler;
-    private PlanHistory plan;
-    private boolean autoProfile;
+    private volatile PlanHistory plan;
 
     private record Point(long time, int online, Double ping, double tps, double mspt, long heap, Bandwidth.Rate network) {}
     private record PlayerPing(String name, int ping, String pingSource, String excluded, PlayerTraffic.Usage traffic) {}
-    private record Audience(List<PlayerPing> roster, long pingSum, int measured) {}
+    private record Audience(List<PlayerPing> roster, long pingSum, int measured, boolean excludeLan) {}
     private record Snapshot(String minecraft, int capacity, double[] tps, double mspt, String script,
                             boolean pending, int remaining, TickProfiler.Profile profile) {}
     private record Report(int schema, String minecraft, int capacity, long maxHeap, long uptime,
@@ -71,23 +69,64 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         folder = getDataFolder().toPath();
-        saveDefaultConfig();
-        monitorPlayers = getConfig().getBoolean("player-traffic", true);
-        getServer().getOnlinePlayers().forEach(this::track);
-        autoProfile = getConfig().getBoolean("auto-profile", true);
-        excludeLan = getConfig().getBoolean("exclude-lan-ping", true);
-        live = new LiveConnection(folder, getConfig().getString("live-url", "ws://127.0.0.1:8080/api/health/push"), getLogger());
-        profiler = new TickProfiler(getLogger());
-        if (getConfig().getBoolean("plan-history", true) && getServer().getPluginManager().isPluginEnabled("Plan")) {
-            plan = new PlanHistory(getLogger());
+        try {
+            loadSettings();
+        } catch (IOException e) {
+            getLogger().severe(e.getMessage() + " Monitoring paused. Correct config.yml and run dashreload.");
         }
-        getServer().getPluginManager().registerEvents(this, this);
-        getServer().getScheduler().runTask(this, () -> {
-            plugins.discover(getServer());
-            if (getConfig().getBoolean("plugin-sockets", false)) worker.execute(() -> plugins.start(getLogger()));
+    }
+
+    private void loadSettings() throws IOException {
+        CompanionConfig.Loaded loaded;
+        try (var resource = getResource("config.yml")) {
+            if (resource == null) throw new IOException("Missing bundled config.yml.");
+            loaded = CompanionConfig.load(folder.resolve("config.yml"),
+                    new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+        }
+        var previous = settings;
+        settings = loaded.settings();
+        if (loaded.backup() != null) {
+            getLogger().info("Updated config.yml to version " + settings.version() + ". Backup: " + loaded.backup().getFileName());
+        }
+        if (previous == null) {
+            profiler = new TickProfiler(getLogger());
+            getServer().getPluginManager().registerEvents(this, this);
+            getServer().getScheduler().runTaskTimer(this, this::tick, 10, 10);
+        }
+        if (previous == null || previous.playerTraffic() != settings.playerTraffic()) {
+            if (settings.playerTraffic()) getServer().getOnlinePlayers().forEach(this::track);
+            else {
+                traffic.values().forEach(PlayerTraffic::close);
+                traffic.clear();
+            }
+        }
+        boolean usePlan = settings.planHistory() && getServer().getPluginManager().isPluginEnabled("Plan");
+        if (usePlan && plan == null) plan = new PlanHistory(getLogger());
+        if (!usePlan && plan != null) {
+            plan.close();
+            plan = null;
+        }
+        updatePlayers(null);
+        // Switch transports between samples so a report cannot use two different connections.
+        var next = settings;
+        worker.execute(() -> {
+            if (previous == null || !java.util.Objects.equals(previous.endpoint(), next.endpoint())) {
+                if (live != null) live.close();
+                live = new LiveConnection(folder, next.endpoint());
+                lastFile = 0;
+            }
+            if (previous != null) plugins.setEnabled(next.pluginSockets(), getLogger());
+            pluginSnapshot = null;
+            lastHistory = 0;
         });
-        getServer().getScheduler().runTaskTimer(this, this::tick, 10, 10);
-        worker.scheduleWithFixedDelay(this::sample, 250, 250, TimeUnit.MILLISECONDS);
+        if (previous == null) {
+            getServer().getScheduler().runTask(this, () -> {
+                plugins.discover(getServer());
+                boolean enabled = settings.pluginSockets();
+                worker.execute(() -> plugins.setEnabled(enabled, getLogger()));
+            });
+            worker.scheduleWithFixedDelay(this::sample, 250, 250, TimeUnit.MILLISECONDS);
+        }
     }
 
     @Override
@@ -97,7 +136,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
         worker.execute(plugins::close);
         if (plan != null) plan.close();
         if (profiler != null) profiler.close();
-        if (live != null) worker.execute(live::close);
+        worker.execute(() -> { if (live != null) live.close(); });
         worker.shutdown();
     }
 
@@ -113,7 +152,23 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        boolean shortForm = command.getName().equalsIgnoreCase("dashreload");
+        if (shortForm || command.getName().equalsIgnoreCase("papermcdash")) {
+            if (shortForm ? args.length != 0 : args.length != 1 || !args[0].equalsIgnoreCase("reload")) return false;
+            try {
+                loadSettings();
+                sender.sendMessage("PaperMCDash reloaded config.yml (version " + settings.version() + ").");
+            } catch (IOException e) {
+                sender.sendMessage("PaperMCDash reload failed. " + e.getMessage() +
+                        (settings == null ? " Monitoring is paused." : " Previous settings remain active."));
+            }
+            return true;
+        }
         if (!(sender instanceof ConsoleCommandSender || sender instanceof RemoteConsoleCommandSender)) return false;
+        if (settings == null) {
+            sender.sendMessage("Correct config.yml and run dashreload first.");
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("dashprofile")) {
             if (args.length > 1 || (args.length == 1 && !args[0].equals("30"))) return false;
             int seconds = args.length == 1 ? 30 : 8;
@@ -143,7 +198,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     }
 
     private void track(Player player) {
-        if (!monitorPlayers) return;
+        if (!settings.playerTraffic()) return;
         var reading = latency.read(player.getUniqueId(), player.getPing(), player.getAddress(), false);
         var meter = PlayerTraffic.attach(player, getLogger(), reading.source().equals("paper") ? "Java protocol" : "Bedrock");
         if (meter != null) traffic.put(player.getName(), meter);
@@ -183,18 +238,18 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
         long sum = 0;
         for (Player player : online) {
             if (player == leaving) continue;
-            var reading = latency.read(player.getUniqueId(), player.getPing(), player.getAddress(), excludeLan);
+            var reading = latency.read(player.getUniqueId(), player.getPing(), player.getAddress(), settings.excludeLan());
             players.add(new PlayerPing(player.getName(), reading.ms(), reading.source(), reading.excluded(), null));
             if (reading.excluded() != null) continue;
             sum += reading.ms();
             measured++;
         }
-        audience = new Audience(players, sum, measured);
+        audience = new Audience(players, sum, measured, settings.excludeLan());
     }
 
     private void tick() {
         if (++halfSeconds % 2 != 0) {
-            if (live.watching()) updatePlayers(null);
+            if (live != null && live.watching()) updatePlayers(null);
             return;
         }
         updatePlayers(null);
@@ -216,7 +271,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
         }
         double[] tps = server.getTPS();
         double mspt = server.getAverageTickTime();
-        var profile = profiler.observe(autoProfile && (tps[0] < 18 || mspt >= 50), server.getPluginManager());
+        var profile = profiler.observe(settings.autoProfile() && (tps[0] < 18 || mspt >= 50), getServer().getPluginManager());
         snapshot = new Snapshot(server.getMinecraftVersion(), server.getMaxPlayers(), tps, mspt,
                 server.spigot().getSpigotConfig().getString("settings.restart-script", ""),
                 waiting, Math.max(0, remaining), profile);
@@ -252,10 +307,11 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
                 while (history.size() > 120) history.removeFirst();
             }
             boolean fileDue = historyDue && (!connected || wall - lastFile >= 4900);
-            var stats = metrics.snapshot(seq, wall, now, state.tps[1], state.tps[2], players.measured, excludeLan, fileDue);
+            var stats = metrics.snapshot(seq, wall, now, state.tps[1], state.tps[2], players.measured, players.excludeLan, fileDue);
             long uptime = ManagementFactory.getRuntimeMXBean().getUptime() / 1000;
             boolean ready = restartReady(state.script);
-            var context = plan == null ? null : plan.latest;
+            var source = plan;
+            var context = source == null ? null : source.latest;
             if (connected) {
                 live.send(encode(new Report(1, state.minecraft, state.capacity, runtime.maxMemory(), uptime,
                         ready, state.pending, state.remaining, List.of(point), state.profile, stats, context, roster, pluginSnapshot)), wall);

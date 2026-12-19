@@ -1,3 +1,6 @@
+# Managed by PaperMCDash. Missing settings are added at startup or with /dashreload.
+config-version: 1
+
 # Count Paper connection bytes and packet categories for the admin Network page.
 player-traffic: true
 

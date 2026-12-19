@@ -5,6 +5,14 @@ version: '${project.version}'
 api-version: '1.21.11'
 description: Local server health and empty-server restarts for PaperMCDash.
 commands:
+  dashreload:
+    description: Reload PaperMCDash companion settings
+    usage: /dashreload
+    permission: papermcdash.reload
+  papermcdash:
+    description: Manage the PaperMCDash companion
+    usage: /papermcdash reload
+    permission: papermcdash.reload
   dashprofile:
     description: Sample the Paper main thread for the dashboard
     usage: /dashprofile [30]
@@ -14,6 +22,8 @@ commands:
     usage: /dashrestart <wait|cancel>
     permission: papermcdash.restart
 permissions:
+  papermcdash.reload:
+    default: op
   papermcdash.profile:
     default: op
   papermcdash.restart:
