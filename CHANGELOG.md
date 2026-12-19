@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- The Network page shows host bandwidth, a stacked graph of Minecraft packet types, and per-player rates and session totals. Player and plugin details require roster access. Update the companion JAR and restart Paper to enable these details.
+- Inspect plugin messaging traffic by player and channel, including VoxyServerSide’s `lss:` channels.
+- Optional JVM socket monitoring estimates traffic from BlueMap’s built-in web server and other identifiable plugin, HTTP and database connections. Set `plugin-sockets: true` in `plugins/PaperMCDash/config.yml` and restart Paper. This adds recording overhead and is disabled by default.
+
+### Fixed
+
+- Bedrock ping now uses the client’s connection to local Geyser when available. Missing readings for identified Bedrock players appear as unavailable and no longer lower the average or affect latency alerts.
+
 ## [0.2.0-beta.29] - 2026-12-18
 
 ### Added
