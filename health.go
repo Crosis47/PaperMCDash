@@ -91,7 +91,25 @@ type playerTraffic struct {
 type pluginTraffic struct {
 	Owners     map[string]string   `json:"owners"`
 	Sockets    map[string][4]int64 `json:"sockets"`
+	SQLSources map[string][]string `json:"sqlSources,omitempty"`
 	IntervalMS int64               `json:"intervalMs"`
+}
+
+// Only known evidence codes for an actual SQL row belong in the admin report.
+func (s *pluginTraffic) filterSQLSources() {
+	for label, sources := range s.SQLSources {
+		if _, ok := s.Sockets[label]; !ok || !strings.HasSuffix(label, " · SQL") || len(sources) > 6 {
+			delete(s.SQLSources, label)
+			continue
+		}
+		for _, source := range sources {
+			switch source {
+			case "package", "loader", "worker", "pool", "unknown", "conflict":
+			default:
+				delete(s.SQLSources, label)
+			}
+		}
+	}
 }
 
 func validTransfers(set map[string][4]int64) bool {
@@ -205,6 +223,8 @@ func parseHealth(data []byte) (healthReport, error) {
 	report.Live = report.fresh()
 	if s := report.PluginTraffic; s != nil && (s.IntervalMS <= 0 || len(s.Owners) > 128 || len(s.Sockets) > 128 || !validTransfers(s.Sockets)) {
 		report.PluginTraffic = nil
+	} else if s != nil {
+		s.filterSQLSources()
 	}
 	if list := report.Players; list != nil {
 		if !report.Live || len(*list) != report.Samples[len(report.Samples)-1].Online {

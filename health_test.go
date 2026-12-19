@@ -14,6 +14,20 @@ import (
 	"github.com/Crosis47/PaperMCDash/internal/control"
 )
 
+func TestSQLSourceFiltering(t *testing.T) {
+	s := pluginTraffic{
+		Sockets: map[string][4]int64{"Plan · SQL": {}, "Other · SQL": {}, "Web · HTTP": {}},
+		SQLSources: map[string][]string{
+			"Plan · SQL": {"loader", "pool"}, "Other · SQL": {"private worker"},
+			"Web · HTTP": {"loader"}, "Absent · SQL": {"package"},
+		},
+	}
+	s.filterSQLSources()
+	if len(s.SQLSources) != 1 || len(s.SQLSources["Plan · SQL"]) != 2 {
+		t.Fatal(s.SQLSources)
+	}
+}
+
 func TestBedrockPing(t *testing.T) {
 	r, err := parseHealth([]byte(`{"schema":1,"maxHeap":500,"samples":[{"time":` + fmt.Sprint(time.Now().UnixMilli()) + `,"online":2,"ping":42}],
 		"players":[{"name":"Bedrock","pingSource":"geyser","ping":42},{"name":"Missing","pingSource":"bedrock","ping":0,"excluded":"unavailable"}]}`))

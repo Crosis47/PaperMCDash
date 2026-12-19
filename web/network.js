@@ -45,6 +45,15 @@ function channelTotals(players, owners) {
   return [...rows.values()];
 }
 
+function sqlEvidence(sources) {
+  const descriptions = new Map([
+    ['package','Plugin package'], ['loader','Plugin class loader'],
+    ['pool','Pool name (estimated)'], ['worker','Worker name (estimated)'],
+    ['unknown','No plugin identified'], ['conflict','Conflicting plugin matches']
+  ]);
+  return (sources || []).map(key => descriptions.get(key)).filter(Boolean).join(' · ');
+}
+
 function setupNetwork() {
   const details = $('net-details'), filter = $('net-player'), range = $('net-range'), chart = $('net-chart');
   const hostNote = $('net-host').textContent;
@@ -70,9 +79,10 @@ function setupNetwork() {
     $(id).replaceChildren(...rows);
   }
   function transfers(rows) {
-    return rows.sort((a,b) => amount(b.values) - amount(a.values)).map(({name,ids,values}) => {
+    return rows.sort((a,b) => amount(b.values) - amount(a.values)).map(({name,ids,values,evidence}) => {
       const label = element('div',name);
       if (ids && !ids.has(name)) label.append(element('small',[...ids].join(', ')));
+      if (evidence) label.append(element('small',evidence));
       return row(label, bitRate(values[0]), bitRate(values[1]), transferSize(values[2]), transferSize(values[3]), transferSize(amount(values)));
     });
   }
@@ -160,11 +170,11 @@ function setupNetwork() {
       [...editions].map(([name,v])=>' · '+name+' '+bitRate(v)).join('');
     table('net-channels',transfers(channelTotals(selected,plugin?.owners || {})), 'No plugin messages observed for these sessions.');
     const sockets = Object.entries(plugin?.sockets || {}).map(([name,[rx,tx,a,b]]) => ({
-      name, values:[rx*8000/plugin.intervalMs,tx*8000/plugin.intervalMs,a,b]
+      name, evidence:sqlEvidence(plugin.sqlSources?.[name]), values:[rx*8000/plugin.intervalMs,tx*8000/plugin.intervalMs,a,b]
     }));
     table('net-sockets', transfers(sockets),plugin?.sockets ? 'Waiting for attributable socket activity.' : 'Socket counters unavailable.');
     $('net-socket-note').textContent = plugin?.sockets ?
-      'JVM socket events since monitoring started, including loopback. Attribution uses plugin packages on the call stack. Asynchronous transfers may be missing or delayed. These figures can overlap other counters.' :
+      'SQL rows show how the companion identified a plugin. Unattributed · SQL includes database traffic with no unique match. Totals include loopback since monitoring started and can overlap other counters. Asynchronous events may be delayed.' :
       'For BlueMap’s built-in web server and other identifiable JVM connections, set plugin-sockets: true in PaperMCDash/config.yml and run dashreload. Flight Recorder adds overhead and requires a supported JVM.';
   }
 

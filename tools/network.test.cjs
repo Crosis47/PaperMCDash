@@ -4,6 +4,12 @@ const vm = require('node:vm');
 const source = require('node:fs').readFileSync(require.resolve('../web/network.js'),'utf8');
 const lib = {};
 vm.runInNewContext(source.slice(0,source.indexOf('function setupNetwork(')),lib);
+test('SQL hints explain uncertain matches and tolerate older companions',()=>{
+  assert.equal(lib.sqlEvidence(undefined),'');
+  assert.equal(lib.sqlEvidence(['loader','pool']),'Plugin class loader · Pool name (estimated)');
+  assert.equal(lib.sqlEvidence(['conflict','private thread']),'Conflicting plugin matches');
+  assert.equal(lib.sqlEvidence(['unknown']),'No plugin identified');
+});
 const players = [
   {traffic:{intervalMs:1000, groups:{Chunks:[0,2000],'Plugin messages':[100,0]},channels:{'lss:a':[100,0,500,0]}}},
   {traffic:{intervalMs:2000, groups:{Entities:[100,100],'Plugin messages':[0,400]},channels:{'lss:b':[0,400,0,600]}}},

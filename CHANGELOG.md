@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Network → Plugin sockets now shows how SQL traffic was matched to a plugin. The companion checks plugin packages and class loaders, recognizes relocated MySQL and MariaDB drivers, and labels matches based on pool or worker names as estimates.
+- SQL traffic with missing or conflicting ownership clues stays under Unattributed · SQL. Update the dashboard and companion together and restart Paper. Existing `plugin-sockets` settings carry over.
+
 ## [0.2.0-beta.31] - 2026-12-19
 
 ### Added

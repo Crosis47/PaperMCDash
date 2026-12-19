@@ -22,9 +22,10 @@ func TestPlayerListAccess(t *testing.T) {
 	console := &paperConsole{pluginsDir: t.TempDir()}
 	console.feed.received = time.Now()
 	console.feed.direct = healthReport{Live: true, Direct: true, Schema: 1, MaxHeap: 100,
-		Samples:       []healthPoint{{Time: time.Now().UnixMilli(), Online: 2}},
-		PluginTraffic: &pluginTraffic{IntervalMS: 1000, Owners: map[string]string{"private:channel": "TestPlugin"}},
-		Players:       &[]playerPing{{Name: "Alice", Ping: 82, Traffic: &playerTraffic{Edition: "Java protocol", IntervalMS: 1000, Sent: 123, Channels: map[string][4]int64{"private:channel": {0, 123, 0, 123}}}}, {Name: "Bob", Ping: 4, Excluded: "lan"}}}
+		Samples: []healthPoint{{Time: time.Now().UnixMilli(), Online: 2}},
+		PluginTraffic: &pluginTraffic{IntervalMS: 1000, Owners: map[string]string{"private:channel": "TestPlugin"},
+			Sockets: map[string][4]int64{"TestPlugin · SQL": {1, 2, 3, 4}}, SQLSources: map[string][]string{"TestPlugin · SQL": {"pool"}}},
+		Players: &[]playerPing{{Name: "Alice", Ping: 82, Traffic: &playerTraffic{Edition: "Java protocol", IntervalMS: 1000, Sent: 123, Channels: map[string][4]int64{"private:channel": {0, 123, 0, 123}}}}, {Name: "Bob", Ping: 4, Excluded: "lan"}}}
 	app := &dashboard{oidc: auth, console: console}
 	server := httptest.NewServer(app.routes(""))
 	defer server.Close()
@@ -46,7 +47,7 @@ func TestPlayerListAccess(t *testing.T) {
 			if !strings.Contains(body, `"online":2`) {
 				t.Fatal(body)
 			}
-			for _, field := range []string{`"players"`, "Alice", "Bob", `"ping":82`, `"excluded":"lan"`, `"traffic"`, "private:channel", "TestPlugin", `"pluginTraffic"`} {
+			for _, field := range []string{`"players"`, "Alice", "Bob", `"ping":82`, `"excluded":"lan"`, `"traffic"`, "private:channel", "TestPlugin", `"pluginTraffic"`, `"sqlSources"`} {
 				if strings.Contains(body, field) != (role == "admin") {
 					t.Fatalf("%s: %s", role, body)
 				}
