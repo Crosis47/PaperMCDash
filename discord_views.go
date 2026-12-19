@@ -78,6 +78,10 @@ func healthView(r healthReport, action string) botReply {
 		}
 		var names []string
 		for _, player := range *r.Players {
+			if player.Excluded == "unavailable" {
+				names = append(names, player.Name+" · Ping unavailable")
+				continue
+			}
 			names = append(names, fmt.Sprintf("%s · %d ms", player.Name, player.Ping))
 		}
 		return botReply{fmt.Sprintf("Players · %d/%d", p.Online, r.Capacity), strings.Join(names, "\n"), nil}

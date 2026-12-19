@@ -9,7 +9,7 @@ function chart() {
   const bars = [], label = {};
   const env = {
     performance: {now: () => env.time}, time: 0, latest: {stats: {}},
-    window: {}, document: {}, stopped: false, graph: {clientWidth: 1000, clientHeight: 64},
+    window: {}, document: {}, feed: {stopped:false}, graph: {clientWidth: 1000, clientHeight: 64},
     ctx: {setTransform() {}, clearRect() { bars.length = 0; },
       fillRect(x, y, width, height) { if (height < 0) bars.push({x, width, height}); }},
     $: () => label, requestAnimationFrame() { return 1; }, label, bars,

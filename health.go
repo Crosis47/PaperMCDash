@@ -79,28 +79,69 @@ type planSample struct {
 	Average *planAverage `json:"average,omitempty"`
 }
 
+type playerTraffic struct {
+	Edition    string              `json:"edition"`
+	Received   int64               `json:"received"`
+	Sent       int64               `json:"sent"`
+	IntervalMS int64               `json:"intervalMs"`
+	Groups     map[string][2]int64 `json:"groups"`
+	Channels   map[string][4]int64 `json:"channels"`
+}
+
+type pluginTraffic struct {
+	Owners     map[string]string   `json:"owners"`
+	Sockets    map[string][4]int64 `json:"sockets"`
+	IntervalMS int64               `json:"intervalMs"`
+}
+
+func validTransfers(set map[string][4]int64) bool {
+	for name, v := range set {
+		if len(name) == 0 || len(name) > 160 || strings.IndexFunc(name, unicode.IsControl) >= 0 ||
+			v[0] < 0 || v[1] < 0 || v[2] < v[0] || v[3] < v[1] {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *playerTraffic) valid() bool {
+	if t.IntervalMS <= 0 || t.Received < 0 || t.Sent < 0 || len(t.Groups) > 8 || len(t.Channels) > 25 || !validTransfers(t.Channels) ||
+		(t.Edition != "Java protocol" && t.Edition != "Bedrock") {
+		return false
+	}
+	for name, pair := range t.Groups {
+		if len(name) == 0 || len(name) > 96 || strings.IndexFunc(name, unicode.IsControl) >= 0 || pair[0] < 0 || pair[1] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 type playerPing struct {
-	Name     string `json:"name"`
-	Ping     int    `json:"ping"`
-	Excluded string `json:"excluded,omitempty"`
+	PingSource string         `json:"pingSource,omitempty"`
+	Traffic    *playerTraffic `json:"traffic,omitempty"`
+	Name       string         `json:"name"`
+	Ping       int            `json:"ping"`
+	Excluded   string         `json:"excluded,omitempty"`
 }
 
 type healthReport struct {
-	Players      *[]playerPing `json:"players,omitempty"`
-	Plan         *planSample   `json:"plan,omitempty"`
-	Stats        *tickStats    `json:"stats,omitempty"`
-	Direct       bool          `json:"direct,omitempty"`
-	Profile      *tickProfile  `json:"profile,omitempty"`
-	Schema       int           `json:"schema"`
-	Minecraft    string        `json:"minecraft"`
-	Capacity     int           `json:"capacity"`
-	MaxHeap      int64         `json:"maxHeap"`
-	Uptime       int64         `json:"uptime"`
-	RestartReady bool          `json:"restartReady"`
-	Pending      bool          `json:"pending"`
-	Remaining    int           `json:"remaining"`
-	Samples      []healthPoint `json:"samples"`
-	Live         bool          `json:"live"`
+	PluginTraffic *pluginTraffic `json:"pluginTraffic,omitempty"`
+	Players       *[]playerPing  `json:"players,omitempty"`
+	Plan          *planSample    `json:"plan,omitempty"`
+	Stats         *tickStats     `json:"stats,omitempty"`
+	Direct        bool           `json:"direct,omitempty"`
+	Profile       *tickProfile   `json:"profile,omitempty"`
+	Schema        int            `json:"schema"`
+	Minecraft     string         `json:"minecraft"`
+	Capacity      int            `json:"capacity"`
+	MaxHeap       int64          `json:"maxHeap"`
+	Uptime        int64          `json:"uptime"`
+	RestartReady  bool           `json:"restartReady"`
+	Pending       bool           `json:"pending"`
+	Remaining     int            `json:"remaining"`
+	Samples       []healthPoint  `json:"samples"`
+	Live          bool           `json:"live"`
 }
 
 func readHealth(directory string) (healthReport, error) {
@@ -162,12 +203,18 @@ func parseHealth(data []byte) (healthReport, error) {
 		}
 	}
 	report.Live = report.fresh()
+	if s := report.PluginTraffic; s != nil && (s.IntervalMS <= 0 || len(s.Owners) > 128 || len(s.Sockets) > 128 || !validTransfers(s.Sockets)) {
+		report.PluginTraffic = nil
+	}
 	if list := report.Players; list != nil {
 		if !report.Live || len(*list) != report.Samples[len(report.Samples)-1].Online {
 			report.Players = nil
 		} else {
-			for _, p := range *list {
-				if p.Name == "" || len(p.Name) > 128 || p.Ping < 0 || (p.Excluded != "" && p.Excluded != "lan" && p.Excluded != "unknown") {
+			for i, p := range *list {
+				if p.Traffic != nil && !p.Traffic.valid() {
+					(*list)[i].Traffic = nil
+				}
+				if p.Name == "" || len(p.Name) > 128 || p.Ping < 0 || (p.Excluded != "" && p.Excluded != "lan" && p.Excluded != "unknown" && p.Excluded != "unavailable") {
 					report.Players = nil
 					break
 				}
@@ -200,6 +247,7 @@ func (console *paperConsole) health(w http.ResponseWriter, r *http.Request, show
 	}
 	if !showPlayers || !report.Live {
 		report.Players = nil
+		report.PluginTraffic = nil
 	}
 	writeJSON(w, http.StatusOK, report)
 }

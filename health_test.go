@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,14 @@ import (
 
 	"github.com/Crosis47/PaperMCDash/internal/control"
 )
+
+func TestBedrockPing(t *testing.T) {
+	r, err := parseHealth([]byte(`{"schema":1,"maxHeap":500,"samples":[{"time":` + fmt.Sprint(time.Now().UnixMilli()) + `,"online":2,"ping":42}],
+		"players":[{"name":"Bedrock","pingSource":"geyser","ping":42},{"name":"Missing","pingSource":"bedrock","ping":0,"excluded":"unavailable"}]}`))
+	if err != nil || r.Players == nil || (*r.Players)[0].PingSource != "geyser" || (*r.Players)[1].Excluded != "unavailable" {
+		t.Fatalf("unexpected ping report: %+v %v", r.Players, err)
+	}
+}
 
 func TestBandwidthHistory(t *testing.T) {
 	r, err := parseHealth([]byte(`{"schema":1,"maxHeap":500,"samples":[

@@ -8,6 +8,19 @@
       <div id="maria-metrics" hidden></div>
     </section>
 {{end}}
+{{define "bandwidth"}}
+      <section id="bandwidth" aria-label="Network bandwidth" hidden>
+        <div class="tick-head">
+          <strong>{{if eq .Page "network"}}Host bandwidth{{else}}<a href="/network">Network bandwidth →</a>{{end}}</strong>
+          <span class="rx">↓ In <b id="network-in"></b></span>
+          <span class="tx">↑ Out <b id="network-out"></b></span>
+        </div>
+        <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true">
+          <path class="rx"></path><path class="tx"></path>
+        </svg>
+        <div class="tick-scale"><span>2 min ago</span><span id="network-scale"></span><span>Now</span></div>
+      </section>
+{{end}}
 {{define "health"}}
     <section id="server-health" class="inventory" aria-label="Server health" hidden>
       <div class="health-heading">
@@ -35,17 +48,7 @@
           <progress id="heap-gauge" aria-label="Heap used as a share of maximum heap"></progress>
         </div>
       </div>
-      <section id="bandwidth" aria-label="Network bandwidth" hidden>
-        <div class="tick-head">
-          <strong>Network bandwidth</strong>
-          <span class="rx">↓ In <b id="network-in"></b></span>
-          <span class="tx">↑ Out <b id="network-out"></b></span>
-        </div>
-        <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true">
-          <path class="rx"></path><path class="tx"></path>
-        </svg>
-        <div class="tick-scale"><span>2 min ago</span><span id="network-scale"></span><span>Now</span></div>
-      </section>
+      {{template "bandwidth" .}}
       <section id="plan-history" aria-label="Plan server history" hidden>
         <div class="tick-head"><strong>Plan history</strong><small id="plan-age"></small></div>
         <div class="plan-table">
@@ -108,6 +111,7 @@
   <script src="/files.js" defer></script>
   {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
   <script src="/app.js" defer></script>
+  {{if eq .Page "network"}}<script src="/network.js" defer></script>{{end}}
 </head>
 <body data-page="{{.Page}}"{{if .OIDC}} data-oidc{{end}}{{if .ReadOnly}} data-read-only{{end}}>
   <header id="mobile-bar" class="mobile-bar">
@@ -122,6 +126,7 @@
     </div>
     <nav class="sidebar-nav" aria-label="Main navigation">
       <a class="nav-link" id="nav-dashboard" href="/"{{if eq .Page "dashboard"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Dashboard</a>
+      <a class="nav-link" id="nav-network" href="/network"{{if eq .Page "network"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h7v6H3zM14 14h7v6h-7zM7 10v7h7M17 14V7h-7"/></svg>Network</a>
       {{if .MariaEnabled}}<a class="nav-link" id="nav-database" href="/database"{{if eq .Page "database"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>Database</a>{{end}}
       <a class="nav-link" id="nav-plugins" href="/plugins"{{if eq .Page "plugins"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7L12 2zM2 7l10 5 10-5M12 12v10M7 5l10 5"/></svg>Plugins <span id="plugin-total"></span></a>
       <a class="nav-link" id="nav-history" href="/updates/history"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "history"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2"/></svg>Install history</a>
@@ -204,6 +209,48 @@
       <p id="empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
+  {{if eq .Page "network"}}
+  <main id="network-view" class="layout">
+    <div class="page-heading"><div><h1>Network</h1><p id="net-status" class="directory">Connecting to Paper…</p></div></div>
+    <section class="inventory">
+      {{template "bandwidth" .}}
+      <p class="net-note" id="net-host">All applications on the Paper host or container, excluding loopback. Virtual interfaces can count traffic twice.</p>
+    </section>
+    {{if not .ReadOnly}}
+    <div id="net-details" hidden>
+      <section class="inventory">
+        <div class="inventory-toolbar"><h2>Player traffic</h2>
+          <select id="net-player" aria-label="Filter traffic by player"><option value="">All players</option></select>
+          <select id="net-range" aria-label="Packet history range"><option value="30">30 seconds</option><option value="120" selected>2 minutes</option><option value="600">10 minutes</option></select>
+        </div>
+        <div class="net-plot">
+          <div class="tick-head"><strong id="net-rates"></strong><span id="net-peak"></span></div>
+          <canvas id="net-chart" aria-label="Combined incoming and outgoing player traffic by packet type"></canvas>
+          <div class="tick-scale"><span id="net-start"></span><span>Combined traffic</span><span>Now</span></div>
+        </div>
+        <div class="table-scroll"><table aria-label="Current packet rates"><thead><tr><th>Packet type</th><th>In</th><th>Out</th><th>Share</th></tr></thead><tbody id="net-groups"></tbody></table></div>
+        <p class="net-note">Paper game frames after compression when enabled, excluding framing and transport overhead. History builds while this page is open. The table shows current rates.</p>
+      </section>
+      <section class="inventory">
+        <div class="inventory-toolbar"><h2>Online players</h2><select id="net-sort" aria-label="Rank players by"><option value="rate">Current traffic</option><option value="total">Session total</option><option value="name">Player name</option></select></div>
+        <div class="table-scroll"><table aria-label="Bandwidth per player"><thead><tr><th>Player</th><th>In</th><th>Out</th><th>Received</th><th>Sent</th><th>Total</th><th>Top category</th></tr></thead><tbody id="net-users"></tbody></table></div>
+        <p class="net-note" id="net-editions"></p>
+        <p class="net-note">Totals start at join and reset on disconnect or plugin restart. Bedrock detection requires local Geyser or Floodgate. These rates measure the Paper side of any proxy or translation.</p>
+      </section>
+      <section class="inventory">
+        <div class="inventory-toolbar"><h2>Plugin channels</h2><small id="net-scope"></small></div>
+        <div class="table-scroll"><table aria-label="Plugin messaging traffic"><thead><tr><th>Plugin or channel</th><th>In</th><th>Out</th><th>Received</th><th>Sent</th><th>Total</th></tr></thead><tbody id="net-channels"></tbody></table></div>
+        <p class="net-note">Included in player traffic. Labels use channel registrations or known identifiers such as Voxy’s lss namespace. Shared channels and ordinary game packets cannot identify a single plugin.</p>
+      </section>
+      <section class="inventory">
+        <div class="inventory-toolbar"><h2>Plugin sockets</h2><small>Server-wide</small></div>
+        <div class="table-scroll"><table aria-label="JVM socket traffic"><thead><tr><th>Source</th><th>In</th><th>Out</th><th>Received</th><th>Sent</th><th>Total</th></tr></thead><tbody id="net-sockets"></tbody></table></div>
+        <p class="net-note" id="net-socket-note"></p>
+      </section>
+    </div>
+    {{else}}<p class="directory">Player and plugin traffic is available to administrators.</p>{{end}}
+  </main>
+  {{end}}
   {{if eq .Page "database"}}
   <main id="database-view" class="layout">
     <div class="page-heading">

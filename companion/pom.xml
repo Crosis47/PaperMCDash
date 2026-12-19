@@ -4,7 +4,7 @@
   <artifactId>papermcdash-companion</artifactId>
   <version>${revision}</version>
   <properties>
-    <revision>0.2.0-beta.28</revision>
+    <revision>0.2.0-beta.30</revision>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
@@ -20,6 +20,12 @@
     </repository>
   </repositories>
   <dependencies>
+    <dependency>
+      <groupId>io.netty</groupId>
+      <artifactId>netty-transport</artifactId>
+      <version>4.2.7.Final</version>
+      <scope>provided</scope>
+    </dependency>
     <!-- Supplied by the Minecraft server. -->
     <dependency>
       <groupId>com.github.oshi</groupId>

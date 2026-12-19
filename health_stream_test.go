@@ -22,8 +22,9 @@ func TestPlayerListAccess(t *testing.T) {
 	console := &paperConsole{pluginsDir: t.TempDir()}
 	console.feed.received = time.Now()
 	console.feed.direct = healthReport{Live: true, Direct: true, Schema: 1, MaxHeap: 100,
-		Samples: []healthPoint{{Time: time.Now().UnixMilli(), Online: 2}},
-		Players: &[]playerPing{{Name: "Alice", Ping: 82}, {Name: "Bob", Ping: 4, Excluded: "lan"}}}
+		Samples:       []healthPoint{{Time: time.Now().UnixMilli(), Online: 2}},
+		PluginTraffic: &pluginTraffic{IntervalMS: 1000, Owners: map[string]string{"private:channel": "TestPlugin"}},
+		Players:       &[]playerPing{{Name: "Alice", Ping: 82, Traffic: &playerTraffic{Edition: "Java protocol", IntervalMS: 1000, Sent: 123, Channels: map[string][4]int64{"private:channel": {0, 123, 0, 123}}}}, {Name: "Bob", Ping: 4, Excluded: "lan"}}}
 	app := &dashboard{oidc: auth, console: console}
 	server := httptest.NewServer(app.routes(""))
 	defer server.Close()
@@ -31,12 +32,21 @@ func TestPlayerListAccess(t *testing.T) {
 	defer cancel()
 	for _, role := range []string{"viewer", "admin"} {
 		headers := http.Header{"Cookie": {"session=" + role}, "Origin": {server.URL}}
+		for _, path := range []string{"/network", "/network.js"} {
+			req := httptest.NewRequest("GET", path, nil)
+			req.Header = headers.Clone()
+			w := httptest.NewRecorder()
+			server.Config.Handler.ServeHTTP(w, req)
+			if w.Code != 200 || (path == "/network" && strings.Contains(w.Body.String(), `id="net-details"`) != (role == "admin")) {
+				t.Fatalf("%s %s network access: %d", role, path, w.Code)
+			}
+		}
 		check := func(body string) {
 			t.Helper()
 			if !strings.Contains(body, `"online":2`) {
 				t.Fatal(body)
 			}
-			for _, field := range []string{`"players"`, "Alice", "Bob", `"ping":82`, `"excluded":"lan"`} {
+			for _, field := range []string{`"players"`, "Alice", "Bob", `"ping":82`, `"excluded":"lan"`, `"traffic"`, "private:channel", "TestPlugin", `"pluginTraffic"`} {
 				if strings.Contains(body, field) != (role == "admin") {
 					t.Fatalf("%s: %s", role, body)
 				}

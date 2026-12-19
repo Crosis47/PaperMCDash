@@ -938,6 +938,45 @@ function releaseRow(update, attempt) {
   return row;
 }
 
+function historyPath(points, key, scale, width, height, maxGap) {
+  let d = '';
+  points.forEach((point, index) => {
+    if (point[key] == null) return;
+    const elapsed = points.at(-1).time - point.time;
+    if (elapsed > 120000) return;
+    const previous = points[index - 1];
+    const join = d && previous && previous[key] != null && point.time - previous.time < maxGap;
+    const x = width - 1 - elapsed * (width - 2) / 120000;
+    const y = height - 3 - (height - 6) * Math.min(1, point[key] / scale);
+    d += `${join ? 'L' : 'M'}${x} ${y.toFixed(1)}`;
+  });
+  return d;
+}
+
+function bitRate(value) {
+  if (value == null) return '—';
+  const units = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s', 'Tbit/s'];
+  let i = 0;
+  while (value >= 1000 && i < units.length - 1) { value /= 1000; i++; }
+  return Number(value.toPrecision(3)) + ' ' + units[i];
+}
+
+function renderBandwidth(points) {
+  const bandwidth = $('bandwidth');
+  bandwidth.hidden = !points.some(p => p.network);
+  if (bandwidth.hidden) return;
+  const current = points.at(-1).network;
+  $('network-in').textContent = bitRate(current?.rxBps);
+  $('network-out').textContent = bitRate(current?.txBps);
+  const rates = points.map(p => ({time:p.time, ...p.network}));
+  const peak = rates.reduce((max, p) => Math.max(max, p.rxBps ?? 0, p.txBps ?? 0), 0);
+  $('network-scale').textContent = 'Peak ' + bitRate(peak);
+  for (const direction of ['rx', 'tx']) {
+    const path = historyPath(rates, direction + 'Bps', peak || 1, 1000, 64, 5000);
+    bandwidth.querySelector('path.' + direction).setAttribute('d', path);
+  }
+}
+
 function setupHealth() {
   const panel = $('server-health');
   const button = $('empty-restart');
@@ -967,6 +1006,10 @@ function setupHealth() {
     $('player-summary').textContent = players ? `${players.length} online · ${average} · ${count} included` : '';
     const matches = (players || []).filter(p => p.name.toLowerCase().includes(query));
     matches.sort((a, b) => {
+      if (order !== 'name') {
+        const missing = Number(a.excluded === 'unavailable') - Number(b.excluded === 'unavailable');
+        if (missing) return missing;
+      }
       const diff = order === 'high' ? b.ping - a.ping : order === 'low' ? a.ping - b.ping : 0;
       return diff || a.name.localeCompare(b.name);
     });
@@ -975,8 +1018,12 @@ function setupHealth() {
     $('player-table').hidden = !matches.length;
     $('player-rows').replaceChildren(...matches.map(player => {
       const row = element('tr');
-      const reason = player.excluded === 'lan' ? 'No · LAN' : player.excluded ? 'No · Unknown address' : 'Yes';
-      row.append(element('td', player.name), element('td', player.ping + ' ms'), element('td', reason));
+      const missing = player.excluded === 'unavailable';
+      const reason = missing ? 'No · No reading' : player.excluded === 'lan' ? 'No · LAN' : player.excluded ? 'No · Unknown address' : 'Yes';
+      const ping = element('td', missing ? 'Unavailable' : player.ping + ' ms');
+      if (player.pingSource === 'geyser') ping.append(element('small','Bedrock · Geyser'));
+      if (player.pingSource === 'bedrock') ping.append(element('small','Bedrock'));
+      row.append(element('td', player.name), ping, element('td', reason));
       return row;
     }));
   }
@@ -1072,7 +1119,7 @@ function setupHealth() {
 
   function drawTicks() {
     frame = 0;
-    if (!latest?.stats || stopped || document.hidden || !graph.clientWidth) return;
+    if (!latest?.stats || feed.stopped || document.hidden || !graph.clientWidth) return;
     const ratio = window.devicePixelRatio || 1;
     const width = graph.clientWidth, height = graph.clientHeight;
     if (graph.width !== Math.round(width * ratio) || graph.height !== Math.round(height * ratio)) {
@@ -1114,7 +1161,7 @@ function setupHealth() {
     $('tick-stats').hidden = !stats;
     if (!stats) { ticks = []; playback = null; return; }
     const p = report.samples.at(-1);
-    const animate = streaming && !reducedMotion.matches;
+    const animate = feed.streaming && !reducedMotion.matches;
     bufferTicks(stats.ticks, p.time, animate);
     accent = getComputedStyle(graph).color;
     danger = getComputedStyle($('health-rating')).getPropertyValue('--error-text').trim();
@@ -1167,7 +1214,7 @@ function setupHealth() {
     card.querySelector('small').textContent = unit;
     const descriptions = {
       online: 'Connected players, including LAN players. The top of the graph represents the configured player limit.',
-      ping: 'Average round-trip latency in milliseconds ' + (latest.stats?.excludeLan ? 'for eligible non-LAN players.' : 'for players with ping readings.') + ' Lower is better. The line tops out at 200 ms. Gaps mean no reading was available.',
+      ping: 'Average round-trip latency in milliseconds ' + (latest.stats?.excludeLan ? 'for eligible non-LAN players.' : 'for players with ping readings.') + ' Bedrock uses the client’s ping to Geyser when available. Missing readings are excluded. The line tops out at 200 ms.',
       instant: 'Ticks per second over roughly the last half second. Dips below 20 show short slowdowns that longer averages can hide.',
       tps: 'Paper’s one-minute average ticks per second. The top is 20 TPS, normal game speed. The average can stay low briefly after recovery.',
       mspt: 'Paper’s average processing time per tick over the last 5 seconds, in milliseconds. Lower is better. The line tops out at 50 ms, the budget for 20 TPS. Check the tick chart for individual spikes.',
@@ -1177,46 +1224,8 @@ function setupHealth() {
     card.querySelector('path').setAttribute('d', historyPath(points, key, scale, 160, 32, 15000));
   }
 
-  function historyPath(points, key, scale, width, height, maxGap) {
-    let d = '';
-    points.forEach((point, index) => {
-      if (point[key] == null) return;
-      const elapsed = points.at(-1).time - point.time;
-      if (elapsed > 120000) return;
-      const previous = points[index - 1];
-      const join = d && previous && previous[key] != null && point.time - previous.time < maxGap;
-      const x = width - 1 - elapsed * (width - 2) / 120000;
-      const y = height - 3 - (height - 6) * Math.min(1, point[key] / scale);
-      d += `${join ? 'L' : 'M'}${x} ${y.toFixed(1)}`;
-    });
-    return d;
-  }
-
   const bandwidth = $('bandwidth');
   explain(bandwidth, 'bandwidth-help', 'Incoming and outgoing traffic across network interfaces on the Paper host or container, including other applications. Loopback is excluded. Rates use bits per second, sampled about once a second. Both lines share a scale based on the highest rate in the last 2 minutes. Gaps indicate unavailable readings.');
-  function bitRate(value) {
-    if (value == null) return '—';
-    const units = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s', 'Tbit/s'];
-    let i = 0;
-    while (value >= 1000 && i < units.length - 1) { value /= 1000; i++; }
-    return Number(value.toPrecision(3)) + ' ' + units[i];
-  }
-
-  function renderBandwidth(points) {
-    bandwidth.hidden = !points.some(p => p.network);
-    if (bandwidth.hidden) return;
-    const current = points.at(-1).network;
-    $('network-in').textContent = bitRate(current?.rxBps);
-    $('network-out').textContent = bitRate(current?.txBps);
-    const rates = points.map(p => ({time:p.time, ...p.network}));
-    const peak = rates.reduce((max, p) => Math.max(max, p.rxBps ?? 0, p.txBps ?? 0), 0);
-    $('network-scale').textContent = 'Peak ' + bitRate(peak);
-    for (const direction of ['rx', 'tx']) {
-      const path = historyPath(rates, direction + 'Bps', peak || 1, 1000, 64, 5000);
-      bandwidth.querySelector('path.' + direction).setAttribute('d', path);
-    }
-  }
-
   explain($('plan-age'), 'plan-age-help', 'The time shown is the gap between the end of the latest recorded minute and the latest live reading. Plan records one minute at a time. PaperMCDash checks for completed minutes every 30 seconds, so the gap can exceed a minute. Live graphs update independently.');
   let planKey;
   function renderPlan(report) {
@@ -1391,7 +1400,12 @@ function setupHealth() {
     }
   });
 
+  const feed = subscribeHealth(render);
+}
+
+function subscribeHealth(render) {
   let socket, reconnect, watchdog, fallback;
+  let live = false;
   let retry = 1000;
   let stopped = false;
   let streaming = false;
@@ -1401,11 +1415,11 @@ function setupHealth() {
     if (stopped || streaming) return;
     try {
       const report = await request('/api/health', { signal: AbortSignal.timeout(6000) });
-      if (!stopped && !streaming) render(report);
+      if (!stopped && !streaming) { live = !!report?.live; render(report); }
     } catch (error) {
       if (!stopped && !streaming) render(null, error.message);
     } finally {
-      if (!stopped && !streaming) fallback = setTimeout(poll, latest ? 3000 : 10000);
+      if (!stopped && !streaming) fallback = setTimeout(poll, live ? 3000 : 10000);
     }
   }
 
@@ -1468,6 +1482,7 @@ function setupHealth() {
     }
   });
   connect();
+  return {get stopped() { return stopped; }, get streaming() { return streaming; }};
 }
 
 function renderUpdates() {
@@ -3040,4 +3055,4 @@ if (page === 'console') {
 } else if (page === 'history') {
   setupInstallHistory();
 } else setInterval(refreshLookupCountdowns, 1000);
-if (!['files', 'history', 'logs', 'repositories', 'notifications', 'database'].includes(page)) refresh();
+if (!['files', 'history', 'logs', 'repositories', 'notifications', 'database', 'network'].includes(page)) refresh();

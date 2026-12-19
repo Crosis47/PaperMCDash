@@ -26,10 +26,11 @@ type healthMessage struct {
 
 func (r healthReport) message() healthMessage {
 	var msg healthMessage
-	if r.Live && r.Players != nil {
+	if r.Live && (r.Players != nil || r.PluginTraffic != nil) {
 		msg.admin, _ = json.Marshal(r)
 	}
 	r.Players = nil
+	r.PluginTraffic = nil
 	msg.public, _ = json.Marshal(r)
 	return msg
 }

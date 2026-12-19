@@ -1,3 +1,10 @@
+# Count Paper connection bytes and packet categories for the admin Network page.
+player-traffic: true
+
+# Optional JVM Flight Recorder socket attribution, including BlueMap's built-in web server.
+# Collects socket events with stack traces and can increase overhead on busy servers.
+plugin-sockets: false
+
 # Sample the main thread for eight seconds after two slow readings.
 # Set false for console-only profiling with dashprofile.
 auto-profile: true

@@ -305,6 +305,7 @@ func (app *dashboard) routes(password string) http.Handler {
 	assets, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(assets)
 	api := http.NewServeMux()
+	api.Handle("GET /network.js", static)
 	for _, route := range []string{"GET /styles.css", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
 		api.Handle(route, static)
 	}
