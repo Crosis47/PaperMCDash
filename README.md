@@ -143,11 +143,17 @@ Both integrations start disabled. You can run either one independently. Neither 
 
 Admins share the provider settings. The dashboard encrypts the settings and latest investigation in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears the settings and report. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
 
+Open **Ask AI** from Dashboard, Logs or Errors without leaving the page. Under **Attach to this question**, choose a server health snapshot or plugin details. In Logs, select text before opening the panel or attach the last 50 lines of the current filtered page. In Errors, choose filtered summaries, expanded examples or the beginning of the selected crash report. Diagnostic excerpts are limited to 24,000 characters. Review player names, IP addresses and commands before sending.
+
 Chats live in the current page. Up to six previous exchanges, including attached text, accompany follow-ups. **Clear chat** removes that context. The preview masks common credentials, but may miss unusual secrets. Review all text before sending. The provider also receives a fixed instruction to give advisory recommendations and treat attachments as untrusted data.
 
 Enable **Offer Ask AI in the file editor** separately. When editing a writable file, select the relevant lines and choose **Ask AI**. For example, ask “I'm setting up ExamplePlugin 1.2. Which options here would I change to enable per-world permissions?” You can share selected text, the entire current draft, or just your question. The assistant receives no other files. If it returns one fenced code block for an unchanged, unredacted attachment, **Apply to draft and review** opens the usual diff. Check the rest of the file, undo in the editor if needed, and use the normal **Save** button when ready.
 
-Use **Model** and **Reasoning** in either chat header to change how the next question is answered. Opening a configured chat requests the provider’s model list. If the list is unavailable, the saved model remains usable. Switching models resets reasoning to **Provider default**, which omits the effort setting. Supported levels vary by model. These choices leave the shared default and automatic investigations unchanged.
+Use **Model for this answer** and **Reasoning effort** in any chat header to change how the next question is answered. Opening a configured chat requests the provider’s model list. If the list is unavailable, the saved model remains usable. Switching models resets reasoning to **Provider default**, which omits the effort setting. Supported levels vary by model. These choices leave the shared default and automatic investigations unchanged.
+
+Model discovery filters out entries marked hidden, internal or unavailable through the API, plus known internal Codex IDs such as `codex-auto-review`. A previously saved or manually entered model stays available.
+
+In either Ask AI panel, paste one PNG, JPEG or WebP screenshot into the question box. Include a question and check the image before sending. **Secrets inside images are not redacted.** The browser converts the image to JPEG at up to 2048 pixels on the longest side. The input limit is 16 MiB and the converted image must fit in 3 MiB. Use a model that accepts images. The dashboard sends the image only with that question and keeps follow-ups text-only.
 
 ### Automatic investigations
 
@@ -264,7 +270,7 @@ For a **Discord channel**, paste a webhook URL, choose events and select **Save 
 1. Create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and install it in a server you share with recipients. The dashboard uses Discord's HTTP API and needs no privileged gateway intents.
 2. Set `PPU_DISCORD_BOT_TOKEN` to the raw bot token in the dashboard container environment and recreate the container. The example Compose file passes this variable through from `.env`. Keep the token secret. Removing it hides the DM option and pauses delivery.
 3. In Discord, enable **User Settings → Advanced → Developer Mode**. Right-click your profile and choose **Copy User ID**. Allow DMs from members of the shared server.
-4. In **Notifications → Discord direct messages**, paste your own user ID or link your account using the Gateway below. Select events, choose **Send test** and then **Save changes**. Manually entered IDs allow DM delivery only.
+4. In **Notifications → Discord direct messages**, paste your own user ID or link your account using the Gateway below. Select events, choose **Send test** and then **Save changes**. With the Gateway enabled, eligible recipients can acknowledge new alerts and tests even with a manually entered ID or expired dashboard session. Guild membership, ID and role checks still apply. Other actions require linking.
 
 **Active** means the subscription is enabled. Use **Send test** to verify delivery. An HTTP 401 indicates a token problem. Discord code 10013 means the user ID was not found, 50278 means the bot and recipient have no shared server, and 50007 means Discord blocked the DM. Check the recipient’s server privacy settings and blocked users. [Discord error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes)
 
@@ -364,7 +370,7 @@ The host must be public. Port 587 is the default. Ports 587, 2525 and 25 require
 | Server activity | The companion heartbeat goes stale or recovers, the last player leaves, or a restart becomes pending. A stale heartbeat means telemetry is unavailable. Paper may be paused. |
 | Server crashes and recovery | Paper logs a fatal server exception, crash report, startup failure or watchdog timeout. One alert per incident, followed by recovery when Paper logs a successful startup. |
 | Performance | Choose low TPS and high MSPT independently. Three consecutive fresh checks below 18 TPS or at least 50 MSPT trigger the corresponding alert. Each metric recovers after three checks back within limits. The dashboard checks the companion every five seconds. |
-| Players (admins) | Roster changes between five-second checks, plus first joins reported by the companion in latest.log. Filter by comma-separated exact player names. Short visits between samples may be missed. |
+| Players (admins) | Roster changes between five-second checks, first joins reported by the companion and whitelist denials from latest.log. Filter by comma-separated exact player names. Short visits between samples may be missed. |
 | Server events | Paper startup and shutdown, three plugin errors from the same plugin within a minute, empty restart countdown and completion. Completion and lifecycle alerts require latest.log. |
 | Resource alerts | Three checks at 90% heap usage or 200 ms average ping, or less than 10% free space on the plugins volume checked once per minute. Recovery alerts follow. |
 | Summaries | At midnight UTC daily or Monday for the previous week. When subscribed, the dashboard collects one live sample per minute, including recent Plan entity and chunk counts when available. Reports cover observed minutes only and require the dashboard to be running at midnight. |
@@ -595,6 +601,8 @@ The same page lists Paper server reports named like `crash-2026-12-20_11.11.11-s
 ### Log viewer and RCON
 
 Open **Logs** to follow the configured live log under `latest.log` or browse dated Paper rotations, including compressed archives. Search scans the entire selected file and pauses live following. Toggle severity buttons to hide levels, or enter comma-separated text in the exclusion field to hide matching lines. Filters ignore case. **Previous** and **Next** page through results. The list updates automatically after a rotation. Use **Refresh logs** to reload it manually.
+
+Select **Whitelist denials only** to search the selected log for players who could not join. Click the username beside a matching line to copy it. Turn **Follow latest** back on to watch new denials. To receive alerts, enable **Notifications → Players → Whitelist denials** on your preferred destination. Leave the player filter blank to include unfamiliar names. The dashboard sends at most one alert per username per minute, without IP addresses. It watches new lines in `PPU_CONSOLE_LOG` and recognizes common English Paper whitelist messages and the `multiplayer.disconnect.not_whitelisted` key. Custom disconnect messages without a recognizable whitelist reason or username may be missed. No companion update is required.
 
 Choose **+ Add filter** to compare a message, full line, plugin tag or level. **Message** skips the Paper timestamp, thread, level and leading bracketed plugin tag. **Full line** keeps them. Choose **Match all** to require every rule or **Match any** to accept one or more. Quick search, exclusions and the severity buttons still apply to both modes.
 

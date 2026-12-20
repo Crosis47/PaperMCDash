@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -119,6 +120,58 @@ func (f *dmFixture) press(t *testing.T, msg *dg.Message, action string, want ...
 		t.Fatalf("%s: writes %v, want %v, reply %+v", action, f.writes, want, reply.Embeds)
 	}
 	return reply
+}
+
+func TestAcknowledgeNotificationDMsWithoutSession(t *testing.T) {
+	ctx := t.Context()
+	f := newDMFixture(t, gatewayFixture(t))
+	n := f.app.notifications
+	owner := f.linkedOwner(ctx, testAdmin)
+	c := notificationConfig{Channel: "discord_dm", To: testAdmin, Events: []string{"heartbeat", "exceptions", "whitelist"}}
+	var delivered *botReply
+	n.send = func(_ context.Context, got notificationConfig, _ string) error {
+		delivered = got.card
+		return nil
+	}
+	check := func() {
+		t.Helper()
+		if delivered == nil || len(delivered.buttons) != 1 || delivered.buttons[0].Label != "Acknowledge" {
+			t.Fatalf("expected only Acknowledge, got %+v", delivered)
+		}
+		f.press(t, dmCard(t, delivered), "ack", "DELETE")
+		delivered = nil
+	}
+	// A restart clears dashboard sessions but retains the alert subscription.
+	n.auth.sessions = map[string]oidcSession{}
+	f.press(t, f.card, "ack", "DELETE")
+	f.press(t, f.card, "skip")
+	if err := n.save(ctx, owner, c, false); err != nil {
+		t.Fatal(err)
+	}
+	for i, kind := range []string{"heartbeat", "heartbeat", "exceptions", "whitelist"} {
+		n.emit(ctx, kind, fmt.Sprint(i), "Test alert")
+		if err := n.flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check()
+	}
+	if err := f.unlink(ctx, owner, testAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.deliver(ctx, c, "Test notification."); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := n.save(ctx, owner, c, false); err != nil {
+		t.Fatal(err)
+	}
+	n.emit(ctx, "heartbeat", "manual", "Heartbeat restored.")
+	if err := n.flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	f.roles = []string{"staff"}
+	f.press(t, f.card, "ack")
 }
 
 func TestDiscordDismissAlert(t *testing.T) {

@@ -19,6 +19,7 @@ type crashMonitor struct {
 	activity   func(string, string)
 	restarting bool
 	errors     map[string]exceptionBurst
+	denied     map[string]time.Time
 	started    bool
 	file       *os.File
 	info       os.FileInfo
@@ -35,6 +36,12 @@ func (m *crashMonitor) close() {
 }
 
 func (m *crashMonitor) observe(line string, emit func(string)) {
+	if m.activity != nil {
+		if name := deniedPlayer(line); name != "" {
+			m.whitelistAlert(name, time.Now())
+			return
+		}
+	}
 	parts := paperServerLine.FindStringSubmatch(line)
 	if parts == nil {
 		return

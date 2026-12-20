@@ -70,6 +70,9 @@ func TestNotificationAccounts(t *testing.T) {
 	smtp := notificationConfig{Channel: "smtp", To: "b@example.org", Events: []string{"verified"}}
 	call("a", "PUT", smtp, 200)
 	call("b", "PUT", smtp, 400)
+	denials := notificationConfig{Channel: "discord", Webhook: testHook, Events: []string{"whitelist"}}
+	call("b", "PUT", denials, 400)
+	call("a", "PUT", denials, 200)
 	discord := notificationConfig{Channel: "discord", Webhook: testHook, Events: []string{"empty"}}
 	call("b", "PUT", discord, 200)
 	if got := call("b", "GET", empty, 200); strings.Contains(got, "secret") || strings.Contains(got, "example.org") || !strings.Contains(got, "empty") {

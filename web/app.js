@@ -2928,7 +2928,7 @@ function setupDiscordLink(form, connected, resetDM) {
       } else control('Generate new code', () => refresh('start'));
       control('Cancel', () => refresh('cancel'));
     } else {
-      content.append(element('small', 'Link your account for Discord commands and interactive alerts. You can still receive DMs without linking.'));
+      content.append(element('small', 'Eligible Discord recipients can acknowledge DMs without linking. Link your account for commands and other alert actions.'));
       control('Link Discord account', () => refresh('start'), true);
     }
     if (expires) content.append(element('small', 'Expires at ' + new Date(expires).toLocaleTimeString()));
@@ -3537,6 +3537,7 @@ async function setupNotifications() {
   if (!readOnly) groups.push(['Players', [
     ['players', 'Player joins and departures'],
     ['first', 'First-time joins', 'Requires latest.log and the updated companion.'],
+    ['whitelist', 'Whitelist denials', 'Show the username when a join is denied. Requires latest.log. One alert per player per minute. Leave the player filter blank for all names.'],
   ]]);
   let settings;
   try {

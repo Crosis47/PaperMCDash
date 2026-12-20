@@ -102,6 +102,7 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 }
 
 type aiQuestion struct {
+	Image    string      `json:"image,omitempty"`
 	Model    string      `json:"model,omitempty"`
 	Effort   string      `json:"effort,omitempty"`
 	Revision string      `json:"revision"`
@@ -169,7 +170,11 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	decode := func(dst any) bool {
 		content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 192<<10))
+		limit := int64(192 << 10)
+		if route == "POST /api/ai/ask" {
+			limit += maxImageEncoded
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 		decoder.DisallowUnknownFields()
 		if content != "application/json" || decoder.Decode(dst) != nil || decoder.Decode(new(any)) != io.EOF {
 			writeError(w, 400, "Expected a bounded JSON request. Select less text if necessary.")
@@ -249,8 +254,12 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(generation, cancel)()
+		if q.Image != "" && !validChatImage(q.Image) {
+			writeError(w, 400, "Invalid or oversized screenshot. Paste a smaller image.")
+			return
+		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
-		answer, err := cfg.askWithEffort(ctx, messages, q.Effort)
+		answer, err := cfg.askWithOptions(ctx, messages, q.Effort, q.Image)
 		if err != nil {
 			writeError(w, 502, err.Error())
 			return

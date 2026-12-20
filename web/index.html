@@ -139,7 +139,8 @@
   {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
   <script src="/live.js" defer></script>
   <script src="/app.js" defer></script>
-  {{if and .AI (not .ReadOnly) (or (eq .Page "assistant") (eq .Page "files"))}}
+  {{$pageChat := and .AI (not .ReadOnly) (eq .Page "dashboard" "logs" "errors")}}
+  {{if and .AI (not .ReadOnly) (eq .Page "assistant" "files" "dashboard" "logs" "errors")}}
   <script src="/ai-markdown.js" defer></script>
   <script src="/ai.js" defer></script>
   {{end}}
@@ -375,6 +376,7 @@
         <p id="updates-status" class="directory" role="status">Loading release checks…</p>
       </div>
       <div class="update-actions">
+        {{if and $pageChat (eq .Page "dashboard")}}{{template "askButton"}}{{end}}
         <button id="paper-status" type="button" aria-haspopup="dialog" hidden>Paper updates</button>
         <button id="fit-panels" type="button" title="Clear saved panel choices and fit the dashboard to the window" hidden>Fit to window</button>
         <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
@@ -535,7 +537,7 @@
       <p class="directory">{{if .OIDC}}These settings belong to your account.{{else}}These settings are shared by everyone using this admin login.{{end}} Select events for each destination. Clear all events to pause delivery.</p>
     </div></div>
     <p class="notice" id="notify-loading" role="status">Loading your settings…</p>
-    <p class="notice" id="notify-crash-warning" hidden>Crash alerts are inactive because the dashboard can’t read latest.log. Check the log mount and PPU_CONSOLE_LOG. Companion disconnect alerts still work independently.</p>
+    <p class="notice" id="notify-crash-warning" hidden>Log alerts are inactive because the dashboard can’t read latest.log. Check the log mount and PPU_CONSOLE_LOG. Companion disconnect alerts still work independently.</p>
     <div id="notify-grid" hidden>
       <form id="notify-discord" class="inventory" autocomplete="off" method="post">
         <div class="inventory-toolbar"><h2>Discord channel</h2><span class="badge"></span></div>
@@ -610,7 +612,10 @@
   <main id="errors-view" class="layout">
     <div class="page-heading">
       <div><h1>Errors</h1><p class="directory">Repeated messages from one Paper log, grouped by source, severity and exception.</p></div>
-      <button id="refresh-errors" type="button">Refresh</button>
+      <div class="update-actions">
+        {{if $pageChat}}{{template "askButton"}}{{end}}
+        <button id="refresh-errors" type="button">Refresh</button>
+      </div>
     </div>
     <details class="inventory dash-fold" id="crashes" open>
       <summary>Crash reports <span id="crash-count"></span></summary>
@@ -641,7 +646,12 @@
   </main>
   {{end}}
   <main id="logs-view" class="layout"{{if ne .Page "logs"}} hidden{{end}}>
-    <div class="page-heading"><h1>Logs</h1><a class="page-link" href="/errors">Errors and crash reports</a><button id="reload-logs" type="button">Refresh logs</button></div>
+    <div class="page-heading"><h1>Logs</h1><a class="page-link" href="/errors">Errors and crash reports</a>
+      <div class="update-actions">
+        {{if and $pageChat (eq .Page "logs")}}{{template "askButton"}}{{end}}
+        <button id="reload-logs" type="button">Refresh logs</button>
+      </div>
+    </div>
       <div class="history-body">
         <aside aria-label="Paper logs">
           <input id="history-filter" type="search" placeholder="Filter by date or filename" aria-label="Filter by date or filename">
@@ -694,12 +704,13 @@
               <button class="close" type="button" aria-label="Remove filter">×</button>
             </div>
           </template>
-          <div class="log-levels" role="group" aria-label="Visible log levels">
+          <div class="log-levels" role="group" aria-label="Log levels and filters">
             <button data-level="INFO" aria-pressed="true">Info</button>
             <button data-level="WARN" aria-pressed="true">Warnings</button>
             <button data-level="ERROR" aria-pressed="true">Errors</button>
             <button data-level="DEBUG" aria-pressed="true">Debug</button>
             <button data-level="OTHER" aria-pressed="true">Other</button>
+            <label><input type="checkbox" id="log-whitelist"> Whitelist denials only</label>
             <label id="log-follow-label"><input type="checkbox" id="log-follow" checked> Follow latest</label>
           </div>
           <p class="directory" id="history-status" role="status"></p>
@@ -986,14 +997,23 @@
     <div id="repo-info"></div>
     <div id="credential-list" class="credential-list"></div>
   </dialog>
+  {{if $pageChat}}
+  <dialog id="ai-dialog" aria-label="Ask AI">
+    <div class="files-actions"><strong>Ask AI</strong><button id="ai-close" type="button">Close</button></div>
+    <p id="ai-loading" role="status"></p>
+    <a id="ai-configure" href="/assistant" hidden>Set up an AI provider</a>
+    {{template "chat" .}}
+  </dialog>
+  {{end}}
 </body>
 </html>
+{{define "askButton"}}<button id="page-ask" type="button" aria-haspopup="dialog" aria-controls="ai-dialog">Ask AI</button>{{end}}
 {{define "chat"}}
 <section class="inventory ai-card" id="ai-chat" aria-label="Ask AI" hidden>
-  <div class="files-actions"><strong>Ask AI</strong><button type="button" id="ai-clear">Clear chat</button></div>
+  <div class="files-actions"><strong>{{if eq .Page "assistant" "files"}}Ask AI{{else}}Answer settings{{end}}</strong><button type="button" id="ai-clear">Clear chat</button></div>
   <div class="ai-chat-options">
-    <label>Model<select id="ai-chat-model"></select></label>
-    <label>Reasoning<select id="ai-effort">
+    <label>Model for this answer<select id="ai-chat-model"></select></label>
+    <label>Reasoning effort<select id="ai-effort" title="Higher effort can take longer and cost more. Support varies by model.">
       <option value="">Provider default</option>
       <option value="none">None</option><option value="minimal">Minimal</option>
       <option value="low">Low</option><option value="medium">Medium</option>
@@ -1002,22 +1022,36 @@
   </div>
   <p class="directory" id="ai-chat-model-status" role="status" hidden></p>
   <div id="ai-thread" role="log"></div>
+  <div id="ai-image" hidden>
+    <canvas id="ai-image-canvas" aria-label="Pasted screenshot"></canvas>
+    <div class="files-actions"><button id="ai-remove-image" type="button">Remove image</button>
+      <span class="directory">Sent once. Secrets in images are not redacted.</span>
+    </div>
+  </div>
   <form id="ai-question" method="post">
     <textarea id="ai-prompt" aria-label="Question" rows="4" maxlength="12000" placeholder="{{if eq .Page "files"}}What does this setting do?{{else}}What would you like to check on your server?{{end}}" required></textarea>
-    <div class="files-actions">
+    <fieldset class="ai-attachments">
+      <legend>Attach to this question (optional)</legend>
       {{if eq .Page "files"}}
-      <select id="ai-range" aria-label="File context"><option value="none">Question only</option><option value="selection">Selected text</option><option value="draft">Entire draft</option></select>
+      <label>Editor text<select id="ai-range"><option value="none">No file text</option><option value="selection">Selected text</option><option value="draft">Entire draft, including unsaved edits</option></select></label>
       {{else}}
-      <label><input type="checkbox" id="ai-health"> Server health</label>
-      <label><input type="checkbox" id="ai-plugins"> Plugins and updates</label>
+      {{if eq .Page "logs"}}
+      <label>Log excerpt<select id="ai-context"><option value="">No log text</option><option value="selection">Selected log text</option><option value="lines">Last 50 lines on this filtered page</option></select></label>
+      {{else if eq .Page "errors"}}
+      <label>Diagnostic details<select id="ai-context"><option value="">No error details</option><option value="groups">Filtered error and warning summaries</option><option value="examples">Expanded examples only</option><option value="crash">Start of selected crash report</option></select></label>
       {{end}}
+      <label><input type="checkbox" id="ai-health"> Server health snapshot</label>
+      <label><input type="checkbox" id="ai-plugins"> Installed plugins and updates</label>
+      {{end}}
+    </fieldset>
+    <div class="files-actions">
       <button type="submit" class="primary">Preview request</button>
     </div>
-    <p class="directory">Recent turns travel with follow-ups. Clear chat to start fresh. Check suggestions before using them.</p>
+    <p class="directory">Paste one screenshot into your question. Follow-ups include recent text only. Clear chat to start fresh.</p>
   </form>
   <div id="ai-preview" hidden>
     <strong id="ai-review-title"></strong>
-    <p class="directory">Review the text below for secrets. Automatic redaction can miss sensitive values.</p>
+    <p class="directory">Review the text below for secrets{{if eq .Page "logs" "errors"}}, player names, IP addresses and commands{{end}}. Automatic redaction can miss sensitive values.</p>
     <pre id="ai-outgoing" tabindex="0"></pre>
     <div class="files-actions"><button id="ai-send" class="primary" type="button">Send to provider</button><button id="ai-back" type="button">Back</button></div>
   </div>

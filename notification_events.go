@@ -248,7 +248,7 @@ func (n *notifier) checkHealth(ctx context.Context, health *notificationHealth, 
 	var active, watchCrashes, summary, disk bool
 	if err := n.store.db.QueryRowContext(ctx, `SELECT
 				count(*) FILTER (WHERE events LIKE '%,heartbeat,%' OR events LIKE '%,tps,%' OR events LIKE '%,mspt,%' OR events LIKE '%,empty,%' OR events LIKE '%,restart,%' OR events LIKE '%,memory,%' OR events LIKE '%,latency,%' OR events LIKE '%,players,%' OR events LIKE '%,countdown,%') > 0,
-				count(*) FILTER (WHERE events LIKE '%,crash,%' OR events LIKE '%,lifecycle,%' OR events LIKE '%,first,%' OR events LIKE '%,exceptions,%' OR events LIKE '%,countdown,%') > 0,
+				count(*) FILTER (WHERE events LIKE '%,crash,%' OR events LIKE '%,lifecycle,%' OR events LIKE '%,first,%' OR events LIKE '%,whitelist,%' OR events LIKE '%,exceptions,%' OR events LIKE '%,countdown,%') > 0,
 				count(*) FILTER (WHERE events LIKE '%,daily,%' OR events LIKE '%,weekly,%') > 0,
 				count(*) FILTER (WHERE events LIKE '%,disk,%') > 0
 				FROM notification_settings WHERE scope=? AND (channel!='smtp' OR ?) AND (channel!='sms' OR ?) AND (channel!='discord_dm' OR ?)`, n.scope, n.smtp != nil, n.sms != nil, n.enabled("discord_dm")).Scan(&active, &watchCrashes, &summary, &disk); err != nil {
@@ -327,7 +327,7 @@ func (n *notifier) flush(ctx context.Context) error {
 		if err = rows.Scan(&i.id, &body, &i.tries, &c.eventID); err != nil {
 			return err
 		}
-		if (strings.HasPrefix(c.eventID, "first:") || strings.HasPrefix(c.eventID, "players:")) && !matchesPlayer(c.PlayerFilter, body) {
+		if (strings.HasPrefix(c.eventID, "first:") || strings.HasPrefix(c.eventID, "players:") || strings.HasPrefix(c.eventID, "whitelist:")) && !matchesPlayer(c.PlayerFilter, body) {
 			batch = append(batch, i)
 			continue
 		}

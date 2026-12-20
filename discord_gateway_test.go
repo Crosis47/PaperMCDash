@@ -136,12 +136,20 @@ func TestGatewayAlertControls(t *testing.T) {
 		sent = append(sent, *c.card)
 		return nil
 	}
-	g.preferences(ctx, testAdmin, "alerts-pause", "1h")
+	checkMenu := func(menu botReply, action string) {
+		t.Helper()
+		_, rows := menu.render()
+		if len(rows) > 5 || len(menu.buttons) == 0 || menu.buttons[0].Label != action ||
+			!slices.ContainsFunc(menu.buttons, func(b dg.Button) bool { return b.CustomID == "pm:mute:whitelist" }) {
+			t.Fatalf("invalid alert menu for %s", action)
+		}
+	}
+	checkMenu(g.preferences(ctx, testAdmin, "alerts-pause", "1h"), "Resume")
 	n.emit(ctx, "crash", "one", "Server crash")
 	if err := n.flush(ctx); err != nil || len(sent) != 0 {
 		t.Fatal(err, sent)
 	}
-	g.preferences(ctx, testAdmin, "alerts-resume", "")
+	checkMenu(g.preferences(ctx, testAdmin, "alerts-resume", ""), "Pause 1h")
 	g.preferences(ctx, testViewer, "mute", "crash")
 	n.emit(ctx, "crash", "two", "Server crash")
 	if err := n.flush(ctx); err != nil || len(sent) != 1 || len(sent[0].buttons) != 5 {

@@ -132,6 +132,7 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 			return
 		}
 		filter := logFilter{search: strings.ToLower(q.Get("search")), hidden: q["hide"], exclude: q["exclude"], rules: rules, anyRule: q.Get("match") == "any"}
+		filter.whitelist = q.Get("whitelist") == "1"
 		for i, term := range filter.exclude {
 			filter.exclude[i] = strings.ToLower(term)
 		}
@@ -144,11 +145,18 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 			writeError(w, 422, "Could not read this page. The log may be incomplete or damaged.")
 			return
 		}
+		var players []string
+		if filter.whitelist {
+			for line := range bytes.Lines(data) {
+				players = append(players, deniedPlayer(string(line)))
+			}
+		}
 		writeJSON(w, 200, struct {
-			Output string `json:"output"`
-			More   bool   `json:"more"`
-			Next   int64  `json:"next"`
-		}{string(data), more, next})
+			Output  string   `json:"output"`
+			More    bool     `json:"more"`
+			Next    int64    `json:"next"`
+			Players []string `json:"players,omitempty"`
+		}{string(data), more, next, players})
 	}
 }
 
@@ -194,6 +202,7 @@ func archiveTimes(ctx context.Context, reader io.Reader, compressed bool) (logTi
 }
 
 type logFilter struct {
+	whitelist       bool
 	search          string
 	hidden, exclude []string
 	rules           []logRule
@@ -203,6 +212,9 @@ type logFilter struct {
 var logLevel = regexp.MustCompile(`(?i)(?:/|\[)(INFO|WARN(?:ING)?|ERROR|FATAL|SEVERE|DEBUG|TRACE)\]`)
 
 func (f logFilter) matches(line []byte) bool {
+	if f.whitelist && deniedPlayer(string(line)) == "" {
+		return false
+	}
 	level := "OTHER"
 	if m := logLevel.FindSubmatch(line); m != nil {
 		level = strings.ToUpper(string(m[1]))
@@ -251,7 +263,7 @@ func readArchivePage(ctx context.Context, file *os.File, offset int64, compresse
 	} else if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		return nil, 0, false, err
 	}
-	if filter.search != "" || len(filter.hidden)+len(filter.exclude)+len(filter.rules) > 0 {
+	if filter.whitelist || filter.search != "" || len(filter.hidden)+len(filter.exclude)+len(filter.rules) > 0 {
 		// The cursor counts uncompressed input bytes, including hidden lines.
 		lines := bufio.NewReaderSize(reader, historyPageSize)
 		var out []byte

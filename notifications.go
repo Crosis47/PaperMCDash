@@ -273,7 +273,7 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		events := []string{"available", "paper", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "database"}
 		if admin {
-			events = append(events, "queue", "verified", "failed", "players", "first")
+			events = append(events, "queue", "verified", "failed", "players", "first", "whitelist")
 			if n.assistant {
 				events = append(events, "investigation")
 			}
@@ -326,6 +326,9 @@ func (n *notifier) deliver(ctx context.Context, c notificationConfig, body strin
 			test := note(n.name + "\n" + body)
 			if linked, _ := n.gateway.linkAccess(ctx, c.To); linked {
 				test.buttons = append(test.buttons, button("Server status", "status", "", 1), button("Alert settings", "alerts-settings", "", 2))
+			}
+			if allowed, _ := n.gateway.idAccess(c.To); allowed {
+				test.buttons = append(test.buttons, acknowledgeButton("test"))
 			}
 			c.card = &test
 		}

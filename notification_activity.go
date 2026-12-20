@@ -86,7 +86,10 @@ func matchesPlayer(filter, body string) bool {
 	if strings.TrimSpace(filter) == "" {
 		return true
 	}
-	name, _, _ := strings.Cut(body, " ")
+	name, _, found := strings.Cut(body, " · ")
+	if !found {
+		name, _, _ = strings.Cut(body, " ")
+	}
 	for _, f := range strings.Split(filter, ",") {
 		if strings.EqualFold(strings.TrimSpace(f), name) {
 			return true

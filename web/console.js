@@ -131,16 +131,17 @@ function setupLogHistory() {
   const match = $('log-match');
   const addRule = $('log-add-rule');
   const follow = $('log-follow');
+  const whitelist = $('log-whitelist');
   const levels = Array.from(document.querySelectorAll('[data-level]'));
   let debounce;
   let lastText;
   function following() {
     return selected === 'latest.log' && follow.checked;
   }
-  function renderLines(text) {
+  function renderLines(text, players = []) {
     const fragment = document.createDocumentFragment();
     const term = search.value.trim().toLowerCase();
-    for (const line of text.split('\n')) {
+    for (const [index, line] of text.split('\n').entries()) {
       if (!line) { fragment.append('\n'); continue; }
       const row = element('span', '', 'log-line');
       if (/[/\[](ERROR|SEVERE|FATAL)\]/i.test(line)) row.classList.add('log-error');
@@ -160,6 +161,24 @@ function setupLogHistory() {
           if (start) node.data = node.data.slice(start);
         }
       }
+      const name = players[index];
+      if (name) {
+        const copy = element('button', name, 'log-player-copy');
+        copy.type = 'button';
+        copy.title = 'Copy username';
+        copy.setAttribute('aria-label', 'Copy username ' + name);
+        copy.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(name);
+            status.textContent = 'Copied ' + name;
+          } catch {
+            const selection = window.getSelection();
+            selection.selectAllChildren(copy);
+            status.textContent = 'Username selected. Use your device’s copy command.';
+          }
+        });
+        row.prepend(copy);
+      }
       fragment.append(row);
     }
     output.replaceChildren(fragment);
@@ -168,6 +187,7 @@ function setupLogHistory() {
   const files = $('history-files');
   const status = $('history-status');
   const output = $('history-output');
+  window.logPageText = () => output.hidden ? '' : lastText;
   let archives = [];
   let selected = '';
   let positions = [];
@@ -227,6 +247,7 @@ function setupLogHistory() {
     if (!polling) status.textContent = 'Loading log…';
     try {
       const query = new URLSearchParams({ offset: positions[index], search: search.value.trim() });
+      if (whitelist.checked) query.set('whitelist', '1');
       for (const button of levels) if (button.getAttribute('aria-pressed') === 'false') query.append('hide', button.dataset.level);
       for (const term of exclude.value.split(',').map(t => t.trim()).filter(Boolean)) query.append('exclude', term);
       query.set('match', match.value);
@@ -248,7 +269,7 @@ function setupLogHistory() {
       if (following()) $('history-pages').hidden = true;
       if (lastText !== result.output) {
         lastText = result.output;
-        renderLines(result.output);
+        renderLines(result.output, result.players);
         output.hidden = !result.output;
         output.scrollTop = following() ? output.scrollHeight : 0;
       }
@@ -368,7 +389,12 @@ function setupLogHistory() {
     apply();
   });
   follow.addEventListener('change', apply);
+  whitelist.addEventListener('change', () => {
+    if (whitelist.checked) follow.checked = false;
+    apply();
+  });
   $('log-reset').addEventListener('click', () => {
+    whitelist.checked = false;
     search.value = exclude.value = '';
     rules.replaceChildren();
     match.value = 'all';
@@ -382,7 +408,7 @@ function setupLogHistory() {
     if (pending) { queued = true; return; }
     queued = false;
     // Complex filters run on the server, using the same rules as archive browsing.
-    const filtered = search.value.trim() || exclude.value.trim() || rules.childElementCount ||
+    const filtered = whitelist.checked || search.value.trim() || exclude.value.trim() || rules.childElementCount ||
       levels.some(button => button.getAttribute('aria-pressed') === 'false');
     if (filtered || tail === undefined) return loadPage(0, true);
     if (tail !== lastText) {

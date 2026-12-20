@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,10 +45,10 @@ func TestAIOptIn(t *testing.T) {
 		t.Fatal("Features must start disabled")
 	}
 	routes := app.routes("")
-	for _, path := range []string{"/", "/files", "/assistant", "/api/ai/settings", "/ai.js", "/mcp"} {
+	for _, path := range []string{"/", "/logs", "/errors", "/files", "/assistant", "/api/ai/settings", "/ai.js", "/mcp"} {
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		if strings.Contains(w.Body.String(), "Ask AI") || path != "/" && path != "/files" && w.Code != 404 {
+		if strings.Contains(w.Body.String(), "Ask AI") || path != "/" && path != "/logs" && path != "/errors" && path != "/files" && w.Code != 404 {
 			t.Fatalf("AI visible at %s (%d)", path, w.Code)
 		}
 	}
@@ -56,13 +59,36 @@ func TestAIOptIn(t *testing.T) {
 	app = aiFixture(t)
 	app.oidc = &oidcAuth{config: oidcConfig{sessionCookie: "test"}, sessions: map[string]oidcSession{"viewer": {role: oidcViewer, renewedAt: time.Now()}}}
 	routes = app.routes("")
-	for _, path := range []string{"/", "/assistant", "/api/ai/settings", "/api/ai/report", "/ai.js"} {
+	for _, path := range []string{"/", "/logs", "/errors", "/assistant", "/api/ai/settings", "/api/ai/report", "/ai.js"} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.AddCookie(&http.Cookie{Name: "test", Value: "viewer"})
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, r)
 		if strings.Contains(w.Body.String(), "Ask AI") || path != "/" && w.Code != 403 {
 			t.Fatalf("viewer access to %s (%d)", path, w.Code)
+		}
+	}
+}
+
+func TestAIPageChat(t *testing.T) {
+	routes := aiFixture(t).routes("")
+	for _, path := range []string{"/", "/updates", "/logs", "/errors", "/assistant", "/plugins"} {
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		body := w.Body.String()
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned %d", path, w.Code)
+		}
+		panel := path != "/plugins"
+		dialog := panel && path != "/assistant"
+		for marker, want := range map[string]bool{
+			`id="ai-chat"`: panel, `src="/ai.js"`: panel, `<legend>Attach to this question`: panel,
+			`id="page-ask"`: dialog, `id="ai-dialog"`: dialog,
+			`id="ai-context"`: path == "/logs" || path == "/errors",
+		} {
+			if n := strings.Count(body, marker); n > 1 || (n == 1) != want {
+				t.Errorf("%s has %d instances of %s, expected present=%t", path, n, marker, want)
+			}
 		}
 	}
 }
@@ -97,7 +123,11 @@ func TestAIConversation(t *testing.T) {
 			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer private-key-value" {
 				t.Error("model discovery did not use expected credentials")
 			}
-			io.WriteString(w, `{"data":[{"id":"z"},{"id":"a"},{"id":"z"},{"id":"private-key-value"}]}`)
+			io.WriteString(w, `{"data":[{"id":"z"},{"id":"a"},{"id":"z"},{"id":"private-key-value"},
+				{"id":"codex-auto-review"},{"id":"gpt-reserve"},{"id":"internal","internal":true},
+				{"id":"unavailable","supported_in_api":false},{"id":"hidden","hidden":true},
+				{"id":"duplicate"},{"id":"duplicate","visibility":"internal"}],
+				"models":[{"slug":"private","visibility":"hide"}]}`)
 			return
 		}
 		n := calls.Add(1)
@@ -146,6 +176,9 @@ func TestAIConversation(t *testing.T) {
 	if err := json.Unmarshal(data, &q.Messages); err != nil {
 		t.Fatal(err)
 	}
+	q.Image = "https://example.org/screenshot.png"
+	call("POST", "ask", q, 400)
+	q.Image = ""
 	if !bytes.Contains(call("POST", "ask", q, 200), []byte("works")) || calls.Load() != 1 {
 		t.Fatal("missing provider response")
 	}
@@ -169,6 +202,31 @@ func TestAIConversation(t *testing.T) {
 	call("DELETE", "settings", map[string]string{"revision": app.assistant.cfg.Revision}, 200)
 	if err := app.loadAssistant(); err != nil || app.assistant.cfg.Revision != "" {
 		t.Fatal("removal failed")
+	}
+}
+
+func TestChatScreenshots(t *testing.T) {
+	encode := func(width int) string {
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, width, 8)), nil); err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(buf.Bytes())
+	}
+	picture := encode(16)
+	if !validChatImage(picture) || validChatImage(encode(2049)) || validChatImage(picture[:len(picture)-16]) || validChatImage(strings.Repeat("A", maxImageEncoded+1)) {
+		t.Fatal("incorrect image validation")
+	}
+	history := []aiMessage{{"user", "before"}, {"assistant", "answer"}, {"user", "explain this"}}
+	for format, marker := range map[string]string{"responses": `"type":"input_image"`, "messages": `"media_type":"image/jpeg"`, "chat": `"image_url":{"url":"data:image/jpeg;base64,`} {
+		raw, err := json.Marshal(providerMessages(format, history, picture))
+		if err != nil || !strings.Contains(string(raw), marker) || strings.Count(string(raw), picture) != 1 || !strings.Contains(string(raw), `"content":"before"`) {
+			t.Fatal("incorrect image format", format)
+		}
+		plain, _ := json.Marshal(providerMessages(format, history, ""))
+		if strings.Contains(string(plain), picture) {
+			t.Fatal("image retained in history")
+		}
 	}
 }
 
@@ -234,7 +292,7 @@ func TestAIProviderFormats(t *testing.T) {
 	for _, format := range []string{"messages", "chat", "redirect"} {
 		c := aiConfig{Endpoint: server.URL + "/" + format, Model: "test", Key: "test-key", Format: format}
 		t.Setenv("PPU_AI_TRUSTED_ENDPOINT", c.Endpoint)
-		answer, err := c.askWithEffort(t.Context(), []aiMessage{{"user", "hi"}}, "medium")
+		answer, err := c.askWithOptions(t.Context(), []aiMessage{{"user", "hi"}}, "medium", "")
 		if format == "redirect" {
 			if err == nil || redirects.Load() != 0 {
 				t.Fatal("followed redirect")

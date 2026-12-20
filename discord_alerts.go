@@ -30,7 +30,7 @@ func (g *discordGateway) savePref(ctx context.Context, user, key, value string) 
 	return err
 }
 
-var discordKinds = []string{"available", "review", "scan", "queue", "verified", "failed", "crash", "heartbeat", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "players", "first", "database"}
+var discordKinds = []string{"available", "review", "scan", "queue", "verified", "failed", "crash", "heartbeat", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "players", "first", "whitelist", "database"}
 
 func (g *discordAction) preferences(ctx context.Context, user, action, arg string) botReply {
 	failure := note("Could not update Discord preferences.")
@@ -87,8 +87,10 @@ func (g *discordAction) preferences(ctx context.Context, user, action, arg strin
 	r := botReply{title: "Your Discord alerts", body: "These controls filter DMs to your Discord ID. Choose subscriptions in the dashboard. Muted alerts are discarded."}
 	if until > time.Now().Unix() {
 		r.body += "\nPaused until <t:" + pause + ":f>."
+		r.buttons = []dg.Button{button("Resume", "alerts-resume", "", dg.PrimaryButton)}
+	} else {
+		r.buttons = []dg.Button{button("Pause 1h", "alerts-pause", "1h", dg.SecondaryButton)}
 	}
-	r.buttons = []dg.Button{button("Pause 1h", "alerts-pause", "1h", dg.SecondaryButton), button("Resume", "alerts-resume", "", dg.PrimaryButton)}
 	for _, kind := range discordKinds {
 		value, err := g.pref(ctx, user, kind)
 		if err != nil {
@@ -130,6 +132,10 @@ func (g *discordAction) reminder(ctx context.Context, user, id string) botReply 
 	return note("Enable this release alert for your Discord user ID in Notifications first.")
 }
 
+func acknowledgeButton(event string) dg.Button {
+	return button("Acknowledge", "ack", discordClip(event, 84), dg.SecondaryButton)
+}
+
 func (g *discordGateway) prepareAlert(ctx context.Context, owner string, c *notificationConfig, body string) (bool, error) {
 	kind, id, _ := strings.Cut(c.eventID, ":")
 	card := botReply{title: "PaperMCDash", body: g.app.notifications.name + "\n" + body}
@@ -167,9 +173,16 @@ func (g *discordGateway) prepareAlert(ctx context.Context, owner string, c *noti
 	}
 	linked, admin := g.ownerAccess(owner, c.To)
 	if !linked || g.linkedOwner(ctx, c.To) != owner {
+		// A manual recipient or expired dashboard session gets dismissal only.
+		// Keep internal event IDs out of buttons sent to unlinked recipients.
+		if allowed, _ := g.idAccess(c.To); allowed {
+			card.buttons = []dg.Button{acknowledgeButton("notification")}
+		}
 		return false, nil
 	}
 	switch kind {
+	case "whitelist":
+		card.title = "Whitelist denial"
 	case "paper":
 		card.title = "Paper update"
 	case "available", "review":
@@ -190,7 +203,7 @@ func (g *discordGateway) prepareAlert(ctx context.Context, owner string, c *noti
 			}
 		}
 	}
-	card.buttons = append(card.buttons, button("Acknowledge", "ack", discordClip(c.eventID, 84), dg.SecondaryButton), button("Snooze 15m", "alerts-pause", "15m", dg.SecondaryButton))
+	card.buttons = append(card.buttons, acknowledgeButton(c.eventID), button("Snooze 15m", "alerts-pause", "15m", dg.SecondaryButton))
 	return false, nil
 }
 

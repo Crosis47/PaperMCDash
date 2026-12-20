@@ -798,6 +798,18 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 #ai-prompt { font: inherit; resize: vertical; }
 #ai-prompt:focus-visible { outline: 2px solid var(--accent); }
 #ai-question button { margin-left: auto; }
+#ai-dialog { width: min(750px, calc(100% - 24px)); padding: 16px; }
+#ai-dialog > .files-actions { justify-content: space-between; }
+#ai-loading:empty { display: none; }
+#ai-dialog .ai-card { border: 0; padding: 12px 0 0; box-shadow: none; }
+.ai-attachments { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 12px 0 0; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.ai-attachments legend { font-size: 14px; font-weight: 600; padding: 0 5px; }
+.ai-attachments label:has(select) { display: grid; width: 100%; min-width: 0; gap: 4px; color: var(--muted); }
+.ai-attachments select { width: 100%; min-width: 0; font-size: 14px; }
+#logs-view .page-heading { flex-wrap: wrap; }
+#ai-image { margin-top: 12px; }
+#ai-image-canvas { display: block; max-width: 100%; max-height: 32dvh; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; }
+#ai-image .directory { margin: 0; }
 #ai-thread, #ai-outgoing { max-height: 38dvh; overflow: auto; }
 #ai-thread:not(:empty), #ai-preview { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 #ai-thread > strong { color: var(--muted); font-size: 13px; }
@@ -1120,6 +1132,10 @@ body { --pane-width: clamp(392px, 30vw, 570px); }
 .log-levels [aria-pressed=true] { background: var(--highlight-bg); color: var(--accent); border-color: var(--highlight-border); }
 .log-levels [aria-pressed=false] { text-decoration: line-through; color: var(--muted); }
 #log-follow-label { margin-left: auto; font-size: 14px; }
+.log-levels label { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; }
+.log-levels input { min-height: auto; }
+.log-player-copy { margin: 2px 10px 2px 0; padding: 2px 8px; min-height: 26px; color: var(--accent); font: inherit; font-weight: 650; user-select: text; }
+.log-player-copy::after { content: ' ⧉'; }
 .log-line { display: block; padding: 1px 7px; border-left: 3px solid transparent; }
 .log-line:hover { background: var(--highlight-bg); }
 .log-warning { background: var(--review-bg); border-color: var(--review-text); }

@@ -38,6 +38,7 @@ type discordConfirmation struct {
 // with the single-use token, never in a button argument supplied by a client.
 type discordAlert struct {
 	channel, message string
+	ackID            string
 }
 
 type discordAction struct {
@@ -65,7 +66,7 @@ func (g *discordGateway) action(i *dg.Interaction) *discordAction {
 		}
 		for _, child := range row.Components {
 			if b, ok := child.(*dg.Button); ok && strings.HasPrefix(b.CustomID, "pm:ack:") {
-				a.alert = &discordAlert{channel: m.ChannelID, message: m.ID}
+				a.alert = &discordAlert{channel: m.ChannelID, message: m.ID, ackID: b.CustomID}
 				return a
 			}
 		}
@@ -363,6 +364,12 @@ func (g *discordGateway) interact(ctx context.Context, s *dg.Session, i *dg.Inte
 	if ok, _ := g.allowed(user, roles); ok {
 		if action == "link" && i.GuildID == g.guild && i.Type == dg.InteractionApplicationCommand {
 			reply = g.claimCode(ctx, user, i.Member.User.Username, arg)
+		} else if action == "ack" {
+			// DM recipients can dismiss only the bot alert carrying this button.
+			// No linked dashboard session or command dispatch is needed.
+			if request.alert != nil && request.alert.ackID == "pm:ack:"+arg {
+				reply = request.preferences(ctx, user, action, arg)
+			}
 		} else if linked, admin := g.linkAccess(ctx, user); linked {
 			reply = request.dispatch(ctx, user, admin, action, arg)
 		} else {

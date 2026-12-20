@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Open Ask AI directly from Dashboard, Logs and Errors. The new attachment section separates optional server data, log excerpts, error details and editor text from model and reasoning settings.
+- Eligible Discord Gateway recipients can acknowledge test messages and alerts, including heartbeat and plugin error DMs, without an active dashboard session.
+- Paste a screenshot into Ask AI on the dashboard or in the file editor. Preview or remove it before sending to an image-capable model.
+- Subscribe to whitelist denials under **Notifications → Players**. In **Logs**, filter live or archived logs to whitelist denials and click a username to copy it.
+
+### Changed
+
+- Model discovery now filters hidden and internal entries, including Codex Auto Review, in provider settings and all Ask AI panels.
+
 ## [0.2.0-beta.38] - 2026-12-20
 
 ### Added
