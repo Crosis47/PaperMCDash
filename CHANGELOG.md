@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.33] - 2026-12-20
+
 ### Added
 
 - Open **Errors** to group repeated errors and warnings in the current log or a selected archive. Search by source or exception, sort by count or time, and expand the latest example.
@@ -345,7 +347,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.32...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.33...HEAD
+[0.2.0-beta.33]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.32...v0.2.0-beta.33
 [0.2.0-beta.32]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.31...v0.2.0-beta.32
 [0.2.0-beta.31]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.30...v0.2.0-beta.31
 [0.2.0-beta.30]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.29...v0.2.0-beta.30
