@@ -54,6 +54,11 @@ func TestInstallHistory(t *testing.T) {
 			t.Fatalf("%s: %d %s", query, w.Code, w.Body.String())
 		}
 	}
+	var pending []updateAttempt
+	get("view=pending", &pending)
+	if len(pending) != 4 {
+		t.Fatalf("pending count %d", len(pending))
+	}
 	var recent []updateAttempt
 	get("view=recent", &recent)
 	if len(recent) != 6 {

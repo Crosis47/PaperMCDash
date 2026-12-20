@@ -131,7 +131,7 @@ Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To mi
 
 ## Shared MariaDB monitoring
 
-Open **Database** in the sidebar or **View trends** on the dashboard to explore the last 15 minutes, hour, six hours or day. Hover over a chart or focus it and use the arrow keys to inspect readings. Gaps indicate unavailable samples. History starts when this version begins monitoring. The dashboard keeps 24 hours of aggregate readings in local SQLite, grouped by database host and port. No application tables are scanned.
+Open **Database** in the sidebar to explore the last 15 minutes, hour, six hours or day. Hover over a chart or focus it and use the arrow keys to inspect readings. Gaps indicate unavailable samples. History starts when this version begins monitoring. The dashboard keeps 24 hours of aggregate readings in local SQLite, grouped by database host and port. No application tables are scanned.
 
 Maintenance suggestions use the selected window and never change settings or run maintenance. Treat them as prompts for investigation. For example, the buffer pool suggestion requires at least 10,000 logical reads, physical reads in three intervals and a physical-to-logical read ratio of at least 1%. These are screening thresholds, not sizing rules. Confirm sustained disk pressure and available host memory before tuning.
 
@@ -429,6 +429,10 @@ PPU_RESTART_REASON: "Plugin updates"
 
 The interval accepts positive seconds or `HH:MM`. The optional reason accepts a single line up to 256 UTF-8 bytes.
 
+### Dashboard layout
+
+Expand or collapse **Server health**, **Tick performance**, **Network bandwidth**, **Plan history** and **Plugin updates**. On screens up to 760 pixels wide, detailed panels start collapsed and the server health overview stays visible. Choices are saved in the current browser. Choosing a release category opens the update list. Use **Database** for MariaDB metrics and **Install history** for pending updates, verification and rollback.
+
 ### Paper companion
 
 Place one copy of `papermcdash-companion-<version>.jar` in Paper's `plugins/` folder and restart Paper. Use the matching dashboard release. The plugin targets Paper 1.21.11 and newer and was tested on Paper 26.3. To build locally with Java 21 or newer and Maven, run `mvn -f companion/pom.xml package` and use the JAR in `companion/target/`.
@@ -497,7 +501,15 @@ The companion defaults to `exclude-lan-ping: true`. It excludes loopback, privat
 
 The tick-end listener records a timestamp and duration in a fixed buffer. Bukkit player and server reads stay on Paper’s thread. A worker calculates the rolling values, encodes data and handles network and disk I/O. When a browser watches the live dashboard, the companion batches tick readings about every 250 ms and refreshes player ping every 10 ticks. With no live viewers the feed drops to about one update per second.
 
-The tick duration graph plays ten seconds of readings about one second behind the live feed. This lets individual ticks scroll into view between updates. The duration above the chart follows the newest visible bar. The chart pauses when the buffer runs out. Missing ticks and long stalls can still leave gaps. With reduced motion enabled or when polling over HTTP, the graph shows a static snapshot through the latest reading.
+The tick duration graph plays ten seconds of readings about one second behind the live feed. This lets individual ticks scroll into view between updates. Bars use fixed 50 ms slots. During catch-up the tallest reading in a slot stays visible, while the number above shows the latest completed tick in playback. The chart pauses when the buffer runs out. Missing ticks and long stalls can still leave gaps. With reduced motion enabled or when polling over HTTP, the graph shows a static snapshot through the latest reading.
+
+**Tick consistency** uses the companion’s rolling 60-second sample, including ticks outside the graph. Hover or focus any reading for its definition and thresholds. The 95th and 99th percentiles show the time within which at least 95% and 99% of observed ticks finished. Exactly 50 ms counts as within budget. The longest streak counts consecutive ticks over budget. The denominator reflects ticks actually observed, including during startup. Older companions omit this panel until upgraded.
+
+Green means healthy, amber means watch and red suggests investigation. The live dashboard checks TPS, average processing time and repeated overruns together before applying warning colors. A single high maximum or a brief dip in live TPS can stay green. The graph still shows the measured height above the 50 ms line. Historical Plan readings and notification rules are independent.
+
+The dashboard enables warnings when at least two signs agree (low TPS, elevated processing time or repeated overruns), or when both 5-second and 1-minute TPS fall below 19.5. Stronger evidence can trigger colors on its own, including TPS below 18 over either window, average processing time of 50 ms or more, five consecutive overruns, or at least 5% of ticks over budget. A 99th percentile of at least 75 ms with at least 1% over budget also qualifies. Percentage checks require three or more overruns.
+
+Once confirmed, individual readings use their own thresholds. Average time and the 95th percentile change at 40 and 50 ms, the 99th percentile at 50 and 100 ms, and individual peaks at 75 and 200 ms. Overrun frequency changes at 1% and 5%, and streaks at 2 and 5 ticks.
 
 The companion connects to `ws://127.0.0.1:8080/api/health/push` by default. If the dashboard listens elsewhere, set `live-url` in the companion config and run `dashreload`. Use `wss://your-dashboard.example/api/health/push` for other hosts. Only loopback supports plain WebSockets. The dashboard must be able to read `plugins/PaperMCDash/live.key` from the same plugins directory. The companion rotates this key at startup and the endpoint only accepts telemetry. Keep the key private and use matching file permissions. A reverse proxy must allow WebSocket upgrades and pass the `X-PaperMCDash-Key` header.
 
@@ -513,6 +525,14 @@ The dashboard receives live readings over a read-only WebSocket at `/api/health/
 4. Alternatively, run `papermcdash:dashrestart wait` or `papermcdash:dashrestart cancel` at the Paper console. These are console-only commands.
 
 The companion checks the online player list again immediately before requesting Paper's native restart. Closing the dashboard leaves the request active. Restarting Paper or disabling the plugin clears it. This is independent of UltimateAutoRestart, so existing UAR schedules can still run. The regular Console restart button continues to use UAR.
+
+### Errors and crash reports
+
+**Errors** scans the selected Paper log on demand. Pick the current log or a dated rotation, including `.log.gz` archives. Use **Refresh** to rescan. Filter by severity, plugin, message or exception, sort by any column and expand a group to inspect its latest example. The first and last times are from the selected log. **Open log** opens the same file in **Logs**.
+
+Groups use the severity, source hint, message and exception, ignoring timestamps, UUIDs and changing task numbers. Source labels come from log text and may identify a logger rather than the responsible plugin. The scan reads the latest 16 MiB of a plain log or the first 16 MiB of a decompressed archive. It keeps up to 500 groups, skips lines over 64 KiB and marks partial scans. Examples are limited to 8 KiB.
+
+The same page lists Paper server reports named like `crash-2026-12-20_11.11.11-server.txt`, newest first. Choose a report to read up to 2 MiB. If the configured log is in a directory named `logs`, the dashboard looks for `crash-reports` beside that directory. Set `PPU_CRASH_REPORTS` or `-crash-reports` to override it or enable reports without logs. In Docker, mount the server’s crash report directory read-only and point the setting at the path inside the container. Both features use the same access restrictions as Logs. Check reports for private information before sharing them.
 
 ### Log viewer and RCON
 
@@ -654,15 +674,15 @@ Select individual releases or use **Select eligible** for all visible compatible
 ### Stage, queue, and roll back a JAR
 
 1. Open **Updates → Review** and check the artifact and Paper queue destination. **Download and queue for restart** fetches a JAR supplied by the tracked provider. When a repository release has several eligible JARs, choose one in the review dialog. The dashboard checks the Paper or Bukkit descriptor, the plugin name, and any published checksum for the selected artifact.
-2. Verified JARs are queued automatically after staging. If the release or artifact needs review, confirm the JAR and destination when prompted. Declining leaves the JAR staged. Use **Queue for restart** in **Update history** to approve it later or retry a failed queue operation. The updater saves and verifies the original JAR in its data directory before publishing the replacement. The queue preserves the installed filename, including custom names.
+2. Verified JARs are queued automatically after staging. If the release or artifact needs review, confirm the JAR and destination when prompted. Declining leaves the JAR staged. Use **Queue for restart** in **Install history** to approve it later or retry a failed queue operation. The updater saves and verifies the original JAR in its data directory before publishing the replacement. The queue preserves the installed filename, including custom names.
 3. Restart Paper normally. The dashboard checks the installed SHA-256 after Paper consumes the queue. With `PPU_CONSOLE_LOG` configured, it uses Paper's startup log to report whether the expected version enabled or Paper reported a load or enable failure. A matching JAR with insufficient startup evidence is shown as **Installed · Startup unconfirmed**.
 4. Select **Queue previous JAR** in the history and restart Paper again to restore the backed-up JAR. Plugin data and configuration migrations require their own recovery. Keep the updater's data directory to retain staged files, backups, and history.
 
-Before Paper restarts, choose **Unstage** on a release or in **Update history** to remove a staged update or withdraw a queued update or rollback. This keeps the installed JAR and backups. A separately scheduled restart will still run.
+Before Paper restarts, choose **Unstage** on a release or in **Install history** to remove a staged update or withdraw a queued update or rollback. This keeps the installed JAR and backups. A separately scheduled restart will still run.
 
-The dashboard keeps successful installs and rollbacks visible for 14 days after the dashboard confirms that Paper enabled the plugin and completed startup. This measures time since confirmation, not continuous uptime. Older records without a confirmation timestamp start their 14 days when the database is first opened after upgrading. Pending, unconfirmed and failed attempts stay on the dashboard.
+Install history marks successful installs and rollbacks as archived 14 days after the dashboard confirms that Paper enabled the plugin and completed startup. This measures time since confirmation, not continuous uptime. Older records without a confirmation timestamp start their 14 days when the database is first opened after upgrading. Pending, unconfirmed and failed attempts appear above the verified installs on **Install history**.
 
-Open **Install history** to search all verified installs by plugin, JAR, version or provider. Choose **Archived only** to see entries that have left the dashboard. Archiving keeps startup evidence and backups available under the same rollback checks.
+Open **Install history** to search all verified installs by plugin, JAR, version or provider. Choose **Archived only** to see older entries. Archiving keeps startup evidence and backups available under the same rollback checks.
 
 Direct staging covers Modrinth, free JARs mirrored by Spiget for SpigotMC, GitHub Releases, hosted Hangar JARs, BukkitDev, CurseForge, GitLab.com, Codeberg, GeyserMC, LuckPerms, Guizhan Resources, Blob Builds, and the supported Jenkins and Maven hosts when the release supplies a usable artifact. SpigotMC's published version must match the descriptor version from the mirror. When a provider supplies only a listing or hands off to an unsupported host, open the upstream release and use **Queue selected JAR for restart** in release review or plugin details.
 
@@ -724,6 +744,7 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 | `-interval` | | `30m`, or `0` to disable periodic scans |
 | `-offline` | | Off |
 | `-console-log` | `PPU_CONSOLE_LOG` | Console log viewing disabled |
+| `-crash-reports` | `PPU_CRASH_REPORTS` | `crash-reports` beside the configured `logs` directory |
 | | `PPU_TERMINAL_SOCKET` | Native tmux terminal disabled |
 | `-update-dir` | `PPU_UPDATE_DIR` | `update` under the configured plugins directory |
 | | `PPU_RCON_ADDRESS` | RCON commands disabled |

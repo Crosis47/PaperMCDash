@@ -314,6 +314,8 @@ function setupLogHistory() {
       const names = await request('/api/console/logs', { signal: controller.signal });
       if (controller.signal.aborted) return;
       archives = names;
+      const requested = new URLSearchParams(location.search).get('file');
+      if (names.includes(requested)) selectFile(requested);
       filter.readOnly = false;
       showFiles();
     } catch (error) {

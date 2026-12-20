@@ -97,6 +97,15 @@ func (console *paperConsole) logHistory(authenticated bool) http.HandlerFunc {
 			return
 		}
 		compressed := strings.HasSuffix(name, ".gz")
+		if r.URL.Query().Get("errors") == "1" {
+			result, err := aggregateLog(r.Context(), file, opened.Size(), compressed)
+			if err != nil {
+				writeError(w, 422, "Could not scan this log. It may be incomplete or damaged.")
+				return
+			}
+			writeJSON(w, 200, result)
+			return
+		}
 		if r.URL.Query().Get("range") == "1" {
 			span, err := archiveTimes(r.Context(), file, compressed)
 			if err != nil {

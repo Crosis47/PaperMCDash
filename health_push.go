@@ -23,18 +23,26 @@ type tickReading struct {
 	Time   int64   `json:"time"`
 	MS     float64 `json:"ms"`
 }
+type tickConsistency struct {
+	P95        float64 `json:"p95"`
+	P99        float64 `json:"p99"`
+	OverBudget int     `json:"overBudget"`
+	LongestRun int     `json:"longestRun"`
+}
+
 type tickStats struct {
-	Instant     float64       `json:"instant"`
-	TPS5        float64       `json:"tps5"`
-	TPS5m       float64       `json:"tps5m"`
-	TPS15m      float64       `json:"tps15m"`
-	Windows     []tickWindow  `json:"windows"`
-	Ticks       []tickReading `json:"ticks"`
-	CPU         *float64      `json:"cpu"`
-	Process     *float64      `json:"process"`
-	Committed   int64         `json:"committed"`
-	PingPlayers int           `json:"pingPlayers"`
-	ExcludeLAN  bool          `json:"excludeLan"`
+	Consistency *tickConsistency `json:"consistency,omitempty"`
+	Instant     float64          `json:"instant"`
+	TPS5        float64          `json:"tps5"`
+	TPS5m       float64          `json:"tps5m"`
+	TPS15m      float64          `json:"tps15m"`
+	Windows     []tickWindow     `json:"windows"`
+	Ticks       []tickReading    `json:"ticks"`
+	CPU         *float64         `json:"cpu"`
+	Process     *float64         `json:"process"`
+	Committed   int64            `json:"committed"`
+	PingPlayers int              `json:"pingPlayers"`
+	ExcludeLAN  bool             `json:"excludeLan"`
 }
 
 func (s *tickStats) valid(p healthPoint) bool {
@@ -54,6 +62,14 @@ func (s *tickStats) valid(p healthPoint) bool {
 	for i, w := range s.Windows {
 		if w.Seconds != [3]int{5, 10, 60}[i] || w.Count < 1 || w.Count > 2048 || w.Min < 0 || w.Min > w.Avg+1e-6 || w.Max+1e-6 < w.Avg {
 			return false
+		}
+	}
+	if c := s.Consistency; c != nil {
+		w := s.Windows[2]
+		if c.P95 < w.Min || c.P95 > c.P99 || c.P99 > w.Max ||
+			c.LongestRun < 0 || c.LongestRun > c.OverBudget || c.OverBudget > w.Count ||
+			(c.LongestRun == 0) != (c.OverBudget == 0) || (w.Max > 50) != (c.OverBudget > 0) {
+			s.Consistency = nil
 		}
 	}
 	var prev, number int64

@@ -24,6 +24,7 @@ type paperConsole struct {
 	pluginsDir        string
 	terminalSocket    string
 	logPath           string
+	crashDir          string
 	address           string
 	password          string
 	executing         sync.Mutex

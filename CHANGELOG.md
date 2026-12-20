@@ -7,6 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Open **Errors** to group repeated errors and warnings in the current log or a selected archive. Search by source or exception, sort by count or time, and expand the latest example.
+- Read server crash reports on the Errors page with the same access controls as Logs. Docker users can mount the crash-reports directory read-only and set `PPU_CRASH_REPORTS` to its container path.
+- **Tick consistency** shows the last minute’s average, 95th and 99th percentiles, maximum, budget counts, percentage within budget and longest overrun streak. Tooltips explain each reading. Update the companion JAR and restart Paper to enable the panel.
+- Sort dashboard tables by column and keep the selected order during live updates.
+
+### Changed
+
+- Collapse dashboard panels independently. Detailed panels start closed on small screens, and the browser remembers your choices. Find pending updates and rollback controls in **Install history** and MariaDB metrics in **Database**.
+- Live tick colors consider TPS, processing time and repeated overruns together so isolated spikes can stay green.
+
+### Fixed
+
+- Tick bars keep a consistent width while scrolling. When several ticks share a 50 ms slot, the tallest stays visible.
+
 ## [0.2.0-beta.32] - 2026-12-19
 
 ### Changed

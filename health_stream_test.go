@@ -162,6 +162,14 @@ func TestRollingTickStats(t *testing.T) {
 	if !s.valid(p) {
 		t.Fatal("valid timing data rejected")
 	}
+	s.Consistency = &tickConsistency{P95: 7, P99: 17, OverBudget: 5, LongestRun: 2}
+	if !s.valid(p) || s.Consistency == nil {
+		t.Fatal("valid consistency data rejected")
+	}
+	s.Consistency.LongestRun = 6
+	if !s.valid(p) || s.Consistency != nil {
+		t.Fatal("invalid streak should only discard consistency data")
+	}
 	s.Ticks[1].Number = 99
 	if s.valid(p) {
 		t.Fatal("duplicate tick")

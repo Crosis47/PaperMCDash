@@ -216,7 +216,7 @@ func TestDashboardOIDC(t *testing.T) {
 	if strings.Contains(send("GET", "/api/inventory", 200, viewer, "").Body.String(), `"canStage":true`) {
 		t.Fatal("viewer received the staging capability")
 	}
-	for _, path := range []string{"/files", "/console", "/logs", "/repositories", "/api/console/logs", "/api/files", "/api/files/download", "/api/console", "/api/console/terminal", "/api/console/server", "/api/console/bridge-setup", "/api/credentials", "/api/update-history"} {
+	for _, path := range []string{"/files", "/console", "/logs", "/errors", "/errors.js", "/api/console/crashes", "/api/console/crashes/crash-2026-12-20_11.11.11-server.txt", "/repositories", "/api/console/logs", "/api/files", "/api/files/download", "/api/console", "/api/console/terminal", "/api/console/server", "/api/console/bridge-setup", "/api/credentials", "/api/update-history"} {
 		send("GET", path, 403, viewer, "")
 	}
 	for _, path := range []string{"/api/scan", "/api/console/command", "/api/console/server", "/api/console/bridge-install", "/api/updates/test/stage", "/api/update-history/test/queue", "/api/update-history/test/rollback"} {

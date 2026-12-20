@@ -4,20 +4,84 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const app = fs.readFileSync(require.resolve('../web/app.js'), 'utf8');
+const metrics = {number:new Intl.NumberFormat('en-US')};
+vm.runInNewContext(app.slice(app.indexOf('function tickSeverity('), app.indexOf('function setupHealth(')), metrics);
+
+test('isolated slight overruns stay healthy and use the actual sample count', () => {
+  const readings = metrics.consistencyReadings({avg:12, max:56.8, count:1200},
+    {p95:18, p99:27, overBudget:5, longestRun:1}, true);
+  assert.ok(readings.every(r => r[2] === 'tick-good'));
+  assert.equal(readings[4][1], '5 / 1,200');
+  assert.equal(readings[5][1], '99.58%');
+  assert.equal(readings[6][1], '1 tick');
+});
+
+test('confirmed load uses separate streak, frequency and duration thresholds', () => {
+  const readings = metrics.consistencyReadings({avg:40, max:200, count:100},
+    {p95:50, p99:80, overBudget:5, longestRun:2}, true);
+  assert.deepEqual(Array.from(readings, r => r[2]), [
+    'tick-warn','tick-slow','tick-warn','tick-slow','tick-slow','tick-slow','tick-warn'
+  ]);
+  assert.equal(readings[5][1], '95.00%');
+});
+
+function assess({tps=20, tps5=20, avg=12, count=1200, p95=18, p99=27, overBudget=5, longestRun=1} = {}) {
+  const minute = {avg, count, max:240};
+  const consistency = {p95, p99, overBudget, longestRun};
+  const pressure = metrics.tickPressure({tps, mspt:avg}, {
+    tps5, windows:[{avg, count:Math.min(count,100)}, {}, minute], consistency
+  });
+  return {pressure, readings:metrics.consistencyReadings(minute, consistency, pressure)};
+}
+
+test('healthy context keeps isolated peaks, brief TPS dips and short runs green', () => {
+  for (const example of [{}, {tps5:19.2}, {longestRun:2}, {p95:42},
+    {p99:55, overBudget:15}, {count:15, overBudget:1, p95:240, p99:240}]) {
+    const {pressure, readings} = assess(example);
+    assert.equal(pressure, false);
+    assert.ok(readings.every(r => r[2] === 'tick-good'));
+    assert.equal(readings[3][1], '240.00 ms');
+    assert.match(readings[3][3], /do not confirm/);
+  }
+});
+
+test('healthy averages do not mask sustained stalls, repeated spikes or corroborated load', () => {
+  for (const example of [{tps5:16}, {tps:17}, {tps:19, tps5:19}, {longestRun:5},
+    {overBudget:60}, {overBudget:15,p99:90}, {avg:42,tps5:19}, {avg:52}]) {
+    assert.equal(assess(example).pressure, true, JSON.stringify(example));
+  }
+  assert.equal(metrics.tickPressure({tps:20,mspt:10}, null), false);
+  assert.equal(metrics.tickPressure({tps:15,mspt:10}, null), true);
+});
 
 function chart() {
-  const bars = [], label = {};
+  const bars = [], colors = new Set();
+  const label = {classList:{add:c=>colors.add(c), contains:c=>colors.has(c), remove:()=>colors.clear()}};
   const env = {
     performance: {now: () => env.time}, time: 0, latest: {stats: {}},
     window: {}, document: {}, feed: {stopped:false}, graph: {clientWidth: 1000, clientHeight: 64},
     ctx: {setTransform() {}, clearRect() { bars.length = 0; },
-      fillRect(x, y, width, height) { if (height < 0) bars.push({x, width, height}); }},
+      fillRect(x, y, width, height) { if (height < 0) bars.push({x, width, height, color:this.fillStyle}); }},
     $: () => label, requestAnimationFrame() { return 1; }, label, bars,
-    ticks: [], playback: null, accent: 'blue', danger: 'red'
+    ticks: [], playback: null, accent: 'blue', danger: 'red', tickSeverity: metrics.tickSeverity,
+    pressure:false, colors
   };
   vm.runInNewContext(app.slice(app.indexOf('function tickTime('), app.indexOf('function renderTicks(')), env);
   return env;
 }
+
+test('the same spike changes color with context without altering its height or label', () => {
+  const g = chart();
+  g.bufferTicks([{number:1,time:100,ms:90}], 200, false);
+  for (const pressure of [false, true, false]) {
+    g.pressure = pressure;
+    g.drawTicks();
+    assert.equal(g.bars[0].color, pressure ? 'red' : 'blue');
+    assert.equal(g.bars[0].height, -60);
+    assert.equal(g.label.textContent, '90.00 ms');
+    assert.ok(g.colors.has(pressure ? 'tick-warn' : 'tick-good'));
+  }
+});
 
 test('late batches do not snap playback, leak future spikes or double count ticks', () => {
   const g = chart();
@@ -41,7 +105,37 @@ test('late batches do not snap playback, leak future spikes or double count tick
   assert.equal(g.tickTime(g.playback), 2450);
 });
 
-test('snapshot spacing follows adjacent ticks without bridging missing ticks or stalls', () => {
+test('long and short ticks have identical widths and spacing across live batches', () => {
+  const g = chart();
+  g.graph.clientWidth = 1297;
+  const ticks = [5, 35, 2, 49, 7, 50, 1].map((ms,i) =>
+    ({number:i+1, time:1000 + 50*i + ms, ms}));
+  g.bufferTicks(ticks.slice(0,4), 2000, true);
+  g.time = 205;
+  g.drawTicks();
+  const before = g.bars.map(bar => bar.x);
+  g.bufferTicks(ticks.slice(2), 2250, true);
+  g.drawTicks();
+  assert.deepEqual(g.bars.map(bar => bar.x), before);
+  g.time = 400;
+  g.drawTicks();
+  assert.equal(g.bars.length, ticks.length);
+  for (const [i,bar] of g.bars.entries()) {
+    assert.equal(bar.width, g.bars[0].width);
+    assert.equal(bar.height, -ticks[i].ms);
+    if (i) assert.ok(Math.abs(bar.x - g.bars[i-1].x - bar.width - 0.7) < 0.001);
+  }
+});
+
+test('catch-up ticks cannot cover a slow tick in the same slot', () => {
+  const g = chart();
+  g.bufferTicks([{number:1,time:100,ms:100},{number:2,time:120,ms:20},
+    {number:3,time:125,ms:5}], 200, false);
+  g.drawTicks();
+  assert.deepEqual(g.bars.map(b => b.height), [-60, -12]);
+});
+
+test('snapshot spacing tolerates jitter without bridging missing ticks or stalls', () => {
   const g = chart();
   g.bufferTicks([0,64,100,200,500].map((time,i) =>
     ({number:[1,2,3,5,6][i], time, ms:2})), 550, false);

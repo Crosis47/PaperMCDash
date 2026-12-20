@@ -133,12 +133,12 @@ func TestMariaDashboard(t *testing.T) {
 	n.maria = &mariaMonitor{}
 	n.maria.latest.Store(&mariaReport{State: "Healthy", Checked: time.Now(), Limit: 150, Connections: 25})
 	h := g.app.routes("")
-	for path, part := range map[string]string{"/": "maria-metrics", "/api/mariadb": `"Connections":25`, "/api/notifications": `"mariaEnabled":true`} {
+	for path, part := range map[string]string{"/": "nav-database", "/database": "maria-metrics", "/api/mariadb": `"Connections":25`, "/api/notifications": `"mariaEnabled":true`} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.AddCookie(&http.Cookie{Name: "session", Value: "b"})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), part) {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), part) || (path == "/" && strings.Contains(w.Body.String(), "maria-metrics")) {
 			t.Fatal(path, w.Code)
 		}
 	}

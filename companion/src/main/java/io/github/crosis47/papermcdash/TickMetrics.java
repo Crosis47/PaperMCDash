@@ -2,14 +2,17 @@ package io.github.crosis47.papermcdash;
 
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 final class TickMetrics {
     record Window(int seconds, int count, double avg, double min, double max) {}
     record Tick(long number, long time, double ms) {}
+    record Consistency(double p95, double p99, int overBudget, int longestRun) {}
     record Stats(double instant, double tps5, double tps5m, double tps15m, List<Window> windows,
-                 List<Tick> ticks, Double cpu, Double process, long committed, int pingPlayers, boolean excludeLan) {}
+                 List<Tick> ticks, Double cpu, Double process, long committed, int pingPlayers, boolean excludeLan,
+                 Consistency consistency) {}
 
     // Single producer. Publish the cursor only after both primitive writes.
     private static final int SIZE = 4096;
@@ -46,6 +49,8 @@ final class TickMetrics {
     Stats snapshot(long seq, long wall, long now, double fiveMinutes, double fifteenMinutes, int pingPlayers, boolean excludeLan, boolean fullHistory) {
         if (seq == 0) return null;
         Summary five = new Summary(), ten = new Summary(), minute = new Summary();
+        double[] samples = new double[SIZE / 2];
+        int overBudget = 0, run = 0, longest = 0;
         // Overlap live batches. File snapshots also cover the entire delayed chart.
         long history = fullHistory ? 12_000_000_000L : 2_000_000_000L;
         List<Tick> ticks = new ArrayList<>(fullHistory ? 240 : 40);
@@ -65,9 +70,18 @@ final class TickMetrics {
             if (newest - firstFive < 5_000_000_000L) { firstFive = stamp; fiveTicks++; }
             if (age < 5_000_000_000L) five.add(duration);
             if (age < 10_000_000_000L) ten.add(duration);
+            if (duration > 50) {
+                overBudget++;
+                longest = Math.max(longest, ++run);
+            } else run = 0;
+            samples[minute.count] = duration;
             minute.add(duration);
         }
         if (cursor - seq >= SIZE / 2 || five.count == 0) return null;
+        // Nearest-rank percentiles on the reader's copy, never on the tick thread.
+        Arrays.sort(samples, 0, minute.count);
+        var consistency = new Consistency(samples[(95 * minute.count - 1) / 100],
+                samples[(99 * minute.count - 1) / 100], overBudget, longest);
         if (lastCPU == 0 || now - lastCPU >= 1_000_000_000L) {
             if (os instanceof com.sun.management.OperatingSystemMXBean bean) {
                 // Windows process load counters can take longer than a tick.
@@ -86,7 +100,7 @@ final class TickMetrics {
         }
         return new Stats(rate(intervals, newest-first), rate(fiveTicks, newest-firstFive), fiveMinutes, fifteenMinutes,
                 List.of(five.window(5), ten.window(10), minute.window(60)), ticks.reversed(), cpu, process,
-                Runtime.getRuntime().totalMemory(), pingPlayers, excludeLan);
+                Runtime.getRuntime().totalMemory(), pingPlayers, excludeLan, consistency);
     }
 
     private static double rate(int count, long elapsed) {

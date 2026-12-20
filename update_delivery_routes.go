@@ -149,6 +149,8 @@ func (d *updateDelivery) listHistory(w http.ResponseWriter, r *http.Request) {
 	var args []any
 	switch q.Get("view") {
 	case "": // Preserve the full history API for existing clients.
+	case "pending":
+		clause = "AND status NOT IN ('unstaged', 'verified') ORDER BY created DESC"
 	case "recent":
 		clause = "AND status <> 'unstaged' AND (status <> 'verified' OR coalesce(" + confirmationDate + " > julianday(?), 1)) ORDER BY created DESC"
 		args = append(args, cutoff)

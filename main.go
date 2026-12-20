@@ -78,11 +78,19 @@ func run() error {
 	interval := flag.Duration("interval", 30*time.Minute, "automatic scan interval (0 disables)")
 	offline := flag.Bool("offline", false, "scan JARs without contacting source providers")
 	consoleLog := flag.String("console-log", envOr("PPU_CONSOLE_LOG", ""), "path to Paper's latest.log")
+	crashDir := flag.String("crash-reports", envOr("PPU_CRASH_REPORTS", ""), "Paper crash-reports directory (defaults to the sibling of logs)")
 	updateDir := flag.String("update-dir", envOr("PPU_UPDATE_DIR", ""), "Paper update directory (defaults to the update subdirectory under plugins)")
 	flag.Parse()
 	password := os.Getenv("PPU_PASSWORD")
 	console := &paperConsole{logPath: *consoleLog, address: os.Getenv("PPU_RCON_ADDRESS"), password: os.Getenv("PPU_RCON_PASSWORD")}
 	console.terminalSocket = os.Getenv("PPU_TERMINAL_SOCKET")
+	console.crashDir = *crashDir
+	if console.crashDir == "" && *consoleLog != "" {
+		logDir := filepath.Dir(*consoleLog)
+		if filepath.Base(logDir) == "logs" {
+			console.crashDir = filepath.Join(filepath.Dir(logDir), "crash-reports")
+		}
+	}
 	if *directory == "" {
 		return errors.New("set -plugins or PPU_PLUGINS to the Paper plugins directory")
 	}
@@ -306,6 +314,7 @@ func (app *dashboard) routes(password string) http.Handler {
 	static := http.FileServerFS(assets)
 	api := http.NewServeMux()
 	api.Handle("GET /network.js", static)
+	api.Handle("GET /errors.js", static)
 	for _, route := range []string{"GET /styles.css", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
 		api.Handle(route, static)
 	}
@@ -372,6 +381,8 @@ func (app *dashboard) routes(password string) http.Handler {
 		api.HandleFunc("GET /api/console", app.console.readLog(authenticated))
 		api.HandleFunc("GET /api/console/logs", app.console.logHistory(authenticated))
 		api.HandleFunc("GET /api/console/logs/{archive}", app.console.logHistory(authenticated))
+		api.HandleFunc("GET /api/console/crashes", app.console.crashReports(authenticated))
+		api.HandleFunc("GET /api/console/crashes/{report}", app.console.crashReports(authenticated))
 		api.HandleFunc("GET /api/console/completions", app.console.commandCompletions(authenticated))
 		api.HandleFunc("POST /api/console/command", app.console.command(authenticated))
 	}

@@ -83,7 +83,8 @@ function setupNetwork() {
       const label = element('div',name);
       if (ids && !ids.has(name)) label.append(element('small',[...ids].join(', ')));
       if (evidence) label.append(element('small',evidence));
-      return row(label, bitRate(values[0]), bitRate(values[1]), transferSize(values[2]), transferSize(values[3]), transferSize(amount(values)));
+      return sortValues(row(label, bitRate(values[0]), bitRate(values[1]), transferSize(values[2]),
+        transferSize(values[3]), transferSize(amount(values))), name, ...values, amount(values));
     });
   }
 
@@ -156,15 +157,17 @@ function setupNetwork() {
     table('net-groups', available ? rates.groups.map(([rx,tx],i) => {
       const name = element('span',packetGroups[i]);
       name.prepend(element('i','','packet-color packet-'+i));
-      return row(name,bitRate(rx),bitRate(tx),rates.rx+rates.tx ? ((rx+tx)*100/(rates.rx+rates.tx)).toFixed(1)+'%' : '—');
+      const share = rates.rx+rates.tx ? (rx+tx)*100/(rates.rx+rates.tx) : null;
+      return sortValues(row(name,bitRate(rx),bitRate(tx),share == null ? '—' : share.toFixed(1)+'%'), packetGroups[i],rx,tx,share);
     }) : [], 'No packet readings available.');
     const sort = $('net-sort').value;
     users.sort((a,b) => (sort === 'name' ? 0 : b[sort]-a[sort]) || a.name.localeCompare(b.name));
     table('net-users',users.map(({name,ping,t,r,total}) => {
       const label = element('div',name);
       label.append(element('small',t ? t.edition+' · '+ping : ping));
-      if (!t) return row(label,'—','—','—','—','—','Unavailable');
-      return row(label, bitRate(r.rx),bitRate(r.tx),transferSize(t.received),transferSize(t.sent),transferSize(total),r.top || 'Idle');
+      if (!t) return sortValues(row(label,'—','—','—','—','—','Unavailable'),name);
+      return sortValues(row(label, bitRate(r.rx),bitRate(r.tx),transferSize(t.received),transferSize(t.sent),
+        transferSize(total),r.top || 'Idle'),name,r.rx,r.tx,t.received,t.sent,total);
     }), 'No players online.');
     $('net-editions').textContent = users.filter(u=>u.t).length + '/' + users.length + ' measured' +
       [...editions].map(([name,v])=>' · '+name+' '+bitRate(v)).join('');

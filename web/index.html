@@ -3,7 +3,6 @@
       <div class="health-heading">
         <h2>MariaDB</h2><span id="maria-state" class="badge">Checking…</span>
         <small id="maria-info"></small>
-        {{if eq .Page "dashboard"}}<a href="/database">View trends →</a>{{end}}
       </div>
       <div id="maria-metrics" hidden></div>
     </section>
@@ -11,7 +10,7 @@
 {{define "bandwidth"}}
       <section id="bandwidth" aria-label="Network bandwidth" hidden>
         <div class="tick-head">
-          <strong>{{if eq .Page "network"}}Host bandwidth{{else}}<a href="/network">Network bandwidth →</a>{{end}}</strong>
+          <strong>{{if eq .Page "network"}}Host bandwidth{{else}}<a href="/network">View traffic breakdown →</a>{{end}}</strong>
           <span class="rx">↓ In <b id="network-in"></b></span>
           <span class="tx">↑ Out <b id="network-out"></b></span>
         </div>
@@ -24,13 +23,16 @@
 {{define "health"}}
     <section id="server-health" class="inventory" aria-label="Server health" hidden>
       <div class="health-heading">
-        <h2>Server health</h2>
+        <h2><button type="button" class="fold-heading" aria-controls="health-panels" aria-expanded="true">Server health</button></h2>
         <span id="health-rating" class="badge" title="Based on TPS and MSPT"></span>
         <span id="health-summary"></span>
         <button id="view-players" type="button" aria-haspopup="dialog" hidden>View players</button>
         <button id="empty-restart" type="button" hidden>Restart when empty</button>
       </div>
+      <div id="health-panels">
       <div id="health-metrics" hidden></div>
+      <details class="dash-fold" id="tick-fold" open>
+        <summary>Tick performance</summary>
       <div id="tick-stats" hidden>
         <div class="tick-live">
           <div class="tick-head"><strong>Tick duration</strong><span id="tick-latest"></span><small id="tick-mode"></small></div>
@@ -47,22 +49,34 @@
           <div class="tick-resource"><strong>Heap</strong><span id="heap-load"></span></div>
           <progress id="heap-gauge" aria-label="Heap used as a share of maximum heap"></progress>
         </div>
+        <section id="tick-consistency" aria-label="Tick consistency" hidden>
+          <div class="tick-head">
+            <strong>Tick consistency · Last 60s</strong>
+            <div class="tick-legend"><span class="tick-good">Healthy</span><span class="tick-warn">Watch</span><span class="tick-slow">Investigate</span></div>
+          </div>
+          <div id="consistency-values"></div>
+        </section>
       </div>
-      {{template "bandwidth" .}}
-      <section id="plan-history" aria-label="Plan server history" hidden>
-        <div class="tick-head"><strong>Plan history</strong><small id="plan-age"></small></div>
+      </details>
+      <details class="dash-fold" id="bandwidth-fold" open>
+        <summary>Network bandwidth</summary>
+        {{template "bandwidth" .}}
+      </details>
+      <details id="plan-history" class="dash-fold" open hidden>
+        <summary>Plan history <small id="plan-age"></small></summary>
         <div class="plan-table">
           <table aria-label="Plan performance comparison">
             <thead><tr><th>Period</th><th>Peak players</th><th>Entities</th><th>Loaded chunks</th><th>TPS</th></tr></thead>
             <tbody id="plan-rows"></tbody>
           </table>
         </div>
-      </section>
+      </details>
       <details id="tick-profile" hidden>
         <summary id="profile-summary"></summary>
         <div id="profile-rows"></div>
         <p>Each sample counts the innermost plugin on Paper’s main thread, including time spent waiting. Use these percentages to investigate possible causes. CPU usage can differ.</p>
       </details>
+      </div>
       <p id="health-feedback" role="status"></p>
     </section>
     <dialog id="player-list" aria-labelledby="player-title">
@@ -111,6 +125,7 @@
   <script src="/files.js" defer></script>
   {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
   <script src="/app.js" defer></script>
+  {{if eq .Page "errors"}}<script src="/errors.js" defer></script>{{end}}
   {{if eq .Page "network"}}<script src="/network.js" defer></script>{{end}}
 </head>
 <body data-page="{{.Page}}"{{if .OIDC}} data-oidc{{end}}{{if .ReadOnly}} data-read-only{{end}}>
@@ -133,6 +148,7 @@
       <a class="nav-link" id="nav-sources" href="/sources"{{if eq .Page "sources"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 15l6-6M7 11l-3 3a5 5 0 0 0 7 7l3-3M17 13l3-3a5 5 0 0 0-7-7l-3 3"/></svg>Sources</a>
       <a class="nav-link" id="nav-repositories" href="/repositories"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "repositories"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0"/></svg>Repositories</a>
       <a class="nav-link" id="nav-console" href="/console"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "console"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v16H2zM6 9l3 3-3 3M12 15h5"/></svg>Console</a>
+      {{if not .ReadOnly}}<a class="nav-link" id="nav-errors" href="/errors"{{if eq .Page "errors"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3zM12 9v5M12 17v1"/></svg>Errors</a>{{end}}
       <a class="nav-link" id="nav-logs" href="/logs"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "logs"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20H5zM9 7h6M9 12h6M9 17h4"/></svg>Logs</a>
       <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 11h20"/></svg>Files</a>
       <a class="nav-link" id="nav-notifications" href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0"/></svg>Notifications</a>
@@ -202,7 +218,7 @@
       </div>
       <div id="table-scroll" class="table-scroll" tabindex="0" aria-label="Plugin table">
         <table>
-          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed</th><th scope="col">Source</th><th scope="col">Release check</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed</th><th scope="col">Source</th><th scope="col">Release check</th><th scope="col" data-actions><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
@@ -344,7 +360,6 @@
       </div>
     </div>
     {{if eq .Page "dashboard"}}{{template "health" .}}{{end}}
-    {{if and .MariaEnabled (eq .Page "dashboard")}}{{template "maria" .}}{{end}}
     <div id="release-summary" role="group" aria-label="Filter releases">
       <button data-category="all" aria-pressed="true">All releases<strong>—</strong></button>
       <button data-category="available" aria-pressed="false">Available<strong>—</strong></button>
@@ -354,15 +369,15 @@
     <div class="release-context">
       <a href="/sources" id="tracked-count">View sources</a>
       <p id="updates-lookups" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
-      <a href="#update-history" id="delivery-summary" hidden></a>
+      <a href="/updates/history#update-history" id="delivery-summary" hidden></a>
       <a href="/updates/history" id="install-history-link" hidden>Install history →</a>
     </div>
     <p id="updates-scan-error" class="notice error" role="alert" hidden></p>
     <p id="updates-source-error" class="notice" role="status" hidden></p>
     <p id="updates-feedback" class="notice" role="status" hidden></p>
-    <section class="inventory" aria-labelledby="update-table-heading">
+    <details class="inventory dash-fold" id="release-fold" open>
+      <summary id="update-table-heading">Plugin updates <span id="release-count" aria-live="polite"></span></summary>
       <div class="inventory-toolbar">
-        <h2 id="update-table-heading">Plugin updates <span id="release-count" aria-live="polite"></span></h2>
         <input type="search" id="update-filter" aria-label="Search releases" placeholder="Plugin, JAR or version…">
         <select id="update-provider" aria-label="Filter by provider"><option value="">All providers</option></select>
         <select id="update-order" aria-label="Sort releases">
@@ -378,26 +393,28 @@
       </div>
       <div id="update-table-scroll" class="table-scroll" tabindex="0" aria-label="Updates table" hidden>
         <table class="update-table">
-          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed → Release</th><th scope="col">Change</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+          <thead><tr><th scope="col">Plugin</th><th scope="col">Installed → Release</th><th scope="col">Change</th><th scope="col">Status</th><th scope="col" data-actions>Actions</th></tr></thead>
           <tbody id="update-rows"></tbody>
         </table>
       </div>
       <p id="update-empty" class="empty">Waiting for the first scan.</p>
-    </section>
-    <section id="update-history" class="inventory" aria-labelledby="update-history-heading" hidden>
-      <div class="inventory-toolbar"><h2 id="update-history-heading" tabindex="-1">Update history</h2></div>
-      <div id="update-attempts"></div>
-    </section>
+    </details>
   </main>
   <main id="history-view" class="layout"{{if ne .Page "history"}} hidden{{end}}>
     <div class="page-heading">
       <div>
         <h1>Install history</h1>
-        <p class="directory">Verified installs and rollbacks stay on the dashboard for 14 days. They remain searchable here.</p>
+        <p class="directory">Manage pending updates and review verified installs and rollbacks.</p>
       </div>
       <a href="/">Back to dashboard</a>
     </div>
     <p id="history-feedback" class="notice" role="status" hidden></p>
+    {{if eq .Page "history"}}
+    <section id="update-history" class="inventory" aria-labelledby="update-history-heading" hidden>
+      <div class="inventory-toolbar"><h2 id="update-history-heading" tabindex="-1">Pending and unconfirmed updates</h2></div>
+      <div id="update-attempts"></div>
+    </section>
+    {{end}}
     <section class="inventory" aria-labelledby="history-heading">
       <div class="inventory-toolbar">
         <h2 id="history-heading" tabindex="-1">Verified installs</h2>
@@ -448,7 +465,7 @@
       </div>
       <div id="source-table-scroll" class="table-scroll" tabindex="0" aria-label="Plugin source table" hidden>
         <table>
-          <thead><tr><th scope="col">Plugin</th><th scope="col">Tracked source</th><th scope="col">Other sources</th><th scope="col">Actions</th></tr></thead>
+          <thead><tr><th scope="col">Plugin</th><th scope="col">Tracked source</th><th scope="col">Other sources</th><th scope="col" data-actions>Actions</th></tr></thead>
           <tbody id="source-rows"></tbody>
         </table>
       </div>
@@ -532,8 +549,42 @@
       <p class="empty" id="repo-empty" hidden>No matching repositories.</p>
     </section>
   </main>
+  {{if eq .Page "errors"}}
+  <main id="errors-view" class="layout">
+    <div class="page-heading">
+      <div><h1>Errors</h1><p class="directory">Repeated messages from one Paper log, grouped by source, severity and exception.</p></div>
+      <button id="refresh-errors" type="button">Refresh</button>
+    </div>
+    <details class="inventory dash-fold" id="crashes" open>
+      <summary>Crash reports <span id="crash-count"></span></summary>
+      <div class="report-content">
+        <p id="crash-status" role="status">Checking for reports…</p>
+        <select id="crash-select" aria-label="Server crash report" hidden></select>
+        <pre id="crash-text" tabindex="0" aria-label="Crash report contents" hidden></pre>
+      </div>
+    </details>
+    <section class="inventory" aria-label="Grouped log entries">
+      <div class="inventory-toolbar">
+        <select id="error-file" aria-label="Paper log"></select>
+        <select id="error-level" aria-label="Severity">
+          <option value="errors">Errors and fatal</option><option value="warnings">Warnings</option><option value="all">All issues</option>
+        </select>
+        <input type="search" id="error-search" aria-label="Filter errors" placeholder="Plugin, message or exception…">
+        <a href="/logs" id="error-log-link">Open log →</a>
+      </div>
+      <p id="error-status" role="status">Reading logs…</p>
+      <div class="table-scroll" id="error-table" hidden>
+        <table aria-label="Repeated errors and warnings">
+          <thead><tr><th>Source</th><th>Level</th><th>Message</th><th>Count</th><th>First seen</th><th>Last seen</th></tr></thead>
+          <tbody id="error-rows"></tbody>
+        </table>
+      </div>
+      <p class="directory report-content">Times follow the selected log. Expand a message for its latest example. Source labels are hints from the log.</p>
+    </section>
+  </main>
+  {{end}}
   <main id="logs-view" class="layout"{{if ne .Page "logs"}} hidden{{end}}>
-    <div class="page-heading"><h1>Logs</h1><button id="reload-logs" type="button">Refresh logs</button></div>
+    <div class="page-heading"><h1>Logs</h1><a href="/errors">Errors and crash reports →</a><button id="reload-logs" type="button">Refresh logs</button></div>
       <div class="history-body">
         <aside aria-label="Paper logs">
           <input id="history-filter" type="search" placeholder="Filter by date or filename" aria-label="Filter by date or filename">

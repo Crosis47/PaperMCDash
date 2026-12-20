@@ -51,6 +51,7 @@ services:
       PPU_RESTART_REASON: "${PPU_RESTART_REASON:-}"
       # Enable these together with their corresponding mounts below.
       # PPU_CONSOLE_LOG: /paper-logs/latest.log
+      # PPU_CRASH_REPORTS: /paper-crashes
       # PPU_CRASH_REPORT_DIR: /paper-crashes
       # PPU_TERMINAL_SOCKET: /paper-terminal/console.sock
       # PPU_UPDATE_DIR: /paper-update
@@ -67,6 +68,7 @@ services:
           create_host_path: false
       # Optional console and update queue. Create plugins/update first.
       # - "${PAPER_DIR}/logs:/paper-logs:ro"
+      # - "${PAPER_DIR}/crash-reports:/paper-crashes:ro"
       # Optional selected settings for diagnostic exports. Mount only existing files.
       # - "${PAPER_DIR}/server.properties:/report-settings/server.properties:ro"
       # - "${PAPER_DIR}/spigot.yml:/report-settings/spigot.yml:ro"

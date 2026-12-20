@@ -26,6 +26,102 @@ function element(tag, text, className) {
   return node;
 }
 
+const columnOrders = new Map();
+const columnText = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+// Keep raw measurements separate from rounded, localized display strings.
+function sortValues(row, ...values) {
+  values.forEach((value, i) => { row.cells[i].sortValue = value; });
+  return row;
+}
+
+function columnValue(cell) {
+  if (cell.sortValue !== undefined) return cell.sortValue;
+  const value = cell.textContent.trim();
+  return value === '' || value === '—' || value === 'Unavailable' ? null : value;
+}
+
+function sortedRows(rows, index, direction) {
+  return rows.map(row => ({ row, value: columnValue(row.cells[index]) }))
+    .sort(({value:a}, {value:b}) => {
+      if (a == null || b == null) return (a == null) - (b == null);
+      return direction * (typeof a === 'number' && typeof b === 'number' ? a - b : columnText.compare(a, b));
+    }).map(item => item.row);
+}
+
+function enableColumnSorting(table, key = table.tBodies[0].id) {
+  const body = table.tBodies[0], headers = [...table.tHead.rows[0].cells];
+  const presetId = {'player-rows':'player-sort', 'net-users':'net-sort', 'update-rows':'update-order'}[key];
+  const preset = presetId && $(presetId);
+  let original, indicator;
+  // Live views replace the body rows. Observe only while sorted and ignore our own moves.
+  const observer = new MutationObserver(refresh);
+  function refresh() {
+    original = [...body.rows];
+    apply();
+  }
+  function apply() {
+    observer.disconnect();
+    const order = columnOrders.get(key);
+    if (original.length > 1) {
+      const rows = order ? sortedRows(original, order.index, order.direction) : original;
+      if (rows.some((row, i) => body.rows[i] !== row)) body.replaceChildren(...rows);
+    }
+    if (order) observer.observe(body, {childList:true});
+    else original = null;
+  }
+  function updateHeaders() {
+    const order = columnOrders.get(key);
+    for (const [index, th] of headers.entries()) {
+      if (th.hasAttribute('data-actions')) continue;
+      const active = order?.index === index;
+      const button = th.firstElementChild;
+      if (active) th.setAttribute('aria-sort', order.direction === 1 ? 'ascending' : 'descending');
+      else th.removeAttribute('aria-sort');
+      button.title = !active ? 'Sort ascending' : order.direction === 1 ? 'Sort descending' : 'Restore default order';
+    }
+    if (preset && order) {
+      // Preserve the preset as the tie-breaker and make it selectable again.
+      if (!indicator) {
+        indicator = new Option('', preset.value);
+        indicator.disabled = true;
+        preset.add(indicator);
+      }
+      indicator.text = headers[order.index].textContent + (order.direction === 1 ? ' ↑' : ' ↓');
+      indicator.selected = true;
+    } else if (indicator) {
+      if (indicator.selected) preset.value = indicator.value;
+      indicator.remove();
+      indicator = null;
+    }
+  }
+  headers.forEach((th, index) => {
+    if (th.hasAttribute('data-actions')) return;
+    const button = element('button', th.textContent, 'sort-column');
+    button.type = 'button';
+    th.replaceChildren(button);
+    button.onclick = () => {
+      const current = columnOrders.get(key);
+      if (!current) original = [...body.rows];
+      const direction = current?.index === index ? current.direction : 0;
+      if (direction === -1) columnOrders.delete(key);
+      else columnOrders.set(key, {index, direction: direction === 1 ? -1 : 1});
+      updateHeaders();
+      apply();
+    };
+  });
+  preset?.addEventListener('change', () => {
+    observer.disconnect();
+    original = null;
+    columnOrders.delete(key);
+    updateHeaders();
+  });
+  updateHeaders();
+  if (columnOrders.has(key)) refresh();
+}
+
+for (const table of document.querySelectorAll('table:not(.files-table)')) enableColumnSorting(table);
+
 function link(text, url) {
   const anchor = element('a', text);
   anchor.href = url;
@@ -130,6 +226,7 @@ function renderReleaseCheck(cell, item, linked = false, emptyLabel = '—') {
     cell.append(releaseEntry(release, caption, linked));
   }
   const [status, style] = releaseStatus(item);
+  cell.sortValue = (latestRelease || release)?.version || status || null;
   if (status) cell.append(element('small', status, `source-release ${style}`));
   if (!status && !release) cell.append(element('small', emptyLabel));
 }
@@ -187,11 +284,13 @@ function renderTable() {
     const name = plugin.name || plugin.filename;
     const row = element('tr');
     const title = element('td');
+    title.sortValue = name;
     title.append(element('strong', name));
     if (plugin.authors?.length) title.append(element('small', plugin.authors.join(', ')));
     if (plugin.name) title.append(element('small', plugin.filename));
     if (plugin.issues?.length) title.append(element('span', plugin.duplicate ? 'Duplicate plugin name' : 'JAR issue', 'badge issue'));
     const installed = element('td');
+    installed.sortValue = installedVersion(plugin) || null;
     installed.append(element('span', installedVersion(plugin) || '—', 'version'));
     if (plugin.apiVersion) installed.append(element('small', `API ${plugin.apiVersion}`));
     const source = element('td');
@@ -287,6 +386,7 @@ function renderSources() {
     const name = plugin.name || plugin.filename;
     const row = element('tr');
     const title = element('td');
+    title.sortValue = name;
     title.append(element('strong', name), element('small', [plugin.version, plugin.filename].filter(Boolean).join(' · ')));
     const current = element('td');
     const tracked = plugin.sources?.find((source) => source.tracked);
@@ -458,7 +558,7 @@ function openUpdateReview(update) {
     const jump = element('button', `${pending.status === 'staged' ? 'Staged' : 'Restart pending'} · View ${pending.replacementVersion} in history`);
     jump.addEventListener('click', () => {
       $('update-review').close();
-      requestAnimationFrame(() => $(`attempt-${pending.id}`)?.focus());
+      location.assign(`/updates/history#attempt-${pending.id}`);
     });
     content.push(jump);
     if (pending.status !== 'publishing') content.push(unstageButton(pending));
@@ -503,7 +603,7 @@ async function stageForRestart(path, file) {
   }
   const attempt = await request(path, { method: 'POST', headers, body: file });
   if (attempt.status === 'queued') return attempt;
-  if (attempt.status !== 'staged') throw new Error('Check Update history for the queue status.');
+  if (attempt.status !== 'staged') throw new Error('Check Install history for the queue status.');
   if (attempt.needsReview && !window.confirm(queuePrompt(attempt))) return attempt;
   return queueRequest(attempt);
 }
@@ -514,14 +614,14 @@ async function submitReplacement(path, file, dialogID, feedbackID = 'updates-fee
   try {
     const attempt = await stageForRestart(path, file);
     if (page !== 'dashboard') {
-      location.assign('/updates#update-history');
+      location.assign(`/updates/history#attempt-${attempt.id}`);
       return;
     }
     dialog?.close();
-    const outcome = attempt.status === 'queued' ? 'queued. Restart Paper to apply it.' : 'staged only. You can queue it later in Update history.';
+    const outcome = attempt.status === 'queued' ? 'queued. Restart Paper to apply it.' : 'staged only. You can queue it later in Install history.';
     showMessage('updates-feedback', `${attempt.plugin} ${attempt.replacementVersion} ${outcome}`);
     await refreshUpdateHistory();
-    if (dialog) $('update-history-heading').focus();
+    if (dialog) $('install-history-link').focus();
   } catch (error) {
     if (page === 'dashboard') await refreshUpdateHistory().catch(err => showMessage('updates-feedback', err.message));
     showMessage(dialog?.open ? feedbackID : 'updates-feedback', error.message);
@@ -576,7 +676,7 @@ function stagingControls(endpoint, canDownload, dialogID, feedbackID, artifacts)
 async function refreshUpdateHistory(refreshReleases = false) {
   let next;
   try {
-    next = await request('/api/update-history?view=recent');
+    next = await request('/api/update-history?view=pending');
     $('install-history-link').hidden = false;
     // Fetch offers after verification so a newly installed release cannot
     // become selectable between the history and release list renders.
@@ -590,21 +690,36 @@ async function refreshUpdateHistory(refreshReleases = false) {
   if (historyReady && JSON.stringify(next) === JSON.stringify(updateHistory)) return;
   historyReady = true;
   updateHistory = next;
-  const expanded = new Set(Array.from($('update-attempts').querySelectorAll('details[open]'), (item) => item.dataset.attempt));
-  $('update-attempts').replaceChildren(...updateHistory.map((attempt) => renderUpdateAttempt(attempt, expanded.has(attempt.id))));
-  $('update-history').hidden = $('delivery-summary').hidden = !next.length;
+  $('delivery-summary').hidden = !next.length;
   const staged = next.filter(item => item.status === 'staged').length;
   const queued = next.filter(item => item.status === 'queued').length;
-  $('delivery-summary').textContent = `${staged} staged · ${queued} queued · Update history ↓`;
+  const other = next.length - staged - queued;
+  $('delivery-summary').textContent = [staged && staged + ' staged', queued && queued + ' queued',
+    other && other + ' pending review', 'View pending →'].filter(Boolean).join(' · ');
   renderUpdates();
   if ($('update-review').open) {
     const current = updates.find(item => item.id === reviewedUpdate);
     if (current && pendingAttempt(current)) openUpdateReview(current);
   }
-  if (location.hash === '#update-history' && next.length) $('update-history').scrollIntoView();
+}
+
+async function refreshPending() {
+  try {
+    const pending = await request('/api/update-history?view=pending');
+    const list = $('update-attempts');
+    const expanded = new Set(Array.from(list.querySelectorAll('details[open]'), item => item.dataset.attempt));
+    list.replaceChildren(...pending.map(item => renderUpdateAttempt(item, expanded.has(item.id))));
+    $('update-history').hidden = !pending.length;
+  } catch (error) {
+    showMessage('history-feedback', error.message);
+  }
 }
 
 function setupInstallHistory() {
+  refreshPending().then(() => {
+    if (location.hash.startsWith('#attempt-')) $(location.hash.slice(1))?.focus();
+    if (location.hash === '#update-history') $('update-history').scrollIntoView();
+  });
   const search = $('history-search');
   const filter = $('history-view-filter');
   const order = $('history-order');
@@ -718,10 +833,11 @@ function unstageButton(attempt) {
         if (update.filename === attempt.filename) selection.delete(update.id);
       }
       if ($('update-review').open) $('update-review').close();
-      await refreshUpdateHistory();
-      showMessage('updates-feedback', `${target} unstaged.`);
+      showMessage(page === 'history' ? 'history-feedback' : 'updates-feedback', `${target} unstaged.`);
+      if (page === 'history') await refreshPending();
+      else await refreshUpdateHistory();
     } catch (error) {
-      showMessage($('update-review').open ? 'review-feedback' : 'updates-feedback', error.message);
+      showMessage(page === 'history' ? 'history-feedback' : $('update-review').open ? 'review-feedback' : 'updates-feedback', error.message);
     } finally {
       button.disabled = false;
     }
@@ -743,7 +859,7 @@ function deliveryButton(attempt, label, rollback) {
       else await queueRequest(attempt);
       showMessage(page === 'history' ? 'history-feedback' : 'updates-feedback', `${attempt.plugin} ${rollback ? 'rollback' : 'update'} queued. Restart Paper to apply it.`);
       if (page !== 'history') await refreshUpdateHistory();
-      else $('history-feedback').scrollIntoView();
+      else { await refreshPending(); $('history-feedback').scrollIntoView(); }
     } catch (error) {
       showMessage(page === 'history' ? 'history-feedback' : 'updates-feedback', error.message);
       if (page === 'history') $('history-feedback').scrollIntoView();
@@ -758,7 +874,7 @@ $('update-review').addEventListener('close', () => {
   const button = Array.from($('update-rows').querySelectorAll('button[data-update]'))
     .find((item) => item.dataset.update === reviewedUpdate);
   reviewedUpdate = undefined;
-  if (!$('details').open && !$('update-history').contains(document.activeElement)) {
+  if (!$('details').open) {
     (button || $('update-filter')).focus({ preventScroll: true });
   }
 });
@@ -899,7 +1015,9 @@ function releaseRow(update, attempt) {
   info.title = filename;
   identity.append(info);
   row.insertCell().append(identity);
+  row.cells[0].sortValue = name;
   const versions = row.insertCell();
+  versions.sortValue = update.current ? update.current + ' → ' + release.version : null;
   versions.append(element('code', update.current || 'Unknown'), ' → ', element('code', release.version, 'target-version'));
   if (latest) versions.append(releaseEntry(latest, 'Newest published', false));
   const change = update.change;
@@ -913,7 +1031,7 @@ function releaseRow(update, attempt) {
   status.append(element('small', compatibility, `source-release ${style}`));
   if (attempt) {
     const jump = element('a', `${attempt.status === 'queued' ? 'Restart pending' : attempt.status === 'staged' ? 'Staged' : 'Publishing'} · ${attempt.replacementVersion}`);
-    jump.href = `#attempt-${attempt.id}`;
+    jump.href = `/updates/history#attempt-${attempt.id}`;
     jump.className = 'badge good';
     status.prepend(jump);
   }
@@ -977,6 +1095,62 @@ function renderBandwidth(points) {
   }
 }
 
+function tickSeverity(value, watch, investigate) {
+  return value >= investigate ? 'tick-slow' : value >= watch ? 'tick-warn' : 'tick-good';
+}
+
+function tpsSeverity(tps) {
+  return tps < 18 ? 'tick-slow' : tps < 19.5 ? 'tick-warn' : 'tick-good';
+}
+
+// A single peak, short live TPS dip or high percentile is not a diagnosis.
+// Count a percentage and its inverse only once, and avoid inflated startup rates.
+function tickPressure(point, stats) {
+  if (!stats) return point.tps < 19.5 || point.mspt >= 40;
+  const minute = stats.windows[2], c = stats.consistency;
+  const recentTPS = stats.windows[0].count >= 5 ? stats.tps5 : null;
+  const avg = Math.max(point.mspt, stats.windows[0].avg, minute.avg);
+  const rate = c && c.overBudget >= 3 ? 100 * c.overBudget / minute.count : 0;
+  const repeated = rate >= 1 || c?.longestRun >= 2;
+  const slow = point.tps < 19.5 || (recentTPS != null && recentTPS < 19.5);
+  const loaded = avg >= 40 || c?.p95 >= 40;
+  // A sustained loss of throughput or a serious run of overruns is evidence
+  // even if the other averages dilute it.
+  return point.tps < 18 || (recentTPS != null && recentTPS < 18) ||
+    (point.tps < 19.5 && recentTPS != null && recentTPS < 19.5) ||
+    avg >= 50 || rate >= 5 || c?.longestRun >= 5 ||
+    (rate >= 1 && c.p99 >= 75) ||
+    (slow && (loaded || repeated)) || (loaded && repeated);
+}
+
+function consistencyReadings(minute, stats, pressure) {
+  const ms = value => value.toFixed(2) + ' ms';
+  const percent = stats.overBudget * 100 / minute.count;
+  const frequency = tickSeverity(percent, 1, 5);
+  const frequencyHelp = 'Watch when at least 1% of ticks exceed 50 ms. Investigate at 5% or more.';
+  return [
+    ['Average', ms(minute.avg), tickSeverity(minute.avg, 40, 50),
+      'Total time spent processing ticks divided by the number observed. Watch at 40 ms and investigate at 50 ms, the budget for 20 TPS.'],
+    ['95th percentile', ms(stats.p95), tickSeverity(stats.p95, 40, 50),
+      'At least 95% of ticks finished in this time or less. A high value suggests recurring load. Watch at 40 ms and investigate at 50 ms.'],
+    ['99th percentile', ms(stats.p99), tickSeverity(stats.p99, 50, 100),
+      'At least 99% of ticks finished in this time or less. This highlights slow ticks while ignoring the rarest spikes. Watch at 50 ms and investigate at 100 ms.'],
+    ['Maximum', ms(minute.max), tickSeverity(minute.max, 75, 200),
+      'The single slowest tick. An isolated spike just over 50 ms can be harmless. Watch at 75 ms and investigate at 200 ms.'],
+    ['Over budget', number.format(stats.overBudget) + ' / ' + number.format(minute.count), frequency,
+      'Ticks taking more than 50 ms out of all ticks recorded in the last minute. The count builds up after startup. ' + frequencyHelp],
+    ['Within budget', (100 - percent).toFixed(2) + '%', frequency,
+      'The percentage of observed ticks that finished in 50 ms or less. Higher means more consistent timing. ' + frequencyHelp],
+    ['Longest streak', stats.longestRun + (stats.longestRun === 1 ? ' tick' : ' ticks'), tickSeverity(stats.longestRun, 2, 5),
+      'The most consecutive ticks over 50 ms. Several in a row can cause noticeable stutter. Watch at 2 and investigate at 5.'],
+  ].map(([label, value, severity, help]) => {
+    if (!pressure && severity !== 'tick-good') {
+      return [label, value, 'tick-good', 'Other readings do not confirm a slowdown. ' + help];
+    }
+    return [label, value, severity, help];
+  });
+}
+
 function setupHealth() {
   const panel = $('server-health');
   const button = $('empty-restart');
@@ -1024,7 +1198,7 @@ function setupHealth() {
       if (player.pingSource === 'geyser') ping.append(element('small','Bedrock · Geyser'));
       if (player.pingSource === 'bedrock') ping.append(element('small','Bedrock'));
       row.append(element('td', player.name), ping, element('td', reason));
-      return row;
+      return sortValues(row, player.name, missing ? null : player.ping);
     }));
   }
   viewPlayers.addEventListener('click', () => {
@@ -1043,7 +1217,7 @@ function setupHealth() {
   const graph = $('tick-graph');
   const ctx = graph.getContext('2d');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let ticks = [], history = [], frame = 0, playback, accent, danger;
+  let ticks = [], history = [], frame = 0, playback, accent, danger, pressure = false;
 
   // Keep the target and its accessible description stable across live updates.
   let activeTip;
@@ -1086,14 +1260,43 @@ function setupHealth() {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTip(); });
   document.addEventListener('scroll', hideTip, true);
   window.addEventListener('resize', hideTip);
-  explain(graph, 'tick-help', 'Each bar shows how long Paper spent processing one tick. Live playback runs about one second behind to smooth out incoming batches. The number above matches the newest visible tick. Gaps can indicate a server stall or missing readings. Red bars reach or exceed the dashed 50 ms budget for 20 TPS.');
-  explain($('tps-windows'), 'tps-help', 'Ticks completed per second. The 5-second reading reacts quickly to stalls. Paper’s 1, 5 and 15-minute averages show whether the slowdown persists. At 20 TPS, game time runs at normal speed.');
-  explain($('mspt-windows').closest('table'), 'mspt-help', 'Average, shortest and longest tick in each rolling time window, in milliseconds. A high maximum with a low average suggests a brief spike. A sustained average above 50 ms makes 20 TPS difficult to maintain.');
+  explain(graph, 'tick-help', 'Each bar shows tick duration in a fixed 50 ms slot. If several ticks land in one slot during catch-up, the tallest wins. The number above shows the latest completed tick in playback. Live playback runs about one second behind. Gaps can indicate a stall or missing readings. The dashed line marks the 50 ms budget. Bars above it turn red only when other readings also indicate trouble.');
+  const contextHelp = ' Colors consider TPS, average tick time and repeated overruns together. Isolated spikes can stay green.';
+  const tpsHelp = 'Watch below 19.5 TPS and investigate below 18 TPS.' + contextHelp;
+  explain($('tps-windows'), 'tps-help', 'Ticks completed per second. The 5-second reading reacts quickly to stalls. Paper’s 1, 5 and 15-minute averages show whether the slowdown persists. ' + tpsHelp);
+  explain($('mspt-windows').closest('table'), 'mspt-help', 'Average, shortest and longest tick in each rolling window, in milliseconds. Watch the average or minimum at 40 ms and investigate at 50 ms. Isolated peaks have more leeway. Watch at 75 ms and investigate at 200 ms.' + contextHelp);
+  explain($('tick-latest'), 'latest-tick-help', 'Duration of the latest completed tick in graph playback. Watch individual spikes at 75 ms and investigate at 200 ms. The graph uses a 50 ms budget.' + contextHelp);
   explain($('cpu-load').parentElement, 'cpu-help', 'System measures recent CPU use across the host. JVM measures the share used by the Java server process across all cores. A busy main thread can slow ticks even when overall CPU use is low.');
   explain($('heap-gauge'), 'heap-help', 'The bar shows Java heap used as a share of the maximum. The numbers above show used, committed and maximum memory in MiB. Committed memory is already reserved for the JVM heap and can grow.');
   explain($('profile-rows'), 'profile-help', 'Each bar shows the share of main-thread samples where this plugin was the innermost plugin on the stack. Samples include waiting time. The method beside the bar appeared most often for that plugin.');
 
   // Advance on the browser clock between reports. Never scroll past known data.
+  function renderConsistency(stats) {
+    const section = $('tick-consistency');
+    section.hidden = !stats.consistency;
+    if (section.hidden) return;
+    const container = $('consistency-values');
+    const readings = consistencyReadings(stats.windows[2], stats.consistency, pressure);
+    readings.forEach(([label, value, severity, help], index) => {
+      let item = container.children[index];
+      if (!item) {
+        item = element('div');
+        item.append(element('span', label), element('strong'));
+        container.append(item);
+      }
+      const output = item.lastElementChild;
+      if (output.textContent !== value) output.textContent = value;
+      if (output.className !== severity) output.className = severity;
+      const status = {'tick-good':'Healthy', 'tick-warn':'Watch', 'tick-slow':'Investigate'}[severity];
+      explain(item, 'consistency-help-' + index, status + ' · ' + help + contextHelp);
+    });
+  }
+
+  // Repaint a buffered snapshot as soon as its panel is expanded.
+  new ResizeObserver(() => {
+    if (!frame && playback && graph.clientWidth) frame = requestAnimationFrame(drawTicks);
+  }).observe(graph);
+
   function tickTime(clock) {
     return Math.min(clock.end, clock.start + (performance.now() - clock.received) * clock.speed);
   }
@@ -1106,15 +1309,23 @@ function setupHealth() {
     // Correct small timing differences gradually, without snapping to each batch.
     const start = reset ? target : current;
     const speed = animate ? 1 + Math.max(-0.05, Math.min(0.05, (target - start) / 5000)) : 0;
-    playback = {start, end, speed, received: performance.now()};
+    const origin = reset ? undefined : playback.origin;
+    playback = {start, end, speed, origin, received: performance.now()};
     // Longer file snapshots may arrive mid-stream. Fill holes, but don't pop
     // older history into the empty left side of a newly opened chart.
     const cutoff = Math.max(start - 10000, ticks[0]?.time ?? -Infinity);
     const byNumber = new Map(ticks.filter(t => t.time >= cutoff).map(t => [t.number, t]));
     for (const t of batch) {
-      if (t.time >= cutoff && !byNumber.has(t.number)) byNumber.set(t.number, t);
+      if (t.time >= cutoff && !byNumber.has(t.number)) byNumber.set(t.number, {...t});
     }
     ticks = [...byNumber.values()].sort((a, b) => a.number - b.number);
+    // Paper timestamps tick ends. Align by estimated start so a longer tick
+    // doesn't steal space from its neighbour. Keep stalls before the slow bar.
+    for (const t of ticks) {
+      const at = t.time - Math.min(t.ms, 50);
+      playback.origin ??= at;
+      t.slot = playback.origin + Math.round((at - playback.origin) / 50) * 50;
+    }
   }
 
   function drawTicks() {
@@ -1137,31 +1348,38 @@ function setupHealth() {
       visible = t;
     }
     const label = visible ? visible.ms.toFixed(2) + ' ms' : '';
-    if ($('tick-latest').textContent !== label) $('tick-latest').textContent = label;
+    const latestTick = $('tick-latest');
+    if (latestTick.textContent !== label) latestTick.textContent = label;
+    const color = visible && (pressure ? tickSeverity(visible.ms, 75, 200) : 'tick-good');
+    if (!color || !latestTick.classList.contains(color)) {
+      latestTick.classList.remove('tick-good', 'tick-warn', 'tick-slow');
+      if (color) latestTick.classList.add(color);
+    }
     const scale = (height - 4) / max;
-    for (let i = 0; i < ticks.length; i++) {
-      const t = ticks[i], next = ticks[i + 1];
+    const pitch = width * 50 / 10000;
+    const bar = Math.max(1 / ratio, pitch - Math.min(0.7, pitch * 0.2));
+    let previous;
+    for (const t of ticks) {
       if (t.time > now || now - t.time > 10000) continue;
-      const x = width * (1 - (now - t.time) / 10000);
-      // Follow normal tick jitter, but don't stretch a bar across a stall or lost ticks.
-      const interval = next?.number === t.number + 1 ? next.time - t.time : 50;
-      const span = interval > 0 && interval <= 80 ? interval : 50;
-      const bar = Math.max(1, width * span / 10000 - 0.7);
+      if (previous?.slot === t.slot && previous.ms >= t.ms) continue;
+      previous = t;
+      const x = width * (1 - (now - t.slot) / 10000);
       if (x + bar <= 0) continue;
-      ctx.fillStyle = t.ms >= 50 ? danger : accent;
+      ctx.fillStyle = pressure && t.ms > 50 ? danger : accent;
       ctx.fillRect(x, height, bar, -Math.max(1, t.ms * scale));
     }
-    ctx.fillStyle = danger;
+    ctx.fillStyle = pressure ? danger : accent;
     for (let x = 0; x < width; x += 8) ctx.fillRect(x, height - 50 * scale, 4, 1);
     if (playback.speed && now < playback.end) frame = requestAnimationFrame(drawTicks);
   }
 
   function renderTicks(report) {
     const stats = report?.stats;
-    $('tick-stats').hidden = !stats;
+    $('tick-fold').hidden = $('tick-stats').hidden = !stats;
     if (!stats) { ticks = []; playback = null; return; }
     const p = report.samples.at(-1);
     const animate = feed.streaming && !reducedMotion.matches;
+    renderConsistency(stats);
     bufferTicks(stats.ticks, p.time, animate);
     accent = getComputedStyle(graph).color;
     danger = getComputedStyle($('health-rating')).getPropertyValue('--error-text').trim();
@@ -1175,15 +1393,16 @@ function setupHealth() {
     $('tps-windows').replaceChildren(...['5s', '1m', '5m', '15m'].map((label, index) => {
       const group = element('div');
       const v = tps[index];
-      group.append(element('small', 'TPS · ' + label), element('strong', v.toFixed(2), v < 18 ? 'tick-slow' : v < 19.5 ? 'tick-warn' : ''));
+      group.append(element('small', 'TPS · ' + label), element('strong', v.toFixed(2), pressure ? tpsSeverity(v) : 'tick-good'));
       return group;
     }));
     $('mspt-windows').replaceChildren(...stats.windows.map(w => {
       const row = element('tr');
       row.title = w.count + ' ticks observed';
       row.append(element('th', w.seconds + 's'));
-      for (const v of [w.avg, w.min, w.max]) row.append(element('td', v.toFixed(2), v >= 50 ? 'tick-slow' : v >= 40 ? 'tick-warn' : ''));
-      return row;
+      for (const v of [w.avg, w.min]) row.append(element('td', v.toFixed(2), pressure ? tickSeverity(v, 40, 50) : 'tick-good'));
+      row.append(element('td', w.max.toFixed(2), pressure ? tickSeverity(w.max, 75, 200) : 'tick-good'));
+      return sortValues(row, w.seconds, w.avg, w.min, w.max);
     }));
     const percent = v => v == null ? '—' : v.toFixed(1) + '%';
     $('cpu-load').textContent = percent(stats.cpu) + ' system · ' + percent(stats.process) + ' JVM';
@@ -1210,7 +1429,10 @@ function setupHealth() {
       values.append(card);
     }
     card.querySelector('span').textContent = label;
-    card.querySelector('strong').textContent = value;
+    const reading = card.querySelector('strong');
+    reading.textContent = value;
+    if (key === 'instant' || key === 'tps') reading.className = pressure ? tpsSeverity(key === 'instant' ? latest.stats.instant : points.at(-1).tps) : 'tick-good';
+    if (key === 'mspt') reading.className = pressure ? tickSeverity(points.at(-1).mspt, 40, 50) : 'tick-good';
     card.querySelector('small').textContent = unit;
     const descriptions = {
       online: 'Connected players, including LAN players. The top of the graph represents the configured player limit.',
@@ -1220,7 +1442,8 @@ function setupHealth() {
       mspt: 'Paper’s average processing time per tick over the last 5 seconds, in milliseconds. Lower is better. The line tops out at 50 ms, the budget for 20 TPS. Check the tick chart for individual spikes.',
       heap: 'Java heap in use, in GiB, relative to the maximum heap. Drops often reflect garbage collection. This excludes memory used outside the Java heap.',
     };
-    explain(card, 'metric-help-' + index, descriptions[key] + ' The graph covers up to 2 minutes, newest on the right.');
+    const guide = key === 'mspt' ? ' Watch at 40 ms and investigate at 50 ms.' + contextHelp : key === 'instant' || key === 'tps' ? ' ' + tpsHelp : '';
+    explain(card, 'metric-help-' + index, descriptions[key] + guide + ' The graph covers up to 2 minutes, newest on the right.');
     card.querySelector('path').setAttribute('d', historyPath(points, key, scale, 160, 32, 15000));
   }
 
@@ -1241,8 +1464,8 @@ function setupHealth() {
       const tr = element('tr');
       tr.append(element('th', period), element('td', data.players.toFixed(data.samples ? 1 : 0)),
         element('td', Math.round(data.entities).toLocaleString()), element('td', Math.round(data.chunks).toLocaleString()),
-        element('td', data.tps.toFixed(2)));
-      return tr;
+        element('td', data.tps.toFixed(2), tpsSeverity(data.tps)));
+      return sortValues(tr, period, data.players, data.entities, data.chunks, data.tps);
     }
     const rows = $('plan-rows');
     rows.replaceChildren(row('Latest recorded minute', plan));
@@ -1295,8 +1518,10 @@ function setupHealth() {
     latest = report?.live ? report : null;
     viewPlayers.hidden = readOnly || !latest?.players;
     renderPlayers();
+    pressure = latest && tickPressure(p, latest.stats);
     renderTicks(latest);
     renderBandwidth(history);
+    $('bandwidth-fold').hidden = $('bandwidth').hidden;
     renderPlan(latest);
     renderProfile(latest?.profile);
     panel.hidden = !report && !error;
@@ -1312,8 +1537,8 @@ function setupHealth() {
     }
     const { pending, remaining, capacity, maxHeap, uptime, restartReady, stats } = report;
     const samples = history;
-    const slow = p.tps < 18 || p.mspt >= 50;
-    const warning = p.tps < 19.5 || p.mspt >= 40;
+    const slow = pressure && (p.tps < 18 || p.mspt >= 50);
+    const warning = pressure && (p.tps < 19.5 || p.mspt >= 40);
     $('health-rating').textContent = slow ? 'Lagging' : warning ? 'Under load' : 'Healthy';
     $('health-rating').className = 'badge ' + (slow ? 'issue' : warning ? 'review' : 'good');
     const age = `${Math.floor(uptime / 3600)}h ${Math.floor(uptime / 60) % 60}m`;
@@ -1623,6 +1848,7 @@ function renderSourceListings(plugin) {
   for (const source of plugin.sources) {
     const row = body.insertRow();
     const project = row.insertCell();
+    project.sortValue = source.provider;
     const name = element('div', '', 'source-name');
     name.append(link(source.provider, source.url));
     if (source.tracked) name.append(element('span', 'Tracked', 'badge good'));
@@ -1650,6 +1876,7 @@ function renderSourceListings(plugin) {
       available.append(select);
     }
   }
+  enableColumnSorting(table, 'source-listings');
   section.append(table);
   return section;
 }
@@ -1885,6 +2112,7 @@ function renderRepositories() {
     name.addEventListener('click', () => openRepository(repo));
     selectableRow(row, name, selectedRepository === repo);
     const title = row.insertCell();
+    title.sortValue = repo.name;
     title.append(name);
     if (repo.endpoint) title.append(element('small', repo.endpoint));
     const access = { environment: 'Environment', saved: 'Saved credential' }[repo.state] || (repo.kind ? 'No credential' : 'Public');
@@ -1955,6 +2183,7 @@ $('search').addEventListener('input', renderTable);
 $('filter').addEventListener('change', renderTable);
 for (const button of $('release-summary').children) {
   button.addEventListener('click', () => {
+    $('release-fold').open = true;
     for (const item of $('release-summary').children) item.setAttribute('aria-pressed', String(item === button));
     renderUpdates();
   });
@@ -2566,14 +2795,19 @@ function analysisPairs(rows, changes, index) {
   return pairs;
 }
 
-function analysisTable(parent, headers, rows) {
+function analysisTable(parent, headers, rows, formats) {
   const box = element('div','','schema-scroll'), table = element('table');
   const head = table.createTHead().insertRow(), body = table.createTBody();
   for (const label of headers) head.append(element('th', label));
   for (const values of rows) {
     const row = body.insertRow();
-    for (const value of values) row.insertCell().textContent = value;
+    values.forEach((value, i) => {
+      const cell = row.insertCell();
+      cell.sortValue = value;
+      cell.textContent = formats[i] ? formats[i](value) : value;
+    });
   }
+  enableColumnSorting(table, parent.id);
   box.append(table);
   parent.append(box);
 }
@@ -2623,7 +2857,7 @@ function setupAnalysis() {
     comparison.append(element('p',result+' · '+confidence+' confidence. '+(change.multiple?'Several settings changed together. ':'')+Math.round(100*agreement)+'% of pairs agree with the average direction. Query mix and host load may also change.'));
     analysisTable(comparison,['Interval average','Before','After'],[
       ['SQL time (ms)','sql'],['Queries/s','qps'],['Players','players'],['Hash searches (%)','hash'],['Buffer hits (%)','hit'],['Slow per 1,000','slow'],
-    ].map(([label,key])=>[label,fmt(mean(key,0)),fmt(mean(key,1))]));
+    ].map(([label,key])=>[label,mean(key,0),mean(key,1)]), [null,fmt,fmt]);
     const advice = uncertain ? 'Collect more matched intervals before adjusting settings.' : delta>0 ?
       'Review slow statements and host load. If the increase persists, test the previous setting during a maintenance window.' :
       'Confirm the improvement during peak activity before making this setting permanent.';
@@ -2686,9 +2920,9 @@ function setupAnalysis() {
     if (!entries.length) work.textContent='Waiting for table I/O counters from visible databases.';
     else analysisTable(work,['Database','Read operations','Write operations','Read share','Workload'],entries.map(([name,[reads,writes]])=>{
       const share=reads/(reads+writes);
-      return [name,number.format(Math.round(reads)),number.format(Math.round(writes)),reads+writes ? (share*100).toFixed(1)+'%' : '—',
+      return [name,reads,writes,reads+writes ? share : null,
         !reads&&!writes ? 'Idle' : share>=0.8 ? 'Read-heavy' : share<=0.2 ? 'Write-heavy' : 'Mixed'];
-    }));
+    }), [null,n=>number.format(Math.round(n)),n=>number.format(Math.round(n)),n=>n == null ? '—' : (n*100).toFixed(1)+'%']);
     for (const chart of charts) chart(rows,start,end);
   }
   async function poll() {
@@ -2781,6 +3015,7 @@ function setupSchemas() {
       for (const value of [number.format(s.Tables), number.format(s.Rows), size(s.Data), size(s.Index), size(s.Data+s.Index), rate(s.Reads), rate(s.Writes)]) {
         row.insertCell().textContent = value;
       }
+      sortValues(row, name, s.Tables, s.Rows, s.Data, s.Index, s.Data+s.Index, s.Reads ?? null, s.Writes ?? null);
       row.onclick = () => {
         select(name);
         detail.scrollIntoView({block:'start'});
@@ -3038,7 +3273,42 @@ async function setupNotifications() {
 }
 
 if (page === 'database') setupDatabase();
-if (page === 'dashboard') setupHealth();
+function setupDashboardPanels() {
+  const compact = matchMedia('(max-width: 760px)').matches;
+  for (const panel of document.querySelectorAll('#updates-view .dash-fold, #updates-view .fold-heading')) {
+    const button = panel.matches('button');
+    const key = 'papermcdash.fold.' + (button ? panel.getAttribute('aria-controls') : panel.id);
+    let open = button || !compact;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved !== null) open = saved === 'true';
+    } catch {}
+    function remember() {
+      try { localStorage.setItem(key, String(open)); } catch {}
+    }
+    if (button) {
+      function display() {
+        panel.setAttribute('aria-expanded', String(open));
+        $(panel.getAttribute('aria-controls')).hidden = !open;
+      }
+      display();
+      panel.onclick = () => { open = !open; display(); remember(); };
+    } else {
+      panel.open = open;
+      panel.addEventListener('toggle', () => {
+        if (open === panel.open) return;
+        open = panel.open;
+        remember();
+      });
+    }
+  }
+}
+
+if (page === 'dashboard') {
+  if (location.hash === '#update-history' || location.hash.startsWith('#attempt-')) location.replace('/updates/history' + location.hash);
+  setupDashboardPanels();
+  setupHealth();
+}
 if ($('maria-state')) refreshMaria();
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent.trim()} · ${document.title}`;
 if (page === 'console') {
@@ -3055,4 +3325,4 @@ if (page === 'console') {
 } else if (page === 'history') {
   setupInstallHistory();
 } else setInterval(refreshLookupCountdowns, 1000);
-if (!['files', 'history', 'logs', 'repositories', 'notifications', 'database', 'network'].includes(page)) refresh();
+if (!['files', 'history', 'errors', 'logs', 'repositories', 'notifications', 'database', 'network'].includes(page)) refresh();

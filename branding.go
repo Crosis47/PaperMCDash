@@ -182,6 +182,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		"GET /repositories":    "repositories",
 		"GET /notifications":   "notifications",
 		"GET /logs":            "logs",
+		"GET /errors":          "errors",
 		"GET /sources":         "sources",
 		"GET /console":         "console",
 	} {
