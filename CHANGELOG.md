@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.34] - 2026-12-20
+
 ### Fixed
 
 - The sidebar shows the plugin count and configured Minecraft version on every tab. The Plugins page also fits narrow screens without sideways page scrolling.
@@ -353,7 +355,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.33...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.34...HEAD
+[0.2.0-beta.34]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.33...v0.2.0-beta.34
 [0.2.0-beta.33]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.32...v0.2.0-beta.33
 [0.2.0-beta.32]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.31...v0.2.0-beta.32
 [0.2.0-beta.31]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.30...v0.2.0-beta.31
