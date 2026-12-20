@@ -17,6 +17,7 @@ var paperServerLine = regexp.MustCompile(`^\[(\d\d:\d\d:\d\d)(?:\.\d+)?\] \[(Ser
 
 type crashMonitor struct {
 	activity   func(string, string)
+	onIncident func(string)
 	restarting bool
 	errors     map[string]exceptionBurst
 	denied     map[string]time.Time
@@ -78,6 +79,9 @@ func (m *crashMonitor) observe(line string, emit func(string)) {
 		return
 	}
 	m.incident = true
+	if m.onIncident != nil {
+		m.onIncident(reason)
+	}
 	msg := reason + " at " + clock + " (server time). Check latest.log and crash-reports."
 	if p := m.last; p.Time > 0 && time.Since(time.UnixMilli(p.Time)) < time.Minute {
 		msg += fmt.Sprintf(" Last sample · %d players · %.2f TPS · %.2f MSPT · %.1f GiB heap", p.Online, p.TPS, p.MSPT, float64(p.Heap)/(1<<30))

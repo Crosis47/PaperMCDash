@@ -141,9 +141,17 @@ Both integrations start disabled. You can run either one independently. Neither 
 4. Choose **Load models** and select a model from the provider’s list. This requests the corresponding `/models` endpoint without sending a prompt or server data. If the provider does not list your model, choose **Enter ID manually**.
 5. Save the settings. To try a question without attaching server data, leave both context boxes clear in a new chat. Choose **Preview request**, check the destination and text, then **Send to provider**. Provider charges and retention policies may apply.
 
-Admins share the provider settings. The dashboard encrypts the settings and latest investigation in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears the settings and report. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
+Admins share the provider settings and investigation history. The dashboard encrypts both in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears the settings and investigation history. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
 
 Open **Ask AI** from Dashboard, Logs or Errors without leaving the page. Under **Attach to this question**, choose a server health snapshot or plugin details. In Logs, select text before opening the panel or attach the last 50 lines of the current filtered page. In Errors, choose filtered summaries, expanded examples or the beginning of the selected crash report. Diagnostic excerpts are limited to 24,000 characters. Review player names, IP addresses and commands before sending.
+
+Other screens offer optional attachments specific to the page.
+
+- **Plugins and Plugin sources** can share the filtered list and source checks. Open a plugin’s details to ask about just that plugin and its dependencies.
+- **Repositories** can share provider status and tracked plugin counts. **Install history** can share pending or filtered update summaries.
+- **Console** can share selected Paper log text or the last 50 displayed log lines. Terminal input and command history are excluded. The Paper log itself can contain commands.
+- **Network** can share bandwidth and filtered traffic rates without player names. **Database** can share current MariaDB health metrics.
+- **Notifications** can share channel status and selected event names. Addresses, player filters and sign-in details are excluded.
 
 Chats live in the current page. Up to six previous exchanges, including attached text, accompany follow-ups. **Clear chat** removes that context. The preview masks common credentials, but may miss unusual secrets. Review all text before sending. The provider also receives a fixed instruction to give advisory recommendations and treat attachments as untrusted data.
 
@@ -157,15 +165,26 @@ In either Ask AI panel, paste one PNG, JPEG or WebP screenshot into the question
 
 ### Automatic investigations
 
-With a live companion, enable **Automatically investigate performance incidents** separately. Every five seconds the dashboard checks for fresh samples. Three consecutive observations below 18 TPS or at least 50 MSPT trigger an investigation. A sustained incident triggers once. Three healthy checks rearm the detector. A one-hour cooldown applies even if the provider fails or the dashboard restarts.
+Under **Ask AI → Provider settings**, select each automatic check separately. All start off. Upgrading preserves the existing performance setting and leaves new checks off.
 
-Automatic requests contain aggregate health, version, player counts and scan counts. They exclude player identities, plugin names, logs and files. **Ask AI → Latest investigation** shows the evidence and result. Subscribe to **Notifications → Server activity → AI investigations** for a completion or failure notice. Notification destinations receive no report text.
+| Check | Trigger |
+|---|---|
+| Performance | Three consecutive fresh companion readings below 18 TPS or at least 50 MSPT |
+| Memory | Three consecutive fresh companion readings at or above 90% heap usage |
+| Paper log | New crash, startup failure, watchdog timeout or three recognized server-thread errors from one plugin within a minute |
+| MariaDB | Three consecutive fresh database checks unavailable or at least 90% of connections in use |
+
+The dashboard checks every five seconds. Companion and database detectors count distinct samples and rearm after three healthy observations. The log detector follows new entries in the configured Paper log and skips existing lines on startup. All automatic checks share a one-hour cooldown, including failures and restarts. Triggers during cooldown are skipped. Provider charges may apply.
+
+Automatic requests include the incident type, aggregate health, version, player counts, scan counts and up to two minutes of recent performance readings. Database incidents include connection and query metrics. Requests exclude player identities, plugin names, raw logs, SQL and files. Subscribe to **Notifications → Server activity → AI investigations** for completion or failure notices without report text.
+
+**Investigations** keeps the newest 25 reports, including failed requests. Select a report to review its findings and evidence. Use **Ask AI** to attach the findings and evidence or just the evidence to a follow-up. Review the outgoing text before sending. **Mark resolved** records a local snapshot for side-by-side comparison. This is an admin assessment of recovery. Reopening clears the resolution snapshot. Neither action contacts the provider or changes Paper.
 
 ### External MCP clients
 
 Set `PPU_MCP_TOKEN` to a dedicated random secret of at least 32 characters, different from the dashboard password. Restart the dashboard and configure a desktop or hosted client that supports **Streamable HTTP** and a bearer token. Use the dashboard URL with `/mcp` appended, for example `https://dashboard.example.com/mcp`. Supply the secret in the client's secure token field so it sends `Authorization: Bearer <token>`. Keep it out of URLs. A hosted client needs a reachable HTTPS endpoint and a reverse proxy that forwards the authorization header.
 
-The two read-only tools are `server_health` for aggregate diagnostics and `plugin_inventory` for installed names, versions and release candidates. The client controls what goes to its model. No dashboard provider key is needed. Browser-origin requests and dashboard credentials are rejected. OAuth-only clients and stdio connections are unsupported. To revoke access, unset or rotate the token and restart the dashboard.
+The read-only tools are `server_health` for aggregate diagnostics, `performance_trend` for up to two minutes of TPS, MSPT, heap and player counts in ten-second intervals, and `plugin_inventory` for installed names, versions and release candidates. The trend is also available as an optional Ask AI attachment. The client controls what goes to its model. No dashboard provider key is needed. Browser-origin requests and dashboard credentials are rejected. OAuth-only clients and stdio connections are unsupported. To revoke access, unset or rotate the token and restart the dashboard.
 
 ## Shared MariaDB monitoring
 

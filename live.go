@@ -98,7 +98,7 @@ func (app *dashboard) planLive(r *http.Request, authenticated bool) (livePlan, b
 		return p, true
 	}
 	switch page {
-	case "assistant":
+	case "assistant", "investigations":
 		if app.assistant == nil {
 			return p, false
 		}

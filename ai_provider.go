@@ -17,14 +17,17 @@ import (
 )
 
 type aiConfig struct {
-	Provider string `json:"provider"`
-	Format   string `json:"format"`
-	Endpoint string `json:"endpoint"`
-	Key      string `json:"key,omitempty"`
-	Model    string `json:"model"`
-	Monitor  bool   `json:"monitor"`
-	Editor   bool   `json:"editor"`
-	Revision string `json:"revision"`
+	Provider     string `json:"provider"`
+	Format       string `json:"format"`
+	Endpoint     string `json:"endpoint"`
+	Key          string `json:"key,omitempty"`
+	Model        string `json:"model"`
+	Monitor      bool   `json:"monitor"`
+	Memory       bool   `json:"memory"`
+	LogIncidents bool   `json:"logIncidents"`
+	Database     bool   `json:"database"`
+	Editor       bool   `json:"editor"`
+	Revision     string `json:"revision"`
 }
 
 func (c aiConfig) client() (*http.Client, error) {

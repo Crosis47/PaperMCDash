@@ -22,15 +22,27 @@ type assistant struct {
 	mu          sync.Mutex
 	cfg         aiConfig
 	latest      aiReport
+	reports     []aiReport
 	lastAttempt int64
 	stop        context.CancelFunc
 	generation  context.Context
 }
 
 type aiReport struct {
-	Time     time.Time `json:"time"`
-	Evidence string    `json:"evidence"`
-	Answer   string    `json:"answer"`
+	ID       string     `json:"id"`
+	Incident string     `json:"incident"`
+	Failed   bool       `json:"failed"`
+	Resolved *time.Time `json:"resolved,omitempty"`
+	Followup string     `json:"followup,omitempty"`
+	Time     time.Time  `json:"time"`
+	Evidence string     `json:"evidence"`
+	Answer   string     `json:"answer"`
+}
+
+// Keep the latest report at the top level for readers through beta.39.
+type aiHistory struct {
+	aiReport
+	Previous []aiReport `json:"previous,omitempty"`
 }
 
 func (app *dashboard) loadAssistant() error {
@@ -47,8 +59,20 @@ func (app *dashboard) loadAssistant() error {
 			plain, err := key.Open(nil, nil, raw, a.aad(kind))
 			return err == nil && json.Unmarshal(plain, out) == nil
 		}
-		if !open(settings, "settings", &a.cfg) || len(report) > 0 && !open(report, "report", &a.latest) {
+		if !open(settings, "settings", &a.cfg) {
 			return errors.New("cannot decrypt AI settings or report")
+		}
+		if len(report) > 0 {
+			var history aiHistory
+			if !open(report, "report", &history) || history.Time.IsZero() {
+				return errors.New("cannot decrypt AI investigation history")
+			}
+			if history.ID == "" {
+				history.ID = history.Time.UTC().Format(time.RFC3339Nano)
+				history.Incident = performanceIncident
+			}
+			a.latest = history.aiReport
+			a.reports = append([]aiReport{a.latest}, history.Previous...)
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -76,6 +100,7 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 		}
 		c = aiConfig{}
 		a.latest = aiReport{}
+		a.reports = nil
 		a.lastAttempt = 0
 	} else {
 		if err := c.validate(); err != nil {
@@ -98,6 +123,7 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 	a.stop()
 	a.generation, a.stop = context.WithCancel(a.app.ctx)
 	a.cfg = c
+	a.app.live.publish("investigations")
 	return nil
 }
 
@@ -108,6 +134,7 @@ type aiQuestion struct {
 	Revision string      `json:"revision"`
 	Messages []aiMessage `json:"messages"`
 	Health   bool        `json:"health"`
+	Trend    bool        `json:"trend"`
 	Plugins  bool        `json:"plugins"`
 }
 
@@ -120,6 +147,9 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 		context := map[string]any{}
 		if q.Health {
 			context["server"] = a.app.aiHealth()
+		}
+		if q.Trend {
+			context["performanceTrend"] = a.app.aiTrend()
 		}
 		if q.Plugins {
 			context["plugins"] = a.app.aiPlugins()
@@ -155,14 +185,18 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	a.mu.Lock()
-	cfg, report, generation := a.cfg, a.latest, a.generation
+	cfg, report, generation, reports := a.cfg, a.latest, a.generation, a.reports
 	a.mu.Unlock()
 	route := r.Method + " " + r.URL.Path
 	switch route {
 	case "GET /api/ai/settings":
 		hasKey := cfg.Key != ""
 		cfg.Key = ""
-		writeJSON(w, 200, map[string]any{"settings": cfg, "hasKey": hasKey, "healthAvailable": a.app.console != nil})
+		writeJSON(w, 200, map[string]any{"settings": cfg, "hasKey": hasKey, "healthAvailable": a.app.console != nil,
+			"logAvailable": a.app.console != nil && a.app.console.logPath != "", "databaseAvailable": a.app.notifications.maria != nil})
+		return
+	case "GET /api/ai/investigations":
+		writeJSON(w, 200, map[string]any{"reports": reports, "enabled": cfg.monitoring()})
 		return
 	case "GET /api/ai/report":
 		writeJSON(w, 200, report)
@@ -183,6 +217,23 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	switch route {
+	case "PUT /api/ai/investigations":
+		var input struct {
+			ID       string `json:"id"`
+			Resolved *bool  `json:"resolved"`
+		}
+		if !decode(&input) {
+			return
+		}
+		if input.Resolved == nil || input.ID == "" {
+			writeError(w, 400, "Choose a report and status.")
+			return
+		}
+		if err := a.resolve(ctx, input.ID, *input.Resolved); err != nil {
+			writeError(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 200, true)
 	case "POST /api/ai/models":
 		var input aiConfig
 		if !decode(&input) {

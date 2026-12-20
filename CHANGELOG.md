@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Review the latest 25 encrypted AI investigations, ask follow-up questions, and compare health readings when marking a report resolved.
+- Opt into automatic investigations for high heap usage, Paper crashes, startup failures, repeated plugin errors and MariaDB availability or connection pressure. Automatic requests share the existing hourly limit.
+- Attach recent performance trends in Ask AI or read them through the new `performance_trend` MCP tool.
+- Ask AI from the server console, plugin details, Plugins, Plugin sources, Repositories, Install history, Network, Database and Notifications. Choose which details to attach and review the preview before sending.
+
 ## [0.2.0-beta.39] - 2026-12-20
 
 ### Added

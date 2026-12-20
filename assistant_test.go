@@ -45,7 +45,7 @@ func TestAIOptIn(t *testing.T) {
 		t.Fatal("Features must start disabled")
 	}
 	routes := app.routes("")
-	for _, path := range []string{"/", "/logs", "/errors", "/files", "/assistant", "/api/ai/settings", "/ai.js", "/mcp"} {
+	for _, path := range []string{"/", "/logs", "/errors", "/files", "/assistant", "/investigations", "/api/ai/settings", "/api/ai/investigations", "/ai.js", "/mcp"} {
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if strings.Contains(w.Body.String(), "Ask AI") || path != "/" && path != "/logs" && path != "/errors" && path != "/files" && w.Code != 404 {
@@ -59,7 +59,7 @@ func TestAIOptIn(t *testing.T) {
 	app = aiFixture(t)
 	app.oidc = &oidcAuth{config: oidcConfig{sessionCookie: "test"}, sessions: map[string]oidcSession{"viewer": {role: oidcViewer, renewedAt: time.Now()}}}
 	routes = app.routes("")
-	for _, path := range []string{"/", "/logs", "/errors", "/assistant", "/api/ai/settings", "/api/ai/report", "/ai.js"} {
+	for _, path := range []string{"/", "/logs", "/errors", "/assistant", "/investigations", "/api/ai/settings", "/api/ai/investigations", "/api/ai/report", "/ai.js"} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.AddCookie(&http.Cookie{Name: "test", Value: "viewer"})
 		w := httptest.NewRecorder()
@@ -71,20 +71,22 @@ func TestAIOptIn(t *testing.T) {
 }
 
 func TestAIPageChat(t *testing.T) {
-	routes := aiFixture(t).routes("")
-	for _, path := range []string{"/", "/updates", "/logs", "/errors", "/assistant", "/plugins"} {
+	app := aiFixture(t)
+	app.notifications.maria = &mariaMonitor{}
+	routes := app.routes("")
+	for _, path := range []string{"/", "/updates", "/logs", "/errors", "/assistant", "/investigations", "/plugins", "/sources", "/repositories", "/updates/history", "/console", "/notifications", "/network", "/database"} {
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		body := w.Body.String()
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s returned %d", path, w.Code)
 		}
-		panel := path != "/plugins"
-		dialog := panel && path != "/assistant"
+		dialog := path != "/assistant"
 		for marker, want := range map[string]bool{
-			`id="ai-chat"`: panel, `src="/ai.js"`: panel, `<legend>Attach to this question`: panel,
+			`id="ai-chat"`: true, `src="/ai.js"`: true, `<legend>Attach to this question`: true,
 			`id="page-ask"`: dialog, `id="ai-dialog"`: dialog,
-			`id="ai-context"`: path == "/logs" || path == "/errors",
+			`id="ai-context"`: dialog,
+			`id="detail-ask"`: path == "/" || path == "/updates" || path == "/plugins" || path == "/sources",
 		} {
 			if n := strings.Count(body, marker); n > 1 || (n == 1) != want {
 				t.Errorf("%s has %d instances of %s, expected present=%t", path, n, marker, want)
@@ -330,7 +332,7 @@ func TestAIInvestigation(t *testing.T) {
 	if err := a.save(t.Context(), c, false); err != nil {
 		t.Fatal(err)
 	}
-	a.investigate(t.Context(), a.cfg, now, app.healthEvidence(h))
+	a.investigate(t.Context(), a.cfg, now, performanceIncident, app.healthEvidence(h))
 	if calls.Load() != 0 {
 		t.Fatal("monitor disabled")
 	}
@@ -339,12 +341,12 @@ func TestAIInvestigation(t *testing.T) {
 	if err := a.save(t.Context(), c, false); err != nil {
 		t.Fatal(err)
 	}
-	a.investigate(t.Context(), a.cfg, now, app.healthEvidence(h))
+	a.investigate(t.Context(), a.cfg, now, performanceIncident, app.healthEvidence(h))
 	if err := app.loadAssistant(); err != nil {
 		t.Fatal(err)
 	}
 	a = app.assistant
-	a.investigate(t.Context(), a.cfg, now.Add(59*time.Minute), app.healthEvidence(h))
+	a.investigate(t.Context(), a.cfg, now.Add(59*time.Minute), performanceIncident, app.healthEvidence(h))
 	if calls.Load() != 1 || a.latest.Answer != "Investigate tick load" {
 		t.Fatal("report or cooldown did not survive reload")
 	}
@@ -389,7 +391,7 @@ func TestReadOnlyMCP(t *testing.T) {
 	}
 	defer session.Close()
 	list, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(list.Tools) != 2 {
+	if err != nil || len(list.Tools) != 3 {
 		t.Fatal("unexpected MCP tools", err)
 	}
 	for _, tool := range list.Tools {

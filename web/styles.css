@@ -781,6 +781,20 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-card .files-actions { margin: 10px 0 0; }
 .ai-card .files-actions:first-child { justify-content: space-between; margin-top: 0; }
 #assistant-view { max-width: 940px; }
+.incident-layout { display: grid; grid-template-columns: minmax(250px, 30%) minmax(0, 1fr); gap: 18px; align-items: start; }
+#incident-filter { min-width: 0; flex: 1; }
+#incident-list { display: grid; gap: 8px; margin-top: 14px; max-height: 65dvh; overflow: auto; }
+#incident-list button { text-align: left; display: grid; gap: 5px; white-space: normal; padding: 12px; }
+#incident-list button[aria-pressed=true] { border-color: var(--accent); background: var(--highlight-bg); }
+#incident-list small { color: var(--muted); }
+#incident-detail details { border-top: 1px solid var(--border); padding: 12px 0; }
+#incident-detail pre { max-height: 40dvh; overflow: auto; }
+#incident-metrics { margin: 16px 0; }
+#incident-metrics.unresolved tr > :last-child { display: none; }
+@media (max-width: 850px) {
+  .incident-layout { grid-template-columns: minmax(0, 1fr); }
+  #incident-list { max-height: 28dvh; }
+}
 #assistant-view .ai-card { margin-bottom: 16px; }
 #ai-settings { display: grid; gap: 12px; margin-top: 16px; }
 #ai-settings .directory { margin: 0; }
@@ -806,7 +820,10 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-attachments legend { font-size: 14px; font-weight: 600; padding: 0 5px; }
 .ai-attachments label:has(select) { display: grid; width: 100%; min-width: 0; gap: 4px; color: var(--muted); }
 .ai-attachments select { width: 100%; min-width: 0; font-size: 14px; }
-#logs-view .page-heading { flex-wrap: wrap; }
+#logs-view .page-heading, .page-heading:has(#page-ask) { flex-wrap: wrap; }
+#detail-ask { margin-left: auto; flex-shrink: 0; }
+#details .dialog-heading:has(#detail-ask) { gap: 10px; }
+#details .dialog-heading > div { min-width: 0; overflow-wrap: anywhere; }
 #ai-image { margin-top: 12px; }
 #ai-image-canvas { display: block; max-width: 100%; max-height: 32dvh; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; }
 #ai-image .directory { margin: 0; }

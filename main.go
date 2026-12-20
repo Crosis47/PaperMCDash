@@ -177,7 +177,7 @@ func run() error {
 	}
 	app.worker.Go(func() { app.notifications.run(ctx) })
 	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
-	if app.assistant != nil && app.console != nil {
+	if app.assistant != nil {
 		app.worker.Go(func() { app.assistant.monitor(ctx) })
 	}
 	app.worker.Go(func() { app.monitorUpdates(ctx) })

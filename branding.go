@@ -187,8 +187,9 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		"GET /sources":         "sources",
 		"GET /console":         "console",
 		"GET /assistant":       "assistant",
+		"GET /investigations":  "investigations",
 	} {
-		if name == "assistant" && !ai {
+		if (name == "assistant" || name == "investigations") && !ai {
 			continue
 		}
 		pageData := data

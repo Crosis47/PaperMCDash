@@ -139,8 +139,8 @@
   {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
   <script src="/live.js" defer></script>
   <script src="/app.js" defer></script>
-  {{$pageChat := and .AI (not .ReadOnly) (eq .Page "dashboard" "logs" "errors")}}
-  {{if and .AI (not .ReadOnly) (eq .Page "assistant" "files" "dashboard" "logs" "errors")}}
+  {{$pageChat := and .AI (not .ReadOnly) (ne .Page "assistant") (ne .Page "files")}}
+  {{if and .AI (not .ReadOnly)}}
   <script src="/ai-markdown.js" defer></script>
   <script src="/ai.js" defer></script>
   {{end}}
@@ -171,6 +171,7 @@
       <a class="nav-link" id="nav-logs" href="/logs"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "logs"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20H5zM9 7h6M9 12h6M9 17h4"/></svg>Logs</a>
       <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 11h20"/></svg>Files</a>
       {{if and .AI (not .ReadOnly)}}<a class="nav-link" id="nav-assistant" href="/assistant"{{if eq .Page "assistant"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5"/></svg>Ask AI</a>{{end}}
+      {{if and .AI (not .ReadOnly)}}<a class="nav-link" id="nav-investigations" href="/investigations"{{if eq .Page "investigations"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M5 10h3l2-4 2 8 1-4h3"/></svg>Investigations</a>{{end}}
       <a class="nav-link" id="nav-notifications" href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0"/></svg>Notifications</a>
     </nav>
     <div class="sidebar-footer">
@@ -209,7 +210,9 @@
         <h1>Plugins</h1>
         <p id="directory" class="directory"></p>
       </div>
-      <button id="scan" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Scan plugins</button>
+      <div class="update-actions">{{if and $pageChat (eq .Page "plugins")}}{{template "askButton"}}{{end}}
+        <button id="scan" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Scan plugins</button>
+      </div>
     </div>
     <div class="overview" aria-label="Inventory summary">
       <div><span>JARs found</span><strong id="count-all">—</strong></div>
@@ -248,7 +251,7 @@
   </main>
   {{if eq .Page "network"}}
   <main id="network-view" class="layout">
-    <div class="page-heading"><div><h1>Network</h1><p id="net-status" class="directory">Connecting to Paper…</p></div>{{template "chart-range" .}}</div>
+    <div class="page-heading"><div><h1>Network</h1><p id="net-status" class="directory">Connecting to Paper…</p></div><div class="update-actions">{{if and $pageChat (eq .Page "network")}}{{template "askButton"}}{{end}}{{template "chart-range" .}}</div></div>
     <section class="inventory">
       {{template "bandwidth" .}}
       <p class="net-note" id="net-host">All applications on the Paper host or container, excluding loopback. Virtual interfaces can count traffic twice.</p>
@@ -291,6 +294,7 @@
   <main id="database-view" class="layout">
     <div class="page-heading">
       <div><h1>Database</h1><p class="directory" id="db-caption">Loading MariaDB history…</p></div>
+      {{if and $pageChat (eq .Page "database")}}{{template "askButton"}}{{end}}
       <select id="db-range" aria-label="History range">
         <option value="15">Last 15 minutes</option><option value="60" selected>Last hour</option>
         <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
@@ -429,7 +433,7 @@
         <h1>Install history</h1>
         <p class="directory">Manage pending updates and review verified installs and rollbacks.</p>
       </div>
-      <a class="page-link" href="/">Back to dashboard</a>
+      <div class="update-actions">{{if and $pageChat (eq .Page "history")}}{{template "askButton"}}{{end}}<a class="page-link" href="/">Back to dashboard</a></div>
     </div>
     <p id="history-feedback" class="notice" role="status" hidden></p>
     {{if eq .Page "history"}}
@@ -466,7 +470,9 @@
         <h1>Plugin sources</h1>
         <p id="sources-status" class="directory" role="status">Loading source checks…</p>
       </div>
-      <button id="scan-sources" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check sources</button>
+      <div class="update-actions">{{if and $pageChat (eq .Page "sources")}}{{template "askButton"}}{{end}}
+        <button id="scan-sources" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check sources</button>
+      </div>
     </div>
     <p id="sources-scan-error" class="notice error" role="alert" hidden></p>
     <p id="sources-error" class="notice" role="status" hidden></p>
@@ -495,6 +501,33 @@
       <p id="source-empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
+  {{if and $pageChat (eq .Page "investigations")}}
+  <main id="investigations-view" class="layout">
+    <div class="page-heading">
+      <div><h1>Investigations</h1><p class="directory" id="incident-summary" role="status">Loading investigations…</p></div>
+      <div class="update-actions"><a class="page-link" href="/assistant#ai-provider">Monitoring settings</a>{{template "askButton"}}</div>
+    </div>
+    <div class="incident-layout">
+      <section class="inventory ai-card" aria-label="Investigation history">
+        <label>Show<select id="incident-filter"><option value="all">All investigations</option><option value="open">Open</option><option value="resolved">Resolved</option><option value="failed">Failed requests</option></select></label>
+        <div id="incident-list"></div>
+      </section>
+      <p class="directory" id="incident-empty" hidden></p>
+      <article class="inventory ai-card" id="incident-detail" hidden>
+        <h2 id="incident-title"></h2>
+        <p class="directory" id="incident-time"></p>
+        <div id="incident-metrics" class="ai-table" hidden>
+          <table aria-label="Health snapshots"><thead><tr><th>Metric</th><th>At detection</th><th>At resolution</th></tr></thead><tbody id="incident-values"></tbody></table>
+        </div>
+        <div id="incident-findings"></div>
+        <details><summary>Evidence at detection</summary><pre id="incident-evidence"></pre></details>
+        <details id="incident-comparison" hidden><summary>Health when marked resolved</summary><pre id="incident-followup"></pre></details>
+        <div class="files-actions"><button type="button" id="incident-resolve">Mark resolved</button></div>
+        <p class="directory">Marking an investigation resolved saves a local health snapshot. Reopening removes that snapshot. To follow up, choose Ask AI and attach this investigation.</p>
+      </article>
+    </div>
+  </main>
+  {{end}}
   {{if and .AI (not .ReadOnly) (eq .Page "assistant")}}
   <main id="assistant-view" class="layout">
     <div class="page-heading">
@@ -518,14 +551,20 @@
         <p class="directory" id="ai-model-status" role="status"></p>
         <p class="directory">Shared by dashboard admins. Changing the provider, endpoint or format clears the saved key. Private endpoints must match PPU_AI_TRUSTED_ENDPOINT.</p>
         <label><input id="ai-editor" type="checkbox"> Offer Ask AI in the file editor</label>
-        <label><input id="ai-monitor" type="checkbox"> Automatically investigate performance incidents</label>
-        <p class="directory" id="ai-budget">After three checks below 18 TPS or at least 50 MSPT, send aggregate health and scan counts. At most one request per hour. Provider fees may apply. Only the latest report is kept.</p>
+        <strong>Automatic investigations</strong>
+        <label><input id="ai-monitor" type="checkbox"> Performance · three checks below 18 TPS or at least 50 MSPT</label>
+        <label><input id="ai-memory" type="checkbox"> Memory · three checks at or above 90% heap usage</label>
+        <label><input id="ai-log-incidents" type="checkbox"> Paper log · crashes, startup failures, watchdog timeouts or three errors from one plugin in a minute</label>
+        <label><input id="ai-database" type="checkbox"> MariaDB · three checks unavailable or at least 90% of connections in use</label>
+        <p class="directory" id="ai-availability"></p>
+        <p class="directory">Selected triggers send the incident type, aggregate health, recent performance and scan counts. Database incidents add numeric database metrics. No raw logs or names are sent. All triggers share one request per hour, including failures. Provider fees may apply. <a href="/investigations">View the last 25 investigations</a>.</p>
         <div class="files-actions"><button class="primary" type="submit">Save settings</button><button id="ai-forget" type="button">Remove provider</button></div>
       </form>
     </details>
     <p id="ai-settings-status" class="directory" role="status"></p>
     <details class="inventory ai-card" id="ai-report" hidden>
       <summary id="ai-report-title"></summary><div id="ai-findings"></div>
+      <a class="page-link" href="/investigations">Review investigation history</a>
       <details><summary>Evidence sent</summary><pre id="ai-evidence"></pre></details>
     </details>
     {{template "chat" .}}
@@ -535,7 +574,7 @@
   <main id="notifications-view" class="layout">
     <div class="page-heading"><div><h1>Notifications</h1>
       <p class="directory">{{if .OIDC}}These settings belong to your account.{{else}}These settings are shared by everyone using this admin login.{{end}} Select events for each destination. Clear all events to pause delivery.</p>
-    </div></div>
+    </div>{{if $pageChat}}{{template "askButton"}}{{end}}</div>
     <p class="notice" id="notify-loading" role="status">Loading your settings…</p>
     <p class="notice" id="notify-crash-warning" hidden>Log alerts are inactive because the dashboard can’t read latest.log. Check the log mount and PPU_CONSOLE_LOG. Companion disconnect alerts still work independently.</p>
     <div id="notify-grid" hidden>
@@ -594,7 +633,7 @@
   </main>
   {{end}}
   <main id="repositories-view" class="layout"{{if ne .Page "repositories"}} hidden{{end}}>
-    <div class="page-heading"><h1>Repositories</h1><a class="page-link" href="/sources">Manage plugin sources</a></div>
+    <div class="page-heading"><h1>Repositories</h1>{{if and $pageChat (eq .Page "repositories")}}{{template "askButton"}}{{end}}<a class="page-link" href="/sources">Manage plugin sources</a></div>
     <p id="credential-loading" class="notice" role="status" hidden></p>
     <section class="inventory" aria-label="Repository access">
       <div class="inventory-toolbar">
@@ -721,7 +760,9 @@
   <main id="console-view" class="layout"{{if ne .Page "console"}} hidden{{end}}>
     <div class="page-heading">
       <h1 id="console-heading" tabindex="-1">Server console</h1>
-      <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
+      <div class="update-actions">{{if and $pageChat (eq .Page "console")}}{{template "askButton"}}{{end}}
+        <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
+      </div>
     </div>
     <section class="console-panel" id="server-banner" aria-label="Paper server controls" hidden>
       <div class="console-toolbar">
@@ -958,6 +999,7 @@
   <dialog id="details" aria-labelledby="detail-name">
     <div class="dialog-heading">
       <div><h2 id="detail-name"></h2><p id="detail-file" class="directory"></p></div>
+      {{if and $pageChat (eq .Page "plugins" "sources" "dashboard")}}<button id="detail-ask" type="button" aria-haspopup="dialog" aria-controls="ai-dialog">Ask AI</button>{{end}}
       <form method="dialog"><button aria-label="Close plugin details" class="close" type="submit" autofocus>×</button></form>
     </div>
     <div id="detail-body"></div>
@@ -1035,12 +1077,29 @@
       {{if eq .Page "files"}}
       <label>Editor text<select id="ai-range"><option value="none">No file text</option><option value="selection">Selected text</option><option value="draft">Entire draft, including unsaved edits</option></select></label>
       {{else}}
-      {{if eq .Page "logs"}}
+      {{if eq .Page "investigations"}}
+      <label>Selected investigation<select id="ai-context"><option value="">No investigation</option><option value="incident">Findings and evidence</option><option value="evidence">Evidence only</option></select></label>
+      {{else if eq .Page "logs"}}
       <label>Log excerpt<select id="ai-context"><option value="">No log text</option><option value="selection">Selected log text</option><option value="lines">Last 50 lines on this filtered page</option></select></label>
       {{else if eq .Page "errors"}}
       <label>Diagnostic details<select id="ai-context"><option value="">No error details</option><option value="groups">Filtered error and warning summaries</option><option value="examples">Expanded examples only</option><option value="crash">Start of selected crash report</option></select></label>
+      {{else if eq .Page "console"}}
+      <label>Paper server log<select id="ai-context"><option value="">No server log</option><option value="selection">Selected server log text</option><option value="console">Last 50 displayed log lines</option></select></label>
+      {{else if eq .Page "plugins" "sources" "dashboard"}}
+      <label>Plugin details<select id="ai-context"><option value="">No plugin details</option><option value="plugin" disabled>Open plugin only</option>{{if ne .Page "dashboard"}}<option value="filtered">Filtered plugins and source checks</option>{{end}}</select></label>
+      {{else if eq .Page "history"}}
+      <label>Install history<select id="ai-context"><option value="">No history</option><option value="pending">Pending update summaries</option><option value="history">Filtered install and rollback summaries</option></select></label>
+      {{else if eq .Page "network"}}
+      <label>Network<select id="ai-context"><option value="">No traffic data</option><option value="network">Host and filtered traffic rates without names</option></select></label>
+      {{else if eq .Page "database"}}
+      <label>Database<select id="ai-context"><option value="">No database data</option><option value="database">MariaDB health and current metrics</option></select></label>
+      {{else if eq .Page "repositories"}}
+      <label>Repositories<select id="ai-context"><option value="">No repository data</option><option value="repositories">Filtered provider status and plugin counts</option></select></label>
+      {{else if eq .Page "notifications"}}
+      <label>Notifications<select id="ai-context"><option value="">No notification settings</option><option value="notifications">Channel status and selected events only</option></select></label>
       {{end}}
       <label><input type="checkbox" id="ai-health"> Server health snapshot</label>
+      <label><input type="checkbox" id="ai-trend"> Recent performance (up to 2 min)</label>
       <label><input type="checkbox" id="ai-plugins"> Installed plugins and updates</label>
       {{end}}
     </fieldset>
@@ -1051,7 +1110,7 @@
   </form>
   <div id="ai-preview" hidden>
     <strong id="ai-review-title"></strong>
-    <p class="directory">Review the text below for secrets{{if eq .Page "logs" "errors"}}, player names, IP addresses and commands{{end}}. Automatic redaction can miss sensitive values.</p>
+    <p class="directory">Review the text below for secrets{{if eq .Page "logs" "errors" "console"}}, player names, IP addresses and commands{{end}}. Automatic redaction can miss sensitive values.</p>
     <pre id="ai-outgoing" tabindex="0"></pre>
     <div class="files-actions"><button id="ai-send" class="primary" type="button">Send to provider</button><button id="ai-back" type="button">Back</button></div>
   </div>
