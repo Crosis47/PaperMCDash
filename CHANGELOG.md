@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.38] - 2026-12-20
+
 ### Added
 
 - Ask AI conversations and investigation reports now render Markdown tables, headings, lists, links and code blocks.
@@ -397,7 +399,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.37...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.38...HEAD
+[0.2.0-beta.38]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.37...v0.2.0-beta.38
 [0.2.0-beta.37]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.36...v0.2.0-beta.37
 [0.2.0-beta.36]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.35...v0.2.0-beta.36
 [0.2.0-beta.35]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.34...v0.2.0-beta.35
