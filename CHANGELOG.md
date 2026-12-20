@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.36] - 2026-12-20
+
 ### Added
 
 - Review Paper builds and change notes from the Dashboard. Enable **Paper updates available** in Notifications for alerts about newer stable builds for your Minecraft version.
@@ -381,7 +383,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.35...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.36...HEAD
+[0.2.0-beta.36]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.35...v0.2.0-beta.36
 [0.2.0-beta.35]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.34...v0.2.0-beta.35
 [0.2.0-beta.34]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.33...v0.2.0-beta.34
 [0.2.0-beta.33]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.32...v0.2.0-beta.33
