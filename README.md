@@ -14,7 +14,7 @@ With Go 1.26 installed, run this from the repository. Use your actual Minecraft 
 go run . -plugins "/path/to/paper/plugins" -minecraft 1.21.11
 ```
 
-Open `http://127.0.0.1:8080`. The app scans at startup and every 30 minutes. **Scan plugins** refreshes the inventory on demand. Provider results are cached for 15 minutes. Use `-offline` to keep the scan local when you only want JAR metadata and saved choices.
+Open `http://127.0.0.1:8080`. The app scans at startup and every 30 minutes. It also checks for changes to top-level plugin JARs every second and rescans once the changes settle. Use `-interval 0` to disable both kinds of automatic rescans. **Scan plugins** refreshes the inventory on demand. Provider results are cached for 15 minutes. Use `-offline` to keep the scan local when you only want JAR metadata and saved choices.
 
 Choose **Light**, **Dark**, or **Auto** and a color scheme in the sidebar. Auto follows your device's appearance. The dashboard remembers your choices in your browser. **Deployment default** uses the configured deployment accent when one is set.
 
@@ -273,6 +273,8 @@ With both ID lists empty, linked users inherit their dashboard role. If either l
 
 Command replies are private. Server changes and global update actions require a single-use confirmation from the same admin within one minute. The dashboard logs the Discord ID and confirmed action. Staging downloads only eligible, directly downloadable releases and runs the dashboard's JAR checks. A verified compatible release queues automatically. Manual artifacts and release review stay in the dashboard. Skipping applies to everyone. Acknowledging an alert records your acknowledgement and leaves monitoring on. Snoozing pauses your DMs for 15 minutes.
 
+The bot deletes the original alert DM after **Acknowledge**, **Snooze 15m** or **Remind tomorrow** succeeds. **Stage update** and **Skip version** clear the alert only after you confirm and the action succeeds. Opening a profile, log, crash report or release notes leaves the alert available. Cancelled, expired and failed actions also leave it in place. If Discord rejects deletion, the bot tries to replace the alert and its buttons with a short handled notice.
+
 **Server controls** use the configured tmux bridge first or RCON when no bridge is configured. Install the matching `paper-terminal` binary for the new bridge commands. As with the dashboard controls, tmux submissions clear the shared command line. Check the console for completion. Update the companion for 30-second profiling and first-time join alerts. Set `PPU_CONSOLE_LOG` for log searches. Optionally mount Paper’s crash-reports directory read-only and set `PPU_CRASH_REPORT_DIR` for the crash DM’s latest report excerpt. See `compose.example.yaml`.
 
 **Bot presence** follows Paper automatically when the Gateway is enabled. Discord users who can see the bot can also see its activity, which rotates every 30 seconds between player counts, TPS and MSPT, and the number of unskipped updates. This works independently of the status channel.
@@ -431,7 +433,15 @@ The interval accepts positive seconds or `HH:MM`. The optional reason accepts a 
 
 ### Dashboard layout
 
-Expand or collapse **Server health**, **Tick performance**, **Network bandwidth**, **Plan history** and **Plugin updates**. On screens up to 760 pixels wide, detailed panels start collapsed and the server health overview stays visible. Choices are saved in the current browser. Choosing a release category opens the update list. Use **Database** for MariaDB metrics and **Install history** for pending updates, verification and rollback.
+The dashboard adjusts as you resize the window. It keeps the server health overview and plugin update filters in view when space allows, then opens **Tick performance**, **Network bandwidth** and **Plan history** in that order. On very short screens, **Server health** can collapse to its heading.
+
+Open or close a panel to save that choice in this browser. Other panels still adjust automatically. Choose **Fit to window** to clear saved panel choices and restore automatic sizing. Selecting a release category opens **Plugin updates**. Use **Database** for MariaDB metrics and **Install history** for pending updates, verification and rollback.
+
+#### Chart controls
+
+Choose a time range to keep a rolling window in view. Drag horizontally across a chart in either direction to zoom into a fixed interval. Related graphs on the page share the selection. Click **↺ Live** or double-click a graph to return to the previous rolling window. New readings continue to arrive while you inspect an interval.
+
+Dashboard health and Network charts offer ranges from 15 seconds to 10 minutes. Tick duration has a separate range from 2 seconds to 1 minute. Longer ranges fill as the tab collects readings. Empty space indicates missing history. Database charts use the available saved history and support the same drag and reset controls.
 
 ### Paper companion
 
@@ -453,13 +463,13 @@ The dashboard shows the list to admins and direct localhost users on installatio
 
 #### Network bandwidth
 
-**Server health → Network bandwidth** shows incoming and outgoing traffic in bits per second over the last two minutes. The companion samples network counters about once per second on the Paper host or container. The solid blue and dashed orange lines share a scale set by the highest rate in either direction.
+**Server health → Network bandwidth** shows incoming and outgoing traffic in bits per second over the selected range, initially two minutes. The companion samples network counters about once per second on the Paper host or container. The solid blue and dashed orange lines share a scale set by the highest rate in either direction.
 
 The totals include other applications using the same interfaces. Loopback is excluded. Virtual adapters and bridges can count traffic more than once. The graph appears after two usable counter readings and stays hidden on older companions or systems without supported counters. Counter resets and interface changes leave gaps. Interface names stay local.
 
 Open **Network** for the host graph and a breakdown of traffic. Only users with player roster access can view the following details. Use the matching companion and restart Paper after updating it.
 
-- **Player traffic** graphs incoming and outgoing game traffic combined by packet category. Select an online player or all players and choose 30 seconds, 2 minutes or 10 minutes. History builds in the open tab. The table shows current rates and shares. Categories are inferred from packet classes. Traffic that cannot be classified appears under Other packets.
+- **Player traffic** graphs incoming and outgoing game traffic combined by packet category. Select an online player or all players. The graph follows the host bandwidth time range. History builds in the open tab. The table shows current rates and shares. Categories are inferred from packet classes. Traffic that cannot be classified appears under Other packets.
 - **Online players** ranks active sessions by rate, bytes transferred or name. Received and sent are from Paper’s perspective. Monitoring starts at join or companion enable and ends on disconnect or plugin restart. The counters measure play frames after compression when enabled, before length prefixes and transport overhead. Login, proxy overhead and Bedrock translation are outside this measurement. Local Floodgate or Geyser detection can identify Bedrock sessions. Java protocol also includes undetected proxy connections.
 - **Plugin channels** groups custom payloads by registered channel owner or a known namespace such as VoxyServerSide’s `lss:`. Select a player above to narrow the table. Counts are already included in player traffic. A channel label is a hint, since other plugins or clients can send on the same channel. The companion tracks up to 24 named channels per connection and groups additional names together.
 - **Plugin sockets** is optional. Set `plugin-sockets: true` in `plugins/PaperMCDash/config.yml` and run `dashreload` to enable JVM Flight Recorder socket events. The table counts bytes since monitoring started, including loopback. It recognizes BlueMap’s built-in web server and attempts to match plugin packages, HTTP clients and MySQL or MariaDB drivers on the call stack. Asynchronous work may lose the originating plugin. External web servers, CDN traffic and other processes are outside the JVM. These counters can overlap player and host traffic. Do not add the three totals.
@@ -486,7 +496,7 @@ A high share can indicate expensive work or time spent waiting inside a plugin c
 
 #### Health readings
 
-The Dashboard shows a scrolling ten-second chart of individual ticks, short-term TPS (about half a second), TPS for 5 seconds and 1, 5 and 15 minutes, and average, minimum and maximum MSPT over 5, 10 and 60 seconds. Hover over a row for its tick count. Windows use available readings during warm-up. The CPU readings cover the system and Java process. Heap shows used, committed and maximum memory. The health rating and alerts continue to use Paper’s one-minute TPS and average tick time.
+The Dashboard charts individual ticks over the last ten seconds by default. It also shows short-term TPS (about half a second), TPS for 5 seconds and 1, 5 and 15 minutes, and average, minimum and maximum MSPT over 5, 10 and 60 seconds. Hover over a row for its tick count. Windows use available readings during warm-up. The CPU readings cover the system and Java process. Heap shows used, committed and maximum memory. The health rating and alerts continue to use Paper’s one-minute TPS and average tick time.
 
 For Bedrock players connected through local Geyser, **View players** shows the Bedrock client’s round trip to Geyser. The companion reads Geyser’s session ping directly. Geyser ping forwarding can stay disabled. If Geyser has no positive reading, or Floodgate identifies a Bedrock player without an accessible Geyser session, the roster shows **Unavailable** and excludes that reading from averages and latency alerts. Connections that neither API identifies use Paper’s ping.
 
@@ -501,7 +511,9 @@ The companion defaults to `exclude-lan-ping: true`. It excludes loopback, privat
 
 The tick-end listener records a timestamp and duration in a fixed buffer. Bukkit player and server reads stay on Paper’s thread. A worker calculates the rolling values, encodes data and handles network and disk I/O. When a browser watches the live dashboard, the companion batches tick readings about every 250 ms and refreshes player ping every 10 ticks. With no live viewers the feed drops to about one update per second.
 
-The tick duration graph plays ten seconds of readings about one second behind the live feed. This lets individual ticks scroll into view between updates. Bars use fixed 50 ms slots. During catch-up the tallest reading in a slot stays visible, while the number above shows the latest completed tick in playback. The chart pauses when the buffer runs out. Missing ticks and long stalls can still leave gaps. With reduced motion enabled or when polling over HTTP, the graph shows a static snapshot through the latest reading.
+Health and network graphs scroll between reports. They buffer about half a second for direct WebSocket readings, 1.4 seconds for file readings over WebSocket and 2.2 seconds during HTTP fallback. The summary metrics show the latest report. Playback stops at the last available reading. With reduced motion enabled, charts update as snapshots.
+
+Tick duration bars use fixed 50 ms slots. During catch-up the tallest reading in a slot stays visible, while the number above shows the latest completed tick in playback. Missing ticks and long stalls can still leave gaps.
 
 **Tick consistency** uses the companion’s rolling 60-second sample, including ticks outside the graph. Hover or focus any reading for its definition and thresholds. The 95th and 99th percentiles show the time within which at least 95% and 99% of observed ticks finished. Exactly 50 ms counts as within budget. The longest streak counts consecutive ticks over budget. The denominator reflects ticks actually observed, including during startup. Older companions omit this panel until upgraded.
 
@@ -515,7 +527,9 @@ The companion connects to `ws://127.0.0.1:8080/api/health/push` by default. If t
 
 Set `live-url: ''` to use files only. The companion refreshes `plugins/PaperMCDash/health.json` about every five seconds while connected and about every second otherwise. The dashboard automatically falls back to this file and treats samples older than 15 seconds as stale. Keep the existing read-only plugins mount. For monitoring while empty, set `pause-when-empty-seconds=-1` in `server.properties` and restart Paper if necessary.
 
-The dashboard receives live readings over a read-only WebSocket at `/api/health/live`. Reverse proxies should forward WebSocket upgrades and preserve the external Host header. The browser reconnects automatically and uses `GET /api/health` while the stream is unavailable. The same dashboard permissions apply to both endpoints.
+Each page opens a read-only WebSocket at `/api/live` for the data it needs. Files uses `/api/files/live` for the current folder. Health readings, MariaDB samples, log lines, error groups and folder changes stream directly. For changes such as plugin scans and install history, the browser fetches the affected data over HTTP when notified. An open editor keeps your unsaved text. The sidebar shows connection status. If the connection drops, the browser checks for updates over HTTP and reconnects automatically.
+
+Reverse proxies should forward WebSocket upgrades and preserve the external Host header. The older `/api/health/live` endpoint remains available. The companion feed and interactive terminal use separate connections.
 
 #### Restart when empty
 
@@ -528,7 +542,7 @@ The companion checks the online player list again immediately before requesting 
 
 ### Errors and crash reports
 
-**Errors** scans the selected Paper log on demand. Pick the current log or a dated rotation, including `.log.gz` archives. Use **Refresh** to rescan. Filter by severity, plugin, message or exception, sort by any column and expand a group to inspect its latest example. The first and last times are from the selected log. **Open log** opens the same file in **Logs**.
+**Errors** updates groups as lines arrive in the current Paper log. The crash report list updates when reports appear or disappear. Pick a dated rotation, including a `.log.gz` archive, to scan it on demand. Use **Refresh** to rescan an archive. Filter by severity, plugin, message or exception, sort by any column and expand a group to inspect its latest example. The first and last times are from the selected log. **Open log** opens the same file in **Logs**.
 
 Groups use the severity, source hint, message and exception, ignoring timestamps, UUIDs and changing task numbers. Source labels come from log text and may identify a logger rather than the responsible plugin. The scan reads the latest 16 MiB of a plain log or the first 16 MiB of a decompressed archive. It keeps up to 500 groups, skips lines over 64 KiB and marks partial scans. Examples are limited to 8 KiB.
 
@@ -536,7 +550,7 @@ The same page lists Paper server reports named like `crash-2026-12-20_11.11.11-s
 
 ### Log viewer and RCON
 
-Open **Logs** to follow the configured live log under `latest.log` or browse dated Paper rotations, including compressed archives. Search scans the entire selected file and pauses live following. Toggle severity buttons to hide levels, or enter comma-separated text in the exclusion field to hide matching lines. Filters ignore case. **Previous** and **Next** page through results. Use **Refresh logs** after a rotation.
+Open **Logs** to follow the configured live log under `latest.log` or browse dated Paper rotations, including compressed archives. Search scans the entire selected file and pauses live following. Toggle severity buttons to hide levels, or enter comma-separated text in the exclusion field to hide matching lines. Filters ignore case. **Previous** and **Next** page through results. The list updates automatically after a rotation. Use **Refresh logs** to reload it manually.
 
 Choose **+ Add filter** to compare a message, full line, plugin tag or level. **Message** skips the Paper timestamp, thread, level and leading bracketed plugin tag. **Full line** keeps them. Choose **Match all** to require every rule or **Match any** to accept one or more. Quick search, exclusions and the severity buttons still apply to both modes.
 
@@ -546,7 +560,7 @@ Choose **+ Add filter** to compare a message, full line, plugin tag or level. **
 
 For example, use **Match all** with **Plugin tag → Equal → VoidGen** and **Message → Not like → loaded** to show tagged VoidGen lines without “loaded”. With **Follow latest** enabled, rules apply to the live tail. Turn it off to filter the entire current log.
 
-Open **Console** to view recent Paper log output and, when RCON is configured, send commands. The updater reads the last 64 KiB of the configured log and refreshes every two seconds while the console is open. It opens the file again on each refresh so it can follow Paper's new `latest.log` after a restart.
+Open **Console** to view recent Paper log output and, when RCON is configured, send commands. The console starts with the last 64 KiB of the configured log. The dashboard checks for new lines every 350 ms while connected and streams them to the browser. It follows Paper's new `latest.log` after a restart.
 
 ```sh
 go run . -plugins "/path/to/paper/plugins" -console-log "/path/to/paper/logs/latest.log"
@@ -722,7 +736,7 @@ When a rate-limited response includes a retry time, the Sources page and source 
 | Guizhan Resources | Finds Paper-family plugins, checks Minecraft compatibility and published SHA-256 or SHA-512 hashes, and links to hosted JARs. |
 | LuckPerms | Reads the official version and links to the matching Bukkit download. |
 | Blob Builds | Accepts a project channel URL such as `https://blob.build/project/Slimefun4/Dev`, previews its latest build, and checks its published SHA-256. |
-| Jenkins | Confirm a public job, build or artifact URL to follow the latest successful build, including jobs inside folders. When several variants match, a unique installed filename takes priority. For one matching JAR or a single candidate, the dashboard compares SHA-256 for installed files up to 32 MiB and caches the digest for 24 hours per artifact. An exact match shows the installed build number alongside the plugin version. Direct staging is limited to matching artifacts on CodeMC, Athion, Ender Zone and ci.lucko.me. |
+| Jenkins | Follow the latest successful build of a public job, including jobs inside folders. Select a specific JAR for direct staging. Automatic matching prefers a unique installed filename and supports direct staging on CodeMC, Athion, Ender Zone and ci.lucko.me. The dashboard compares SHA-256 for installed files up to 32 MiB, caches the digest for 24 hours per artifact and shows the verified build number beside the installed version. |
 | Direct JAR | Reads the plugin descriptor and compares SHA-256 for a public download up to 128 MiB. The plugin name and main class must match. A changed file with the same version goes to review. The temporary JAR is removed after inspection and the result is cached for 15 minutes. |
 | Maven | Accepts a confirmed artifact directory URL on Maven Central or the EssentialsX releases repository. Shows the published release version. |
 | BuiltByBit, MineBBS, HiMCBBS, MCModels, and ModRepo | Keeps a link to the listing or download page in Details. |
@@ -731,7 +745,11 @@ If Spiget lacks a release version, the updater tries SpigotMC's public version e
 
 In **Plugins → Track a source**, paste a project, Jenkins job or `.jar` link. Recognized projects use their provider's release feed. Choose **Direct JAR download** to check the exact URL instead, including CI download endpoints without a file extension. Use a moving link such as `latest` to follow future releases. A pinned download can only track changes at that address. Other publisher pages remain links only.
 
-Custom checks use public HTTPS on port 443 without repository credentials. Use links without secrets because dashboard users can see saved URLs. For custom hosts, review the release and upload the JAR manually to stage it.
+For **Jenkins**, open **Plugins → Details → Track a source** and paste the job URL. Click **Load JARs** or pick from the last scan. For ProtocolLib on Paper, choose `build/libs/ProtocolLib.jar` and click **Save source**. You can also paste a Jenkins artifact URL to preselect its path, or enter a case-sensitive filename or relative path. A filename must match exactly one JAR. If the selection is missing or ambiguous, the dashboard flags it for review and never substitutes another variant. Choose **Automatic matching** to clear the selection.
+
+When a different build is available, use **Download and queue for restart** in plugin details or the dashboard’s **Needs review** list. The dashboard fetches the selected JAR from the numbered build, checks the plugin identity and asks for confirmation before queuing. The running JAR stays in place until restart.
+
+Custom checks and selected Jenkins downloads use public HTTPS on port 443 without repository credentials. Use links without secrets because dashboard users can see saved URLs. Other custom hosts require a manual upload for staging.
 
 The scanner reads top-level JARs, including those with duplicate declared plugin names. It skips subdirectories such as `update` and `.paper-remapped`. Online discovery sends JAR hashes to Modrinth, searches plugin names in public catalogs including Voxel and Guizhan Resources, and uses declared authors to look up Codeberg repositories. The updater compares published GeyserMC, Guizhan Resources, and Blob Builds checksums locally. Use `-offline` to disable provider requests.
 

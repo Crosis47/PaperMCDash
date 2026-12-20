@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +16,7 @@ import (
 )
 
 type errorGroup struct {
+	ID      string `json:"id"`
 	Level   string `json:"level"`
 	Source  string `json:"source"`
 	Message string `json:"message"`
@@ -48,50 +51,104 @@ func aggregateLog(ctx context.Context, file *os.File, size int64, compressed boo
 		result.Partial = true
 		input = io.NewSectionReader(file, size-limit-1, limit+1)
 	}
-	reader := bufio.NewReaderSize(io.LimitReader(input, limit+1), 64<<10)
-	seen := make(map[string]*errorGroup)
-	var current *errorGroup
-	var cause string
-	flush := func() {
-		if current == nil {
-			return
-		}
-		key := current.Level + "\n" + current.Source + "\n" + variableID.ReplaceAllString(current.Message+"\n"+cause, "<id>")
-		if prior := seen[key]; prior != nil {
-			prior.Count++
-			prior.Last, prior.Example, prior.Message = current.Last, current.Example, current.Message
-		} else if len(seen) < 500 {
-			seen[key] = current
-			result.Groups = append(result.Groups, current)
+	index := newErrorIndex()
+	index.skip, index.partial = result.Partial, result.Partial
+	if err := index.read(ctx, io.LimitReader(input, limit+1), compressed); err != nil {
+		return result, err
+	}
+	return index.snapshot(), nil
+}
+
+// Keep the last event open between appends. Java can write the exception
+// and the cause in separate writes after the timestamped log header.
+type errorIndex struct {
+	seen          map[string]errorGroup
+	current       *errorGroup
+	cause         string
+	partial, skip bool
+}
+
+func newErrorIndex() *errorIndex { return &errorIndex{seen: map[string]errorGroup{}} }
+
+func (index *errorIndex) pending() (string, errorGroup) {
+	g := *index.current
+	key := g.Level + "\n" + g.Source + "\n" + variableID.ReplaceAllString(g.Message+"\n"+index.cause, "<id>")
+	g.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	if prior, ok := index.seen[key]; ok {
+		g.Count += prior.Count
+		g.First = prior.First
+	}
+	return key, g
+}
+
+func (index *errorIndex) commit() {
+	if index.current == nil {
+		return
+	}
+	key, g := index.pending()
+	if _, ok := index.seen[key]; ok || len(index.seen) < 500 {
+		index.seen[key] = g
+	} else {
+		index.partial = true
+	}
+	index.current, index.cause = nil, ""
+}
+
+func (index *errorIndex) snapshot() errorSummary {
+	result := errorSummary{Groups: []*errorGroup{}, Partial: index.partial}
+	var pending string
+	if index.current != nil {
+		key, g := index.pending()
+		if _, ok := index.seen[key]; ok || len(index.seen) < 500 {
+			pending = key
+			result.Groups = append(result.Groups, &g)
 		} else {
 			result.Partial = true
 		}
-		current, cause = nil, ""
 	}
-	skip := result.Partial
+	for key, g := range index.seen {
+		if key != pending {
+			result.Groups = append(result.Groups, &g)
+		}
+	}
+	slices.SortFunc(result.Groups, func(a, b *errorGroup) int {
+		if a.Count != b.Count {
+			return b.Count - a.Count
+		}
+		if a.First != b.First {
+			return strings.Compare(a.First, b.First)
+		}
+		return strings.Compare(a.Message, b.Message)
+	})
+	return result
+}
+
+func (index *errorIndex) read(ctx context.Context, input io.Reader, compressed bool) error {
+	reader := bufio.NewReaderSize(input, 64<<10)
+	const limit = 16 << 20
 	for consumed := 0; ; {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return err
 		}
 		raw, err := reader.ReadSlice('\n')
 		consumed += len(raw)
 		if err == bufio.ErrBufferFull {
-			result.Partial, skip = true, true
-			flush()
+			index.partial, index.skip = true, true
+			index.commit()
 			continue
 		}
 		if err != nil && err != io.EOF {
-			return result, err
+			return err
 		}
-		if skip {
-			skip = false
+		if index.skip {
+			index.skip = false
 			if err == io.EOF {
 				break
 			}
 			continue
 		}
 		if consumed > limit && compressed {
-			result.Partial = true
+			index.partial = true
 			break
 		}
 		line := strings.TrimRight(string(raw), "\r\n")
@@ -102,8 +159,8 @@ func aggregateLog(ctx context.Context, file *os.File, size int64, compressed boo
 			// Some plugins log each frame with its own timestamp and severity.
 			frame := strings.HasPrefix(body, "at ") || strings.HasPrefix(body, "... ") ||
 				strings.HasPrefix(body, "Caused by: ") || strings.HasPrefix(body, "Suppressed: ")
-			if current == nil || parts[2] != current.Level || !frame {
-				flush()
+			if index.current == nil || parts[2] != index.current.Level || !frame {
+				index.commit()
 				switch parts[2] {
 				case "ERROR", "FATAL", "SEVERE", "WARN", "WARNING":
 					source := parts[3]
@@ -113,30 +170,29 @@ func aggregateLog(ctx context.Context, file *os.File, size int64, compressed boo
 					if source == "" {
 						source = "Unknown"
 					}
-					current = &errorGroup{Level: parts[2], Source: source, Message: body, First: parts[1], Last: parts[1], Count: 1}
+					index.current = &errorGroup{Level: parts[2], Source: source, Message: body, First: parts[1], Last: parts[1], Count: 1}
 				}
 			}
 		} else if paperTime.MatchString(line) {
-			flush()
+			index.commit()
 		}
-		if current != nil {
-			if strings.HasPrefix(body, "Caused by: ") || (cause == "" && exceptionLine.MatchString(body)) {
-				cause = body
+		if index.current != nil {
+			if strings.HasPrefix(body, "Caused by: ") || (index.cause == "" && exceptionLine.MatchString(body)) {
+				index.cause = body
 			}
-			if len(current.Example) < 8192 && line != "" {
-				current.Example += line + "\n"
-				if len(current.Example) > 8192 {
-					current.Example = current.Example[:8192] + "\n… [example shortened]"
+			if len(index.current.Example) < 8192 && line != "" {
+				index.current.Example += line + "\n"
+				if len(index.current.Example) > 8192 {
+					index.current.Example = index.current.Example[:8192] + "\n… [example shortened]"
 				}
 			}
 		}
+
 		if err == io.EOF {
 			break
 		}
 	}
-	flush()
-	slices.SortStableFunc(result.Groups, func(a, b *errorGroup) int { return b.Count - a.Count })
-	return result, nil
+	return nil
 }
 
 var reportName = regexp.MustCompile(`^crash-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}\.[0-9]{2}\.[0-9]{2}-server(?:-[0-9]+)?\.txt$`)

@@ -392,5 +392,9 @@ func (n *notifier) flush(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, "UPDATE notification_settings SET last_result=? WHERE scope=? AND owner=? AND channel=?", result+" · "+time.Now().UTC().Format(time.RFC3339), n.scope, owner, channel); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	n.live.publish("settings:" + owner)
+	return nil
 }

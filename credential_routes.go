@@ -47,6 +47,7 @@ func (store *credentialStore) handler(passwordProtected bool) http.Handler {
 				writeError(w, http.StatusInternalServerError, "Could not update the source credential")
 				return
 			}
+			store.live.publish("credentials")
 		}
 		statuses, err := store.statuses(r.Context())
 		if err != nil {

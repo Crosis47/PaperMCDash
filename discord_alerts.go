@@ -32,7 +32,7 @@ func (g *discordGateway) savePref(ctx context.Context, user, key, value string) 
 
 var discordKinds = []string{"available", "review", "scan", "queue", "verified", "failed", "crash", "heartbeat", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "players", "first", "database"}
 
-func (g *discordGateway) preferences(ctx context.Context, user, action, arg string) botReply {
+func (g *discordAction) preferences(ctx context.Context, user, action, arg string) botReply {
 	failure := note("Could not update Discord preferences.")
 	switch action {
 	case "alerts-pause", "alerts-resume":
@@ -50,11 +50,16 @@ func (g *discordGateway) preferences(ctx context.Context, user, action, arg stri
 		if g.savePref(ctx, user, "pause", strconv.FormatInt(until, 10)) != nil {
 			return failure
 		}
+		if g.alert != nil && action == "alerts-pause" && arg == "15m" {
+			r := g.handledNote("Discord alerts snoozed for 15 minutes.")
+			r.buttons = []dg.Button{button("Resume", "alerts-resume", "", dg.PrimaryButton)}
+			return r
+		}
 	case "ack":
 		if g.savePref(ctx, user, "ack", arg) != nil {
 			return failure
 		}
-		return note("Acknowledged for your Discord account. Monitoring continues.")
+		return g.handledNote("Acknowledged for your Discord account. Monitoring continues.")
 	case "remind":
 		return g.reminder(ctx, user, arg)
 	case "mute":
@@ -101,7 +106,7 @@ func (g *discordGateway) preferences(ctx context.Context, user, action, arg stri
 
 // A Discord user can filter existing deliveries to their own ID, but cannot
 // subscribe to another account's events or see its dashboard identity.
-func (g *discordGateway) reminder(ctx context.Context, user, id string) botReply {
+func (g *discordAction) reminder(ctx context.Context, user, id string) botReply {
 	u, ok := g.findUpdate(ctx, id)
 	if !ok {
 		return note("This release is no longer available.")
@@ -119,7 +124,7 @@ func (g *discordGateway) reminder(ctx context.Context, user, id string) botReply
 	if err == nil && c.To == user && slices.Contains(c.Events, kind) {
 		_, err = g.app.db.ExecContext(ctx, `INSERT OR REPLACE INTO notification_queue(scope,owner,channel,event_id,body,due) VALUES(?,?,'discord_dm',?,?,?)`, n.scope, owner, "reminder:"+id, discordClip("Reminder · "+u.Name+" "+u.Release.Version, 240), time.Now().Add(24*time.Hour).Unix())
 		if err == nil {
-			return note("Reminder set for 24 hours from now if the update is still available.")
+			return g.handledNote("Reminder set for 24 hours from now if the update is still available.")
 		}
 	}
 	return note("Enable this release alert for your Discord user ID in Notifications first.")

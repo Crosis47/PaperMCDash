@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -51,25 +54,75 @@ func (c *sourceCatalog) mavenRelease(ctx context.Context, source Source) (*Relea
 	return &Release{Version: version, URL: directory, Artifact: name, Download: directory + name}, nil
 }
 
-func (c *sourceCatalog) jenkinsRelease(ctx context.Context, source Source, plugin Plugin) (*Release, string, error) {
+type jenkinsBuild struct {
+	Number    int64  `json:"number"`
+	Result    string `json:"result"`
+	Timestamp int64  `json:"timestamp"`
+	Artifacts []struct {
+		Name string `json:"fileName"`
+		Path string `json:"relativePath"`
+	} `json:"artifacts"`
+}
+
+func jenkinsBuildEndpoint(source Source) string {
+	query := url.Values{"tree": {"number,result,timestamp,artifacts[fileName,relativePath]"}}
+	return "/" + source.Project + "/lastSuccessfulBuild/api/json?" + query.Encode()
+}
+
+func validJenkinsJar(relative string) bool {
+	return isPluginAsset(path.Base(relative), "") && jenkinsArtifactPath(relative) != "" &&
+		!strings.ContainsAny(relative, ":?#*%") && strings.IndexFunc(relative, unicode.IsControl) == -1
+}
+
+func (build jenkinsBuild) jars() []string {
+	var jars []string
+	for _, asset := range build.Artifacts {
+		if path.Base(asset.Path) == asset.Name && validJenkinsJar(asset.Path) {
+			jars = append(jars, asset.Path)
+		}
+	}
+	return jars
+}
+
+// An explicit preview reads public build metadata only, without changing the
+// saved choice or touching the active scan's provider caches.
+func (app *dashboard) listJenkinsJars(w http.ResponseWriter, r *http.Request) {
+	if app.catalog == nil || app.state.Offline {
+		writeError(w, http.StatusServiceUnavailable, "Jenkins checks are offline. Enter the filename manually.")
+		return
+	}
+	var input struct{ URL string }
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if media != "application/json" || decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "Expected a Jenkins job URL.")
+		return
+	}
+	source, ok := confirmedProjectSource(input.URL)
 	link, err := url.Parse(source.URL)
-	if err != nil {
+	if !ok || source.Provider != "Jenkins" || err != nil || !publicSourceURL(link) {
+		writeError(w, http.StatusBadRequest, "Enter a public HTTPS Jenkins job URL.")
+		return
+	}
+	var build jenkinsBuild
+	endpoint := "https://" + link.Host + jenkinsBuildEndpoint(source)
+	if err := requestProvider(r.Context(), app.catalog.publicClient, http.MethodGet, endpoint, providerAuthorization{}, nil, &build); err != nil ||
+		build.Number <= 0 || build.Result != "SUCCESS" || build.Timestamp <= 0 {
+		writeError(w, http.StatusBadGateway, "Could not read the latest successful build. Check the job URL or enter the filename manually.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"number": build.Number, "jars": build.jars()})
+}
+
+func (c *sourceCatalog) jenkinsRelease(ctx context.Context, listing *SourceListing, plugin Plugin) (*Release, string, error) {
+	source := listing.Source
+	link, err := url.Parse(source.URL)
+	if err != nil || !publicSourceURL(link) {
 		return nil, "", err
 	}
-	if !publicSourceURL(link) {
-		return nil, "", nil
-	}
-	var build struct {
-		Number    int64  `json:"number"`
-		Result    string `json:"result"`
-		Timestamp int64  `json:"timestamp"`
-		Artifacts []struct {
-			Name string `json:"fileName"`
-			Path string `json:"relativePath"`
-		} `json:"artifacts"`
-	}
-	query := url.Values{"tree": {"number,result,timestamp,artifacts[fileName,relativePath]"}}
-	endpoint := "/" + source.Project + "/lastSuccessfulBuild/api/json?" + query.Encode()
+	var build jenkinsBuild
+	endpoint := jenkinsBuildEndpoint(source)
 	if allowedArtifactURL("Jenkins", link) {
 		err = c.get(ctx, source.Provider, "https://"+link.Host, endpoint, &build)
 	} else {
@@ -86,26 +139,36 @@ func (c *sourceCatalog) jenkinsRelease(ctx context.Context, source Source, plugi
 	pluginName := normalizedName(plugin.Name)
 	installedFile, _, _ := strings.Cut(strings.TrimSuffix(plugin.Filename, path.Ext(plugin.Filename)), "-")
 	installedName := normalizedName(installedFile)
-	var exact, options, jars []string
-	for _, asset := range build.Artifacts {
-		if !isPluginAsset(asset.Name, "") || path.Base(asset.Path) != asset.Name {
+	listing.JenkinsJars = build.jars()
+	var exact, options []string
+	for _, relative := range listing.JenkinsJars {
+		name := path.Base(relative)
+		if source.JenkinsJar != "" {
+			// Only a path returned by this build may become a download URL.
+			if source.JenkinsJar == relative || source.JenkinsJar == name {
+				options = append(options, relative)
+			}
 			continue
 		}
-		escaped := jenkinsArtifactPath(asset.Path)
-		if escaped == "" {
-			continue
-		}
-		jars = append(jars, escaped)
-		stem := asset.Name[:len(asset.Name)-4]
+		stem := name[:len(name)-4]
 		artifactName, _, _ := strings.Cut(stem, "-")
 		artifactKey := normalizedName(artifactName)
 		if artifactKey == "" || (normalizedName(stem) != pluginName && artifactKey != pluginName && artifactKey != installedName) {
 			continue
 		}
-		options = append(options, escaped)
-		if strings.EqualFold(asset.Name, plugin.Filename) {
-			exact = append(exact, escaped)
+		options = append(options, relative)
+		if strings.EqualFold(name, plugin.Filename) {
+			exact = append(exact, relative)
 		}
+	}
+	if source.JenkinsJar != "" && len(options) != 1 {
+		reason := "Selected JAR missing from this build"
+		if len(options) > 1 {
+			reason = "Multiple JARs match the selected filename"
+		}
+		listing.LookupIssue = &lookupIssue{Provider: "Jenkins", Reason: reason,
+			Guidance: "Check the artifact path under Track a source. No other JAR will be used."}
+		return release, "jenkins-jar-unavailable", nil
 	}
 	// Jobs can publish multiple platform variants. A unique filename picks
 	// the artifact to check, but only its digest identifies the installed build.
@@ -114,18 +177,19 @@ func (c *sourceCatalog) jenkinsRelease(ctx context.Context, source Source, plugi
 	}
 	// A renamed, single artifact can prove an exact match without making
 	// the unrelated filename eligible for direct staging.
-	if len(options) == 0 && len(jars) == 1 && c.matchesJenkinsArtifact(ctx, release.URL+"artifact/"+jars[0], plugin) {
-		release.Artifact, _ = url.PathUnescape(path.Base(jars[0]))
+	if len(options) == 0 && len(listing.JenkinsJars) == 1 && c.matchesJenkinsArtifact(ctx, release.URL+"artifact/"+jenkinsArtifactPath(listing.JenkinsJars[0]), plugin) {
+		release.Artifact = path.Base(listing.JenkinsJars[0])
 		return release, "current", nil
 	}
 	if len(options) == 1 {
-		artifact := release.URL + "artifact/" + options[0]
-		if allowedArtifactURL("Jenkins", link) {
+		artifact := release.URL + "artifact/" + jenkinsArtifactPath(options[0])
+		release.publicJenkins = source.JenkinsJar != "" && !allowedArtifactURL("Jenkins", link)
+		if release.publicJenkins || allowedArtifactURL("Jenkins", link) {
 			release.Download = artifact
 		} else {
-			release.DownloadNote = "Open the Jenkins build and upload the JAR for review."
+			release.DownloadNote = "Select a Jenkins JAR in Plugin details and save the source to download it directly."
 		}
-		release.Artifact, _ = url.PathUnescape(path.Base(options[0]))
+		release.Artifact = path.Base(options[0])
 		if c.matchesJenkinsArtifact(ctx, artifact, plugin) {
 			return release, "current", nil
 		}

@@ -128,7 +128,7 @@ func TestMariaHistory(t *testing.T) {
 }
 
 func TestMariaDashboard(t *testing.T) {
-	g := gatewayFixture(t)
+	g := gatewayFixture(t).action(nil)
 	n := g.app.notifications
 	n.maria = &mariaMonitor{}
 	n.maria.latest.Store(&mariaReport{State: "Healthy", Checked: time.Now(), Limit: 150, Connections: 25})

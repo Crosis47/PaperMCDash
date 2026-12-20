@@ -256,7 +256,10 @@ function setupLogHistory() {
     } catch (error) {
       if (!controller.signal.aborted) status.textContent = error.message;
     } finally {
-      if (pending === controller) pending = null;
+      if (pending === controller) {
+        pending = null;
+        if (queued) updateTail();
+      }
     }
   }
 
@@ -313,6 +316,7 @@ function setupLogHistory() {
     try {
       const names = await request('/api/console/logs', { signal: controller.signal });
       if (controller.signal.aborted) return;
+      loaded = true;
       archives = names;
       const requested = new URLSearchParams(location.search).get('file');
       if (names.includes(requested)) selectFile(requested);
@@ -323,7 +327,7 @@ function setupLogHistory() {
     }
   }
   $('reload-logs').addEventListener('click', reload);
-  reload();
+  let loaded = false;
   filter.addEventListener('input', showFiles);
   $('history-prev').addEventListener('click', () => loadPage(pageIndex - 1));
   $('history-next').addEventListener('click', () => loadPage(pageIndex + 1));
@@ -372,9 +376,45 @@ function setupLogHistory() {
     for (const button of levels) button.setAttribute('aria-pressed', 'true');
     apply();
   });
-  setInterval(() => {
-    if (!document.hidden && following() && !pending && !window.getSelection().toString()) loadPage(0, true);
+  let tail, queued = false;
+  async function updateTail() {
+    if (!following() || document.hidden || window.getSelection().toString()) return;
+    if (pending) { queued = true; return; }
+    queued = false;
+    // Complex filters run on the server, using the same rules as archive browsing.
+    const filtered = search.value.trim() || exclude.value.trim() || rules.childElementCount ||
+      levels.some(button => button.getAttribute('aria-pressed') === 'false');
+    if (filtered || tail === undefined) return loadPage(0, true);
+    if (tail !== lastText) {
+      lastText = tail;
+      renderLines(tail);
+      output.hidden = !tail;
+      output.scrollTop = output.scrollHeight;
+      status.textContent = tail ? 'Following latest lines' : 'No lines to display.';
+    }
+  }
+  async function updateNames() {
+    const names = await request('/api/console/logs');
+    if (JSON.stringify(names) === JSON.stringify(archives)) return;
+    archives = names;
+    filter.readOnly = false;
+    showFiles();
+  }
+  livePage.watch('archiveList', async () => {
+    if (!loaded) return reload();
+    if (!livePage.streaming) { tail = undefined; await updateTail(); }
+    await updateNames();
   }, 3000);
+  livePage.on('log', change => {
+    if (change.archives) updateNames().catch(() => {});
+    if (change.missing) tail = undefined;
+    if (change.text !== undefined) tail = livePage.append(tail, change, 131072);
+    if (change.missing || change.text !== undefined) updateTail();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateTail(); });
+  document.addEventListener('selectionchange', () => {
+    if (tail !== undefined && tail !== lastText && !window.getSelection().toString()) updateTail();
+  });
 }
 
 function setupConsoleCompletions(input, list, load) {

@@ -14,7 +14,7 @@ let updates = [];
 let updateHistory = [];
 let historyReady = false;
 let previousSnapshot = '';
-let pollTimer;
+
 let pendingRequest = false;
 let selectedFile;
 let reviewedUpdate;
@@ -186,6 +186,7 @@ function releaseStatus(item) {
     case 'prerelease-only': return ['Prerelease only', 'review'];
     case 'no-published-release': return ['No stable JAR release found', ''];
     case 'build-channel': return ['Build channel', 'review'];
+    case 'jenkins-jar-unavailable': return ['Check selected Jenkins JAR', 'review'];
     case 'changed-jar': return ['Same version, different JAR', 'review'];
     case 'listing-only': return ['Open listing for versions', ''];
     case 'api-key-required': return ['CurseForge API key required', 'review'];
@@ -204,6 +205,7 @@ function releaseEntry(release, caption, linked) {
   const entry = element('div', '', 'release-entry');
   if (caption) entry.append(element('small', caption));
   entry.append(linked ? link(release.version, release.url) : element('span', release.version, 'version'));
+  if (release.provider === 'Jenkins' && release.artifact) entry.append(element('small', release.artifact));
   if (release.premium) {
     entry.append(element('span', 'Premium', 'badge premium'));
     if (linked) entry.append(actionLink('Download from Spigot ↗', release.url));
@@ -276,7 +278,7 @@ function renderTable() {
   const filter = filters[$('filter').value] || filters.all;
   const results = state.plugins.filter((plugin) => filter(plugin) && [
     plugin.name, plugin.filename, installedVersion(plugin), ...(plugin.sources || []).flatMap((source) => [
-      source.provider, source.project, source.release?.version, source.latestRelease?.version,
+      source.provider, source.project, source.jenkinsJar, source.release?.version, source.latestRelease?.version,
     ]),
   ].some((value) => value?.toLowerCase().includes(query)));
   const rows = document.createDocumentFragment();
@@ -380,7 +382,7 @@ function renderSources() {
   const category = $('source-filter').value;
   const rows = document.createDocumentFragment();
   const results = state.plugins.filter((plugin) => filters[category](plugin) &&
-    [plugin.name, plugin.filename, ...(plugin.sources || []).flatMap((source) => [source.provider, source.project])]
+    [plugin.name, plugin.filename, ...(plugin.sources || []).flatMap((source) => [source.provider, source.project, source.jenkinsJar])]
       .some((value) => value?.toLowerCase().includes(query)));
   for (const plugin of results) {
     const name = plugin.name || plugin.filename;
@@ -393,6 +395,7 @@ function renderSources() {
     const [label, , style] = sourceStatus(plugin);
     current.append(element('span', label, `badge ${style}`));
     if (tracked) current.append(element('small', tracked.provider));
+    if (tracked?.jenkinsJar) current.append(element('small', tracked.jenkinsJar));
     if (tracked?.lookupIssue) current.append(element('small', tracked.lookupIssue.reason, 'source-release review'));
     const alternatives = element('td');
     const otherSources = (plugin.sources || []).filter((source) => !source.tracked);
@@ -500,7 +503,8 @@ function pendingAttempt(update) {
   const matches = updateHistory.filter(attempt => attempt.filename === update.filename);
   return matches.find(attempt => ['publishing', 'queued'].includes(attempt.status))
     || matches.find(attempt => attempt.status === 'staged' && attempt.release?.version === update.release.version
-      && attempt.release.url === update.release.url && attempt.originalVersion === update.current);
+      && attempt.release.url === update.release.url && attempt.originalVersion === update.current
+      && (update.release.provider !== 'Jenkins' || attempt.release.download === update.release.download));
 }
 
 function openUpdateReview(update) {
@@ -598,6 +602,9 @@ function queueRequest(attempt) {
 }
 
 function queuePrompt(attempt) {
+  if (attempt.release?.provider === 'Jenkins') {
+    return `Queue ${attempt.artifact} from Jenkins ${attempt.release.version} for ${attempt.plugin} ${attempt.replacementVersion}?\n\n${attempt.release.url}\nDestination: ${attempt.destination}\n\nConfirm that you trust this build and have checked its compatibility.`;
+  }
   if (attempt.release?.premium) {
     return `Queue ${attempt.artifact} for ${attempt.plugin} ${attempt.replacementVersion} at ${attempt.destination}?\n\nThe plugin name and version match. No publisher checksum is available. Confirm that you downloaded this JAR from the trusted publisher and checked compatibility.`;
   }
@@ -725,7 +732,11 @@ async function refreshPending() {
 }
 
 function setupInstallHistory() {
-  refreshPending().then(() => {
+  let first = true;
+  livePage.watch('history', async () => {
+    await Promise.all([refreshPending(), load(first ? 0 : offset)]);
+    if (!first) return;
+    first = false;
     if (location.hash.startsWith('#attempt-')) $(location.hash.slice(1))?.focus();
     if (location.hash === '#update-history') $('update-history').scrollIntoView();
   });
@@ -742,15 +753,16 @@ function setupInstallHistory() {
     const query = new URLSearchParams({ view: filter.value, search: search.value.trim(), order: order.value, offset: start });
     const empty = $('history-empty');
     $('install-pages').hidden = true;
-    $('history-results').replaceChildren();
-    empty.hidden = false;
+
+    empty.hidden = !!$('history-results').childElementCount;
     empty.textContent = 'Loading install history…';
     try {
       const { items, more } = await request(`/api/update-history?${query}`);
       if (current !== sequence) return;
       offset = start;
       nextOffset = start + items.length;
-      $('history-results').replaceChildren(...items.map(item => renderUpdateAttempt(item, false)));
+      const expanded = new Set([...$('history-results').querySelectorAll('details[open]')].map(item => item.dataset.attempt));
+      $('history-results').replaceChildren(...items.map(item => renderUpdateAttempt(item, expanded.has(item.id))));
       empty.hidden = Boolean(items.length);
       empty.textContent = search.value.trim() ? 'No matching installs.' :
         filter.value === 'archive' ? 'No archived installs yet.' : 'No verified installs yet.';
@@ -760,7 +772,7 @@ function setupInstallHistory() {
       $('history-range').textContent = items.length ? `Showing ${start + 1}–${nextOffset}` : 'No more installs';
       if (moveFocus) $('history-heading').focus();
     } catch (error) {
-      if (current === sequence) empty.textContent = error.message;
+      if (current === sequence) { empty.hidden = false; empty.textContent = error.message; }
     }
   }
   search.addEventListener('input', () => {
@@ -771,7 +783,6 @@ function setupInstallHistory() {
   for (const select of [filter, order]) select.addEventListener('change', () => load(0));
   $('install-prev').addEventListener('click', () => load(Math.max(0, offset - 20), true));
   $('install-next').addEventListener('click', () => load(nextOffset, true));
-  load(0);
 }
 
 function renderUpdateAttempt(attempt, expanded) {
@@ -798,6 +809,7 @@ function renderUpdateAttempt(attempt, expanded) {
   if (attempt.verifiedAt && attempt.queuedAt) metadataField(metadata, 'Queued', date.format(new Date(attempt.queuedAt)));
   if (attempt.observedAt) metadataField(metadata, 'First observed as verified', date.format(new Date(attempt.observedAt)));
   metadataField(metadata, 'Release provider', attempt.release?.provider);
+  if (attempt.release?.provider === 'Jenkins') metadataField(metadata, 'Jenkins build', attempt.release.version);
   metadataField(metadata, 'Compatibility', attempt.release ? releaseCompatibility(attempt.release)[0] : rollback ? 'Previously installed' : 'Compatibility unknown');
   const publishedHashes = [['SHA-512', attempt.release?.sha512], ['SHA-256', attempt.release?.sha256], ['SHA-1', attempt.release?.sha1], ['MD5', attempt.release?.md5]]
     .filter(([, value]) => value).map(([algorithm]) => algorithm);
@@ -1065,19 +1077,222 @@ function releaseRow(update, attempt) {
   return row;
 }
 
-function historyPath(points, key, scale, width, height, maxGap) {
+// Use elapsed browser time for motion. A new packet extends the available
+// timeline without moving the playhead to the packet boundary.
+function plotTime(clock) {
+  return Math.min(clock.end, clock.start + (performance.now() - clock.received) * clock.speed);
+}
+
+function extendPlot(clock, end, delay) {
+  if (clock && clock.end === end && clock.delay === delay) return clock;
+  const target = end - delay;
+  const current = clock && plotTime(clock);
+  const reset = !delay || !clock?.speed || end < clock.end || Math.abs(target - current) > 2000;
+  const start = reset ? target : current;
+  const speed = delay ? 1 + Math.max(-0.08, Math.min(0.08, (target - start) / 5000)) : 0;
+  return {start, end, delay, speed, received: performance.now(), origin: reset ? undefined : clock.origin};
+}
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+// One frame loop per page, with no animation work for offscreen charts.
+const chartFrames = (() => {
+  const charts = new Map(), visible = new Set(), active = new Set();
+  let frame, timer;
+  function schedule() {
+    clearTimeout(timer);
+    if (!frame && active.size && !document.hidden) frame = requestAnimationFrame(draw);
+  }
+  function draw() {
+    frame = 0;
+    let delay = Infinity;
+    for (const node of active) {
+      const next = visible.has(node) && charts.get(node)();
+      if (!next || reducedMotion.matches) active.delete(node);
+      else delay = Math.min(delay, Number(next));
+    }
+    if (active.size && delay > 16) timer = setTimeout(schedule, delay);
+    else schedule();
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        visible.add(entry.target);
+        active.add(entry.target);
+      } else visible.delete(entry.target);
+    }
+    schedule();
+  });
+  function resume() {
+    for (const node of visible) active.add(node);
+    schedule();
+  }
+  reducedMotion.addEventListener('change', resume);
+  document.addEventListener('visibilitychange', resume);
+  return (node, paint) => {
+    charts.set(node, paint);
+    if (visible.has(node)) {
+      active.add(node);
+      schedule();
+    } else observer.observe(node);
+  };
+})();
+
+// Ease changes to the vertical range without altering the recorded samples.
+function plotScale(previous, target, duration = 350) {
+  const initial = previous ? previous() : target;
+  if (initial === target || reducedMotion.matches) return () => target;
+  const start = performance.now();
+  return () => {
+    const u = Math.min(1, (performance.now() - start) / duration);
+    return reducedMotion.matches || u === 1 ? target : initial + (target - initial) * u * (2 - u);
+  };
+}
+
+let healthClock;
+let healthRange;
+
+function axisTime(time) {
+  return new Date(time).toTimeString().slice(0, 8);
+}
+
+function selectedPeriod(period, left, right, minimum) {
+  const span = period.end - period.start;
+  if (span < minimum) return;
+  const width = Math.min(span, Math.max(minimum, Math.round(span * Math.abs(right - left))));
+  const center = Math.round(period.start + span * (left + right) / 2);
+  const start = Math.max(period.start, Math.min(period.end - width, center - Math.floor(width/2)));
+  return {start, end: start + width};
+}
+
+// A range owns the time axis of all related plots. Keep collecting data while
+// inspecting a fixed interval so returning to Live never requires a reload.
+function chartRange(id, unit = 1000) {
+  const select = $(id);
+  const controls = element('span', '', 'chart-controls');
+  const reset = element('button', '↺ Live', 'chart-return');
+  reset.type = 'button';
+  reset.hidden = true;
+  reset.title = 'Return to the live time range';
+  select.before(controls);
+  controls.append(select, reset);
+  const custom = new Option('Zoomed', 'zoom');
+  custom.disabled = true;
+  let preset = select.value, fixed;
+  const listeners = [];
+  const notify = () => listeners.forEach(fn => fn());
+  function resume() {
+    fixed = undefined;
+    custom.remove();
+    select.value = preset;
+    reset.hidden = true;
+    notify();
+  }
+  reset.onclick = resume;
+  select.onchange = () => { preset = select.value; resume(); };
+  function period(end) {
+    return fixed || {start:end - Number(preset)*unit, end};
+  }
+  function labels(start, end, delay = 0) {
+    const seconds = Number(preset)*unit/1000;
+    const label = t => axisTime(t) + (fixed.end - fixed.start < 2000 ? '.' + new Date(t).getMilliseconds().toString().padStart(3,'0') : '');
+    const a = fixed ? label(fixed.start) : (seconds >= 60 && !delay ? seconds/60 + ' min ago' : (seconds + delay/1000) + 's ago');
+    const b = fixed ? label(fixed.end) : delay ? delay/1000 + 's ago' : 'Now';
+    if (start.textContent !== a) start.textContent = a;
+    if (end.textContent !== b) end.textContent = b;
+  }
+  function bind(node, time, minimum, left = 0, right = 0) {
+    node.classList.add('zoomable');
+    node.addEventListener('dblclick', () => { if (fixed) resume(); });
+    node.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      const end = time();
+      if (!Number.isFinite(end)) return;
+      const bounds = period(end);
+      const rect = node.getBoundingClientRect();
+      const width = rect.width - left - right;
+      if (width <= 0) return;
+      const x = e => Math.min(width, Math.max(0, e.clientX - rect.left - left));
+      const from = x(event);
+      const overlay = element('div', '', 'chart-selection');
+      overlay.style.top = rect.top + 'px';
+      overlay.style.height = rect.height + 'px';
+      node.setPointerCapture(event.pointerId);
+      const abort = new AbortController();
+      const options = {signal:abort.signal};
+      function cancel() {
+        overlay.remove();
+        abort.abort();
+        if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId);
+      }
+      node.addEventListener('pointermove', e => {
+        if (e.pointerId !== event.pointerId) return;
+        const to = x(e);
+        if (Math.abs(to-from) < 4) { overlay.remove(); return; }
+        overlay.style.left = rect.left + left + Math.min(from,to) + 'px';
+        overlay.style.width = Math.abs(to-from) + 'px';
+        if (!overlay.isConnected) document.body.append(overlay);
+      }, options);
+      node.addEventListener('pointerup', e => {
+        if (e.pointerId !== event.pointerId) return;
+        cancel();
+        const to = x(e);
+        if (Math.abs(to-from) < 6) return;
+        const zoom = selectedPeriod(bounds, from/width, to/width, minimum);
+        if (!zoom) return;
+        fixed = zoom;
+        select.append(custom);
+        select.value = 'zoom';
+        reset.hidden = false;
+        notify();
+      }, options);
+      node.addEventListener('lostpointercapture', cancel, options);
+      node.addEventListener('pointercancel', cancel, options);
+      window.addEventListener('keydown', e => { if (e.key === 'Escape') cancel(); }, options);
+      window.addEventListener('blur', cancel, options);
+    });
+  }
+  return {period, labels, bind, controls, onChange: fn => listeners.push(fn), get fixed() {return fixed;}};
+}
+
+function healthTime() {
+  return healthClock && plotTime(healthClock);
+}
+
+function setupHealthRange() {
+  healthRange = chartRange('health-range');
+  healthRange.bind($('bandwidth').querySelector('svg'), healthTime, 3000);
+}
+
+function playbackDelay(report) {
+  if (reducedMotion.matches) return 0;
+  if (!livePage.streaming) return 2200;
+  return report.direct ? 500 : 1400;
+}
+
+// Rebuild SVG geometry only when data arrives. Move every line by the same
+// elapsed time between reports, including the two host bandwidth traces.
+function historyPath(path, points, key, scale, width, height, maxGap, extent) {
   let d = '';
+  const {start, end} = healthRange.period(points.at(-1).time);
+  const units = width / (end-start);
   points.forEach((point, index) => {
-    if (point[key] == null) return;
-    const elapsed = points.at(-1).time - point.time;
-    if (elapsed > 120000) return;
+    if (point[key] == null || point.time < start - 5000 || point.time > end + maxGap) return;
+    const elapsed = end - point.time;
     const previous = points[index - 1];
     const join = d && previous && previous[key] != null && point.time - previous.time < maxGap;
-    const x = width - 1 - elapsed * (width - 2) / 120000;
+    const x = width - elapsed * units;
     const y = height - 3 - (height - 6) * Math.min(1, point[key] / scale);
-    d += `${join ? 'L' : 'M'}${x} ${y.toFixed(1)}`;
+    d += `${join ? 'L' : 'M'}${x.toFixed(3)} ${y.toFixed(2)}`;
   });
-  return d;
+  path.setAttribute('d', d);
+  chartFrames(path, () => {
+    if (!healthClock) return false;
+    const lag = reducedMotion.matches || healthRange.fixed ? 0 : end - plotTime(healthClock);
+    const factor = extent ? scale / extent() : 1;
+    path.setAttribute('transform', `translate(${Math.max(0, lag) * units} ${(height - 3) * (1 - factor)}) scale(1 ${factor})`);
+    return lag > 0 || factor !== 1;
+  });
 }
 
 function bitRate(value) {
@@ -1088,19 +1303,43 @@ function bitRate(value) {
   return Number(value.toPrecision(3)) + ' ' + units[i];
 }
 
-function renderBandwidth(points) {
+let bandwidthScale, dashOrigin;
+function renderBandwidth(points, latest = points.at(-1)) {
   const bandwidth = $('bandwidth');
   bandwidth.hidden = !points.some(p => p.network);
-  if (bandwidth.hidden) return;
-  const current = points.at(-1).network;
+  if (bandwidth.hidden) { bandwidthScale = undefined; return; }
+  const current = latest?.network;
   $('network-in').textContent = bitRate(current?.rxBps);
   $('network-out').textContent = bitRate(current?.txBps);
-  const rates = points.map(p => ({time:p.time, ...p.network}));
-  const peak = rates.reduce((max, p) => Math.max(max, p.rxBps ?? 0, p.txBps ?? 0), 0);
+  const {start,end} = healthRange.period(points.at(-1).time);
+  const rates = points.filter(p => p.time >= start-5000 && p.time <= end+5000).map(p => ({time:p.time, ...p.network}));
+  if (!rates.length) {
+    for (const path of bandwidth.querySelectorAll('path')) path.setAttribute('d','');
+    healthRange.labels($('bandwidth-start'), $('bandwidth-end'));
+    $('network-scale').textContent = 'No readings';
+    return;
+  }
+  const peak = rates.reduce((max, p) => p.time < start || p.time > end ? max : Math.max(max, p.rxBps ?? 0, p.txBps ?? 0), 0);
+  healthRange.labels($('bandwidth-start'), $('bandwidth-end'));
   $('network-scale').textContent = 'Peak ' + bitRate(peak);
+  bandwidthScale = plotScale(bandwidthScale, peak || 1);
+  // Keep the dashed line anchored when old segments leave the sliding window.
+  const svg = bandwidth.querySelector('svg');
+  const px = svg.clientWidth / (end-start), py = svg.clientHeight * 58 / 64 / (peak || 1);
+  let phase = 0;
+  if (dashOrigin && dashOrigin.px === px && dashOrigin.py === py) {
+    phase = dashOrigin.phase;
+    const older = dashOrigin.rates;
+    for (let i=1; i<older.length && older[i].time <= rates[0].time; i++) {
+      const a = older[i-1], b = older[i];
+      if (b.time-a.time >= 5000 || a.txBps == null || b.txBps == null) phase = 0;
+      else phase = (phase + Math.hypot((b.time-a.time)*px, (b.txBps-a.txBps)*py)) % 9;
+    }
+  }
+  dashOrigin = {rates, phase, px, py};
+  svg.querySelector('.tx').setAttribute('stroke-dashoffset', phase);
   for (const direction of ['rx', 'tx']) {
-    const path = historyPath(rates, direction + 'Bps', peak || 1, 1000, 64, 5000);
-    bandwidth.querySelector('path.' + direction).setAttribute('d', path);
+    historyPath(bandwidth.querySelector('path.' + direction), rates, direction + 'Bps', peak || 1, 1000, 64, 5000, bandwidthScale);
   }
 }
 
@@ -1161,6 +1400,7 @@ function consistencyReadings(minute, stats, pressure) {
 }
 
 function setupHealth() {
+  setupHealthRange();
   const panel = $('server-health');
   const button = $('empty-restart');
   const dialog = $('empty-restart-dialog');
@@ -1225,8 +1465,18 @@ function setupHealth() {
   let requested, deadline;
   const graph = $('tick-graph');
   const ctx = graph.getContext('2d');
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let ticks = [], history = [], frame = 0, playback, accent, danger, pressure = false;
+  let ticks = [], history = [], playback, accent, danger, pressure = false;
+  const tickRange = chartRange('tick-range');
+  tickRange.bind(graph, healthTime, 500);
+  let frozenTicks, frozenHistory, tickScale;
+  tickRange.onChange(() => {
+    frozenTicks = tickRange.fixed ? frozenTicks || ticks.slice() : undefined;
+    if (latest) renderTicks(latest);
+  });
+  healthRange.onChange(() => {
+    frozenHistory = healthRange.fixed ? frozenHistory || history.slice() : undefined;
+    if (latest) render(latest);
+  });
 
   // Keep the target and its accessible description stable across live updates.
   let activeTip;
@@ -1269,7 +1519,7 @@ function setupHealth() {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hideTip(); });
   document.addEventListener('scroll', hideTip, true);
   window.addEventListener('resize', hideTip);
-  explain(graph, 'tick-help', 'Each bar shows tick duration in a fixed 50 ms slot. If several ticks land in one slot during catch-up, the tallest wins. The number above shows the latest completed tick in playback. Live playback runs about one second behind. Gaps can indicate a stall or missing readings. The dashed line marks the 50 ms budget. Bars above it turn red only when other readings also indicate trouble.');
+  explain(graph, 'tick-help', 'Each bar shows tick duration in a fixed 50 ms slot. If several ticks land in one slot during catch-up, the tallest wins. The number above shows the latest completed tick in playback. A short buffer keeps the chart moving between reports. Gaps can indicate a stall or missing readings. The dashed line marks the 50 ms budget. Bars above it turn red only when other readings also indicate trouble.');
   const contextHelp = ' Colors consider TPS, average tick time and repeated overruns together. Isolated spikes can stay green.';
   const tpsHelp = 'Watch below 19.5 TPS and investigate below 18 TPS.' + contextHelp;
   explain($('tps-windows'), 'tps-help', 'Ticks completed per second. The 5-second reading reacts quickly to stalls. Paper’s 1, 5 and 15-minute averages show whether the slowdown persists. ' + tpsHelp);
@@ -1305,28 +1555,16 @@ function setupHealth() {
   function repaintTicks() {
     accent = getComputedStyle(graph).color;
     danger = getComputedStyle(document.querySelector('.tick-legend .tick-slow')).color;
-    if (!frame && playback && graph.clientWidth) frame = requestAnimationFrame(drawTicks);
+    if (playback) chartFrames(graph, drawTicks);
   }
   new ResizeObserver(repaintTicks).observe(graph);
   document.addEventListener('appearancechange', repaintTicks);
 
-  function tickTime(clock) {
-    return Math.min(clock.end, clock.start + (performance.now() - clock.received) * clock.speed);
-  }
-
-  function bufferTicks(batch, end, animate) {
-    const target = end - (animate ? 1000 : 0);
-    const current = playback && tickTime(playback);
-    const reset = !animate || !playback?.speed || !ticks.length || end < playback.end ||
-      Math.abs(target - current) > 1500;
-    // Correct small timing differences gradually, without snapping to each batch.
-    const start = reset ? target : current;
-    const speed = animate ? 1 + Math.max(-0.05, Math.min(0.05, (target - start) / 5000)) : 0;
-    const origin = reset ? undefined : playback.origin;
-    playback = {start, end, speed, origin, received: performance.now()};
+  function bufferTicks(batch, clock) {
+    playback = clock;
     // Longer file snapshots may arrive mid-stream. Fill holes, but don't pop
     // older history into the empty left side of a newly opened chart.
-    const cutoff = Math.max(start - 10000, ticks[0]?.time ?? -Infinity);
+    const cutoff = Math.max(clock.start - 60000, ticks[0]?.time ?? -Infinity);
     const byNumber = new Map(ticks.filter(t => t.time >= cutoff).map(t => [t.number, t]));
     for (const t of batch) {
       if (t.time >= cutoff && !byNumber.has(t.number)) byNumber.set(t.number, {...t});
@@ -1342,7 +1580,6 @@ function setupHealth() {
   }
 
   function drawTicks() {
-    frame = 0;
     if (!latest?.stats || feed.stopped || document.hidden || !graph.clientWidth) return;
     const ratio = window.devicePixelRatio || 1;
     const width = graph.clientWidth, height = graph.clientHeight;
@@ -1352,11 +1589,13 @@ function setupHealth() {
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const now = tickTime(playback);
+    const {start, end:now} = tickRange.period(plotTime(playback));
+    const span = now-start;
+    const series = frozenTicks || ticks;
     let max = 60;
     let visible;
-    for (const t of ticks) {
-      if (t.time > now || now - t.time > 10000) continue;
+    for (const t of series) {
+      if (t.time > now || t.time < start) continue;
       max = Math.max(max, t.ms);
       visible = t;
     }
@@ -1368,36 +1607,42 @@ function setupHealth() {
       latestTick.classList.remove('tick-good', 'tick-warn', 'tick-slow');
       if (color) latestTick.classList.add(color);
     }
-    const scale = (height - 4) / max;
-    const pitch = width * 50 / 10000;
+    // Show a new spike in full immediately, then ease the scale back down
+    // when it leaves the window instead of jumping every remaining bar.
+    if (!tickScale || tickScale.peak !== max) {
+      const previous = tickScale?.value;
+      tickScale = {peak:max, value:plotScale(previous && previous() > max && playback.speed ? previous : null, max)};
+    }
+    const extent = tickScale.value();
+    const scale = (height - 4) / extent;
+    const pitch = width * 50 / span;
     const bar = Math.max(1 / ratio, pitch - Math.min(0.7, pitch * 0.2));
     let previous;
-    for (const t of ticks) {
-      if (t.time > now || now - t.time > 10000) continue;
+    for (const t of series) {
+      if (t.time > now || t.time < start) continue;
       if (previous?.slot === t.slot && previous.ms >= t.ms) continue;
       previous = t;
-      const x = width * (1 - (now - t.slot) / 10000);
+      const x = width * (1 - (now - t.slot) / span);
       if (x + bar <= 0) continue;
       ctx.fillStyle = pressure && t.ms > 50 ? danger : accent;
       ctx.fillRect(x, height, bar, -Math.max(1, t.ms * scale));
     }
     ctx.fillStyle = pressure ? danger : accent;
     for (let x = 0; x < width; x += 8) ctx.fillRect(x, height - 50 * scale, 4, 1);
-    if (playback.speed && now < playback.end) frame = requestAnimationFrame(drawTicks);
+    return extent !== max || (!tickRange.fixed && playback.speed && now < playback.end);
   }
 
   function renderTicks(report) {
     const stats = report?.stats;
     $('tick-fold').hidden = $('tick-stats').hidden = !stats;
-    if (!stats) { ticks = []; playback = null; return; }
+    if (!stats) { ticks = []; playback = null; tickScale = undefined; return; }
     const p = report.samples.at(-1);
-    const animate = feed.streaming && !reducedMotion.matches;
+    const delay = healthClock.delay;
     renderConsistency(stats);
-    bufferTicks(stats.ticks, p.time, animate);
+    bufferTicks(stats.ticks, healthClock);
     repaintTicks();
-    $('tick-mode').textContent = animate ? 'Buffered · 10s' : 'Snapshot · 10s';
-    $('tick-start').textContent = animate ? '11s ago' : '10s ago';
-    $('tick-end').textContent = animate ? '1s ago' : 'Latest';
+    $('tick-mode').textContent = tickRange.fixed ? 'Paused' : (report.direct ? 'Direct' : 'File') + (delay ? ' · Buffered' : ' · Snapshot');
+    tickRange.labels($('tick-start'), $('tick-end'), delay);
     const tps = [stats.tps5, p.tps, stats.tps5m, stats.tps15m];
     $('tps-windows').replaceChildren(...['5s', '1m', '5m', '15m'].map((label, index) => {
       const group = element('div');
@@ -1432,6 +1677,7 @@ function setupHealth() {
       svg.setAttribute('preserveAspectRatio', 'none');
       svg.setAttribute('aria-hidden', 'true');
       svg.append(document.createElementNS(svg.namespaceURI, 'path'));
+      healthRange.bind(svg, healthTime, 3000);
       const scale = element('div', '', 'tick-scale');
       scale.append(element('span', '2 min ago'), element('span', 'Now'));
       card.append(element('span'), line, svg, scale);
@@ -1452,12 +1698,14 @@ function setupHealth() {
       heap: 'Java heap in use, in GiB, relative to the maximum heap. Drops often reflect garbage collection. This excludes memory used outside the Java heap.',
     };
     const guide = key === 'mspt' ? ' Watch at 40 ms and investigate at 50 ms.' + contextHelp : key === 'instant' || key === 'tps' ? ' ' + tpsHelp : '';
-    explain(card, 'metric-help-' + index, descriptions[key] + guide + ' The graph covers up to 2 minutes, newest on the right.');
-    card.querySelector('path').setAttribute('d', historyPath(points, key, scale, 160, 32, 15000));
+    explain(card, 'metric-help-' + index, descriptions[key] + guide + ' Drag across any graph to zoom. The value above stays live.');
+    const axis = card.querySelector('.tick-scale');
+    healthRange.labels(axis.firstElementChild, axis.lastElementChild);
+    historyPath(card.querySelector('path'), frozenHistory || points, key, scale, 160, 32, 15000);
   }
 
   const bandwidth = $('bandwidth');
-  explain(bandwidth, 'bandwidth-help', 'Incoming and outgoing traffic across network interfaces on the Paper host or container, including other applications. Loopback is excluded. Rates use bits per second, sampled about once a second. Both lines share a scale based on the highest rate in the last 2 minutes. Gaps indicate unavailable readings.');
+  explain(bandwidth, 'bandwidth-help', 'Incoming and outgoing traffic across network interfaces on the Paper host or container, including other applications. Loopback is excluded. Rates use bits per second, sampled about once a second. Both lines share the peak of the selected range. Drag to zoom. Gaps indicate unavailable readings.');
   explain($('plan-age'), 'plan-age-help', 'The time shown is the gap between the end of the latest recorded minute and the latest live reading. Plan records one minute at a time. PaperMCDash checks for completed minutes every 30 seconds, so the gap can exceed a minute. Live graphs update independently.');
   let planKey;
   function renderPlan(report) {
@@ -1519,7 +1767,7 @@ function setupHealth() {
     }
     if (report?.live) {
       const last = history.at(-1)?.time || 0;
-      history = history.filter(point => p.time - point.time <= 120000);
+      history = history.filter(point => p.time - point.time <= 605000);
       for (const point of report.samples) {
         if (point.time > last) history.push({ ...point, instant: point === p ? report.stats?.instant : null });
       }
@@ -1529,11 +1777,12 @@ function setupHealth() {
     renderPlayers();
     pressure = latest && tickPressure(p, latest.stats);
     renderTicks(latest);
-    renderBandwidth(history);
+    renderBandwidth(frozenHistory || history, history.at(-1));
     $('bandwidth-fold').hidden = $('bandwidth').hidden;
     renderPlan(latest);
     renderProfile(latest?.profile);
     panel.hidden = !report && !error;
+    healthRange.controls.hidden = !latest;
     values.hidden = !latest;
     button.hidden = readOnly || !latest;
     if (!latest) {
@@ -1638,85 +1887,29 @@ function setupHealth() {
 }
 
 function subscribeHealth(render) {
-  let socket, reconnect, watchdog, fallback;
-  let live = false;
-  let retry = 1000;
-  let stopped = false;
-  let streaming = false;
-
-  // A reverse proxy may allow HTTP but block WebSocket upgrades.
-  async function poll() {
-    if (stopped || streaming) return;
+  let live = false, lastReport;
+  function update(report, error) {
+    if (!report?.live || report.uptime < lastReport?.uptime) healthClock = undefined;
+    if (report?.live) healthClock = extendPlot(healthClock, report.samples.at(-1).time, playbackDelay(report));
+    lastReport = report;
+    live = Boolean(report?.live);
+    render(report, error);
+  }
+  reducedMotion.addEventListener('change', () => { if (live) update(lastReport); });
+  livePage.on('health', report => {
+    if (report?.error) update(null, report.error);
+    else update(report);
+  });
+  livePage.watch('healthFallback', async () => {
+    if (livePage.streaming) return;
     try {
-      const report = await request('/api/health', { signal: AbortSignal.timeout(6000) });
-      if (!stopped && !streaming) { live = !!report?.live; render(report); }
+      const report = await request('/api/health', {signal:AbortSignal.timeout(6000)});
+      if (!livePage.streaming) update(report);
     } catch (error) {
-      if (!stopped && !streaming) render(null, error.message);
-    } finally {
-      if (!stopped && !streaming) fallback = setTimeout(poll, live ? 3000 : 10000);
+      if (!livePage.streaming) update(null, error.message);
     }
-  }
-
-  function disconnected() {
-    clearTimeout(watchdog);
-    streaming = false;
-    if (stopped) return;
-    // Avoid starting a fetch when a navigation is closing the socket.
-    if (!fallback) fallback = setTimeout(poll, 150);
-    reconnect = setTimeout(connect, retry);
-    retry = Math.min(30000, retry * 2);
-  }
-
-  function connect() {
-    const url = new URL('/api/health/live', location.href);
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    try {
-      socket = new WebSocket(url);
-    } catch {
-      disconnected();
-      return;
-    }
-    const client = socket;
-    function timeout() {
-      if (socket !== client) return;
-      socket = null;
-      client.close();
-      disconnected();
-    }
-    watchdog = setTimeout(timeout, 6000);
-    client.onmessage = event => {
-      if (socket !== client) return;
-      const report = JSON.parse(event.data);
-      clearTimeout(watchdog);
-      watchdog = setTimeout(timeout, 12000);
-      clearTimeout(fallback);
-      fallback = null;
-      streaming = true;
-      retry = 1000;
-      if (report?.error) render(null, report.error);
-      else render(report);
-    };
-    client.onclose = () => {
-      if (socket === client) disconnected();
-    };
-  }
-  window.addEventListener('pagehide', () => {
-    stopped = true;
-    clearTimeout(reconnect);
-    clearTimeout(watchdog);
-    clearTimeout(fallback);
-    fallback = null;
-    socket?.close();
-    socket = null;
-  });
-  window.addEventListener('pageshow', () => {
-    if (stopped) {
-      stopped = streaming = false;
-      connect();
-    }
-  });
-  connect();
-  return {get stopped() { return stopped; }, get streaming() { return streaming; }};
+  }, () => live ? 1000 : 5000);
+  return livePage;
 }
 
 function renderUpdates() {
@@ -1785,6 +1978,10 @@ async function refreshUpdates() {
     const previousReview = updates.find((item) => item.id === reviewedUpdate);
     updates = next;
     if (page === 'dashboard') renderUpdates();
+    if ($('details').open) {
+      const plugin = state.plugins.find(item => item.filename === selectedFile);
+      if (plugin?.choice?.provider === 'Jenkins') renderDetails(plugin);
+    }
     if ($('update-review').open) {
       const currentReview = updates.find((item) => item.id === reviewedUpdate);
       if (!currentReview) {
@@ -1799,7 +1996,6 @@ async function refreshUpdates() {
 }
 
 async function refresh() {
-  clearTimeout(pollTimer);
   if (pendingRequest) return;
   try {
     const next = await loadInventory();
@@ -1813,7 +2009,7 @@ async function refresh() {
       await refreshUpdateHistory(true).catch((error) => {
         showMessage('updates-feedback', error.message);
       });
-    } else if (page === 'plugins' || page === 'dashboard') {
+    } else if (page === 'plugins' || page === 'dashboard' || (page === 'sources' && state.canStage)) {
       try {
         await refreshUpdates();
       } catch (error) {
@@ -1824,9 +2020,6 @@ async function refresh() {
     scanButton.disabled = false;
     scanStatus.textContent = 'Dashboard connection unavailable';
     showMessage(scanError, error.message);
-  } finally {
-    const queued = updateHistory.some(item => ['publishing', 'queued'].includes(item.status));
-    pollTimer = setTimeout(refresh, state.scanning ? 1000 : queued ? 3000 : 15000);
   }
 }
 
@@ -1863,6 +2056,7 @@ function renderSourceListings(plugin) {
     if (source.tracked) name.append(element('span', 'Tracked', 'badge good'));
     else if (!source.match && !source.confirmed) name.append(element('span', 'Suggested', 'badge review'));
     project.append(name, element('small', source.project));
+    if (source.jenkinsJar) project.append(element('small', source.jenkinsJar));
     if (source.match) {
       project.append(element('small', `Exact ${source.match.digest || 'SHA-512'} match · ${source.match.version}`));
     } else if (source.evidence) {
@@ -1914,10 +2108,25 @@ function renderDetails(plugin) {
     feedback.id = 'manual-stage-feedback';
     feedback.role = 'status';
     feedback.hidden = true;
-    details.append(element('h3', 'Queue a replacement JAR'), stagingControls(`/api/plugins/${plugin.key}/stage`, false, 'details', feedback.id), feedback);
+    const tracked = plugin.sources?.find(source => source.tracked && source.provider === 'Jenkins');
+    const offer = tracked?.release?.download && updates.find(item => item.filename === plugin.filename
+      && item.release.download === tracked.release.download && item.canDownload && !item.skipped && !pendingAttempt(item));
+    details.append(element('h3', 'Queue a replacement JAR'));
+    const endpoint = offer ? `/api/updates/${offer.id}/stage` : `/api/plugins/${plugin.key}/stage`;
+    const controls = stagingControls(endpoint, Boolean(offer), 'details', feedback.id);
+    if (offer) {
+      const download = controls.querySelector('button.primary');
+      download.id = 'jenkins-download';
+      download.dataset.jar = tracked.jenkinsJar || '';
+      download.dataset.url = tracked.url;
+      download.append(element('small', `${offer.release.version} · ${offer.release.artifact}`));
+      download.title = offer.release.artifact;
+    }
+    details.append(controls, feedback);
   }
   $('detail-body').replaceChildren(details);
   $('source-form').hidden = readOnly || !plugin.key || Boolean(plugin.duplicate);
+  syncJenkinsDownload();
 }
 
 function toggleSourceURL() {
@@ -1931,7 +2140,90 @@ function toggleSourceURL() {
   $('source-url-label').hidden = !show;
   $('source-url').hidden = !show;
   $('source-url').required = show;
+  resetJenkinsPicker();
 }
+
+let jenkinsLoad;
+
+function selectedJenkinsJar() {
+  if ($('jenkins-fields').hidden) return '';
+  return $('jenkins-jar').value === 'custom' ? $('jenkins-path').value.trim() : $('jenkins-jar').value;
+}
+
+function syncJenkinsDownload() {
+  const button = $('jenkins-download');
+  if (!button) return;
+  button.hidden = $('jenkins-fields').hidden || button.dataset.jar !== selectedJenkinsJar()
+    || $('source-url').value !== button.dataset.url;
+}
+
+function toggleJenkinsPath() {
+  const custom = !$('jenkins-fields').hidden && $('jenkins-jar').value === 'custom';
+  $('jenkins-path').hidden = !custom;
+  $('jenkins-path').required = custom;
+}
+
+function setJenkinsChoices(paths, selected) {
+  const picker = $('jenkins-jar');
+  const choices = [...new Set(paths)];
+  if (selected && !choices.includes(selected)) choices.unshift(selected);
+  picker.replaceChildren(new Option('Automatic matching', ''), ...choices.map(path => new Option(path, path)),
+    new Option('Enter filename or path…', 'custom'));
+  picker.value = selected;
+  toggleJenkinsPath();
+  syncJenkinsDownload();
+}
+
+function resetJenkinsPicker() {
+  jenkinsLoad?.abort();
+  $('jenkins-load').disabled = false;
+  $('jenkins-status').textContent = '';
+  $('jenkins-path').value = '';
+  const url = $('source-url').value.trim();
+  let path = '';
+  try { path = decodeURIComponent(new URL(url).pathname); } catch { /* Wait for a complete URL. */ }
+  $('jenkins-fields').hidden = $('source-kind').value !== 'project' || !/\/job\/[^/]+/.test(path);
+  toggleJenkinsPath();
+  syncJenkinsDownload();
+  if ($('jenkins-fields').hidden) return;
+  const plugin = state.plugins.find(item => item.filename === selectedFile);
+  const source = plugin?.sources?.find(item => item.provider === 'Jenkins' && item.url === url);
+  const saved = plugin?.choice?.url === url && plugin.choice.jenkinsJar;
+  const pasted = path.match(/\/artifact\/(.+\.jar)$/i)?.[1];
+  setJenkinsChoices(source?.jenkinsJars || [], saved || pasted || '');
+  $('jenkins-load').hidden = Boolean(state.offline);
+  $('jenkins-load').textContent = source?.jenkinsJars?.length ? 'Refresh JARs' : 'Load JARs';
+}
+
+$('source-url').addEventListener('input', resetJenkinsPicker);
+$('source-form').addEventListener('input', () => {
+  $('form-status').textContent = '';
+  syncJenkinsDownload();
+});
+$('jenkins-jar').addEventListener('change', toggleJenkinsPath);
+$('jenkins-load').addEventListener('click', async () => {
+  const controller = new AbortController();
+  jenkinsLoad = controller;
+  $('jenkins-load').disabled = true;
+  $('jenkins-status').textContent = 'Checking the latest successful build…';
+  try {
+    const build = await request('/api/source/jenkins', {
+      method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: $('source-url').value }),
+    });
+    if (controller.signal.aborted) return;
+    const jars = build.jars || [];
+    setJenkinsChoices(jars, selectedJenkinsJar());
+    $('jenkins-status').textContent = jars.length
+      ? `Build #${build.number} · ${jars.length} ${jars.length === 1 ? 'JAR' : 'JARs'} available`
+      : `Build #${build.number} has no plugin JARs.`;
+    $('jenkins-load').textContent = 'Refresh JARs';
+  } catch (error) {
+    if (!controller.signal.aborted) $('jenkins-status').textContent = error.message;
+  } finally {
+    if (!controller.signal.aborted) $('jenkins-load').disabled = false;
+  }
+});
 
 function openDetails(plugin) {
   selectedFile = plugin.filename;
@@ -1945,6 +2237,7 @@ function openDetails(plugin) {
 }
 
 $('details').addEventListener('close', () => {
+  jenkinsLoad?.abort();
   const rows = $(page === 'dashboard' ? 'update-rows' : page === 'sources' ? 'source-rows' : 'rows');
   const button = Array.from(rows.querySelectorAll('button')).find((item) => item.dataset.file === selectedFile);
   (button || $(page === 'dashboard' ? 'update-filter' : page === 'sources' ? 'source-search' : 'search')).focus();
@@ -2158,33 +2451,37 @@ async function setupRepositories() {
     renderRepositories();
     (Array.from($('repo-rows').querySelectorAll('button')).find(button => button.dataset.provider === id) || $('repo-search')).focus();
   });
+  setInterval(refreshLookupCountdowns, 1000);
+  let initial = true;
   showMessage('credential-loading', 'Loading repositories…');
-  try {
-    const [inventory, { providers }] = await Promise.all([loadInventory(), request('/api/credentials')]);
-    const byID = new Map(providers.map(provider => [provider.id, {...provider, plugins: []}]));
-    const key = name => name.toLowerCase().replace(/^gitlab\.com$/, 'gitlab');
-    for (const plugin of inventory.plugins || []) {
-      for (const source of plugin.sources || []) {
-        if (!source.provider || source.provider === 'Local') continue;
-        const id = key(source.provider);
-        if (!byID.has(id)) byID.set(id, { id, name: source.provider, plugins: [] });
-        const repo = byID.get(id);
-        if (!repo.endpoint && source.url?.startsWith('https://')) {
-          try { repo.endpoint = new URL(source.url).origin; } catch { /* No usable provider URL. */ }
+  livePage.watch('inventory credentials', async () => {
+    try {
+      const [inventory, { providers }] = await Promise.all([loadInventory(), request('/api/credentials')]);
+      const byID = new Map(providers.map(provider => [provider.id, {...provider, plugins: []}]));
+      const key = name => name.toLowerCase().replace(/^gitlab\.com$/, 'gitlab');
+      for (const plugin of inventory.plugins || []) {
+        for (const source of plugin.sources || []) {
+          if (!source.provider || source.provider === 'Local') continue;
+          const id = key(source.provider);
+          if (!byID.has(id)) byID.set(id, { id, name: source.provider, plugins: [] });
+          const repo = byID.get(id);
+          if (!repo.endpoint && source.url?.startsWith('https://')) {
+            try { repo.endpoint = new URL(source.url).origin; } catch { /* No usable provider URL. */ }
+          }
+          if (source.tracked) repo.plugins.push(plugin.name || plugin.filename);
         }
-        if (source.tracked) repo.plugins.push(plugin.name || plugin.filename);
       }
+      repositories = [...byID.values()].sort((a,b) => a.name.localeCompare(b.name));
+      for (const repo of repositories) repo.issues = (inventory.lookupIssues || []).filter(issue => key(issue.provider) === repo.id);
+      showMessage('credential-loading', '');
+      renderRepositories();
+      const selected = byID.get(new URLSearchParams(location.search).get('provider'));
+      if (initial && selected) openRepository(selected);
+      initial = false;
+    } catch (error) {
+      showMessage('credential-loading', error.message);
     }
-    repositories = [...byID.values()].sort((a,b) => a.name.localeCompare(b.name));
-    for (const repo of repositories) repo.issues = (inventory.lookupIssues || []).filter(issue => key(issue.provider) === repo.id);
-    showMessage('credential-loading', '');
-    renderRepositories();
-    const selected = byID.get(new URLSearchParams(location.search).get('provider'));
-    if (selected) openRepository(selected);
-    setInterval(refreshLookupCountdowns, 1000);
-  } catch (error) {
-    showMessage('credential-loading', error.message);
-  }
+  });
 }
 
 $('search').addEventListener('input', renderTable);
@@ -2203,7 +2500,6 @@ $('source-filter').addEventListener('change', renderSources);
 $('source-search').addEventListener('input', renderSources);
 $('source-kind').addEventListener('change', toggleSourceURL);
 scanButton.addEventListener('click', async () => {
-  clearTimeout(pollTimer);
   pendingRequest = true;
   scanButton.disabled = true;
   scanStatus.textContent = 'Checking plugins…';
@@ -2213,7 +2509,7 @@ scanButton.addEventListener('click', async () => {
   } catch (error) {
     showMessage(scanError, error.message);
     scanButton.disabled = false;
-    pollTimer = setTimeout(refresh, 15000);
+    setTimeout(refresh, 15000);
     return;
   } finally {
     pendingRequest = false;
@@ -2227,13 +2523,19 @@ $('source-form').addEventListener('submit', async (event) => {
   if (!plugin?.key) return;
   $('save-source').disabled = true;
   $('form-status').textContent = 'Saving…';
+  const input = { key: plugin.key, kind: $('source-kind').value, url: $('source-url').value, jenkinsJar: selectedJenkinsJar() };
   try {
-    await request('/api/source', {
+    const { source } = await request('/api/source', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: plugin.key, kind: $('source-kind').value, url: $('source-url').value }),
+      body: JSON.stringify(input),
     });
-    if (selectedFile === plugin.filename) $('form-status').textContent = 'Source saved.';
+    if (selectedFile === plugin.filename && $('source-url').value === input.url &&
+        $('source-kind').value === input.kind && selectedJenkinsJar() === input.jenkinsJar) {
+      if (source?.provider === 'Jenkins') $('source-url').value = source.url;
+      $('form-status').textContent = 'Source saved.';
+      syncJenkinsDownload();
+    }
     await refresh();
   } catch (error) {
     if (selectedFile === plugin.filename) $('form-status').textContent = error.message;
@@ -2243,7 +2545,17 @@ $('source-form').addEventListener('submit', async (event) => {
 });
 
 let lastConsoleOutput;
-let consoleRefreshTimer;
+let liveConsoleText;
+function displayConsole(text) {
+  const output = $('console-output');
+  const scrollTop = output.scrollTop;
+  output.hidden = false;
+  $('console-status').textContent = 'Following the Paper log';
+  if (lastConsoleOutput === text) return;
+  output.replaceChildren(renderConsoleOutput(text));
+  lastConsoleOutput = text;
+  output.scrollTop = $('console-follow').checked ? output.scrollHeight : scrollTop;
+}
 let consoleLoading = false;
 
 function setupServerControls() {
@@ -2418,16 +2730,9 @@ async function refreshConsole() {
       $('command-heading').textContent = 'RCON commands';
       if (!result.logConfigured) return;
     }
-    const wasHidden = output.hidden;
-    const following = $('console-follow').checked;
-    output.hidden = !result.logConfigured;
-    if (lastConsoleOutput !== result.output) {
-      const scrollTop = output.scrollTop;
-      output.replaceChildren(renderConsoleOutput(result.output));
-      lastConsoleOutput = result.output;
-      output.scrollTop = following ? output.scrollHeight : scrollTop;
-    } else if (following && wasHidden && !output.hidden) {
-      output.scrollTop = output.scrollHeight;
+    output.hidden = !result.logConfigured || !!result.notice;
+    if (result.logConfigured && (!result.notice || liveConsoleText !== undefined)) {
+      displayConsole(liveConsoleText ?? result.output);
     }
   } catch (error) {
     $('console-status').textContent = error.message;
@@ -2437,16 +2742,12 @@ async function refreshConsole() {
   } finally {
     consoleLoading = false;
   }
-  if ($('native-terminal').hidden || $('show-console-tools').getAttribute('aria-expanded') === 'true') {
-    consoleRefreshTimer = setTimeout(refreshConsole, 2000);
-  }
 }
 
 $('show-console-tools').addEventListener('click', event => {
   const button = event.currentTarget;
   const expand = button.getAttribute('aria-expanded') === 'false';
   button.setAttribute('aria-expanded', String(expand));
-  clearTimeout(consoleRefreshTimer);
   if (expand) refreshConsole();
   else {
     $('console-log').hidden = true;
@@ -2552,9 +2853,11 @@ function setupDiscordLink(form, connected, resetDM) {
   feedback.setAttribute('role', 'status');
   panel.append(element('small', connected ? 'Gateway connected' : 'Gateway disconnected'), content, feedback);
   panel.hidden = false;
-  let code = '', timer, generation = 0;
+  let code = '', timer, generation = 0, changing = false;
 
   async function refresh(action, id) {
+    if (!action && changing) return;
+    changing = !!action;
     const current = ++generation;
     clearTimeout(timer);
     if (action) {
@@ -2576,13 +2879,13 @@ function setupDiscordLink(form, connected, resetDM) {
         content.dataset.state = key;
         renderLink(state);
       }
-      if (state.expires) timer = setTimeout(() => refresh(), 3000);
+      if (state.expires) timer = setTimeout(() => refresh(), Math.max(1000, Date.parse(state.expires)-Date.now()+500));
     } catch (err) {
       if (current !== generation) return;
       feedback.textContent = err.message;
       for (const b of content.querySelectorAll('button')) b.disabled = false;
       if (!action) timer = setTimeout(() => refresh(), 10000);
-    }
+    } finally { if (current === generation) changing = false; }
   }
 
   function renderLink({ linked, candidate, expires, access }) {
@@ -2624,10 +2927,9 @@ function setupDiscordLink(form, connected, resetDM) {
       control('Link Discord account', () => refresh('start'), true);
     }
     if (expires) content.append(element('small', 'Expires at ' + new Date(expires).toLocaleTimeString()));
-    if (!connected) content.append(element('small', 'Gateway unavailable when this page loaded. Check the bot connection before linking.'));
     content.append(actions);
   }
-  refresh();
+  livePage.watch('link', () => refresh(), 3000);
 }
 
 function databaseAdvice(rows) {
@@ -2666,51 +2968,71 @@ function databaseAdvice(rows) {
   }
 }
 
+let databaseRange, analysisRange;
 function databaseChart(title, description, value, unit = '', minimum = 0, mode = 'instance') {
   const analysis = mode === 'analysis', schema = mode === 'schema';
   const section = element('section', '', 'inventory');
   const canvas = element('canvas');
   canvas.tabIndex = 0;
-  canvas.setAttribute('aria-label', title + '. Use left and right arrows to inspect samples.');
+  canvas.setAttribute('aria-label', title + '. Use left and right arrows to inspect samples. Drag to zoom.');
+  canvas.title = 'Drag to zoom · Double-click to return to live';
   const output = element('output');
   const range = $(analysis ? 'analysis-range' : 'db-range');
+  const view = analysis ? analysisRange : databaseRange;
   const heading = element('h2');
   section.append(heading, element('p', description), canvas, output);
   $(analysis ? 'analysis-charts' : schema ? 'schema-charts' : 'db-charts').append(section);
-  let points = [], start, end, selected = -1;
+  let points = [], start, end, selected = -1, offset = 0, received, extent, reveal;
+  let peak, target, caption, lastLabel;
+  const gap = analysis ? 1200000 : schema ? 90000 : 25000;
+  view.bind(canvas, () => end + offset, analysis ? 3600000 : schema ? 180000 : 60000, 46, 6);
   const clock = new Intl.DateTimeFormat(undefined, analysis ? {month:'short',day:'numeric'} : {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
   const format = n => n == null ? 'Unavailable' : n.toLocaleString(undefined, {maximumFractionDigits:schema ? 4 : 2}) + unit;
   function draw() {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width || start == null) return;
     const scale = window.devicePixelRatio || 1;
-    canvas.width = width * scale;
-    canvas.height = height * scale;
+    if (canvas.width !== Math.round(width * scale)) canvas.width = Math.round(width * scale);
+    if (canvas.height !== Math.round(height * scale)) canvas.height = Math.round(height * scale);
     const ctx = canvas.getContext('2d');
-    ctx.scale(scale, scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.textAlign = 'left';
     ctx.fillStyle = getComputedStyle(section.querySelector('p')).color;
     ctx.font = '11px system-ui';
-    const data = points.filter(p => p.v != null);
-    const peak = data.reduce((n,p) => Math.max(n,p.v),0);
-    const max = (schema || analysis) && !minimum && peak > 0 && peak < 1 ? peak : Math.max(1,minimum,Math.ceil(peak));
-    const x = t => 46 + (width - 52) * (t - start) / (end - start);
+    const max = extent();
+    const elapsed = performance.now() - received;
+    // Advance the time axis between checks, leaving the unsampled portion blank.
+    const limit = schema || analysis ? 75000 : 20000;
+    offset = reducedMotion.matches || view.fixed ? 0 : Math.min(elapsed, limit);
+    const x = t => 46 + (width - 52) * (t - start - offset) / (end - start);
     const y = v => 12 + (height - 40) * (1 - v / max);
     ctx.strokeStyle = getComputedStyle(section).borderTopColor;
+    ctx.lineWidth = 1;
     for (const v of [0,max / 2,max]) {
       ctx.beginPath(); ctx.moveTo(46,y(v)); ctx.lineTo(width-6,y(v)); ctx.stroke();
       ctx.fillText(String(+v.toPrecision(4)),0,y(v)+4,42);
     }
     for (const [fraction, align] of [[0,'left'],[0.5,'center'],[1,'right']]) {
       ctx.textAlign = align;
-      const t = start + fraction * (end - start);
+      const t = start + offset + fraction * (end - start);
       ctx.fillText(clock.format(t), x(t), height-6);
     }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(45, 10, width - 50, height - 36);
+    ctx.clip();
     ctx.beginPath();
     ctx.strokeStyle = getComputedStyle(canvas).color;
     ctx.lineWidth = 2;
+    const progress = reveal && !reducedMotion.matches && selected < 0 ? Math.min(1, elapsed / 480) : 1;
     let prev;
-    for (const p of data) {
-      if (prev && p.t - prev.t < (analysis ? 1200000 : schema ? 90000 : 25000)) ctx.lineTo(x(p.t),y(p.v));
+    for (const p of points) {
+      if (p.v == null) { prev = undefined; continue; }
+      if (prev && p.t - prev.t < gap) {
+        const u = p === points.at(-1) ? progress : 1;
+        ctx.lineTo(x(prev.t + (p.t-prev.t)*u), y(prev.v + (p.v-prev.v)*u));
+      }
       else { ctx.moveTo(x(p.t),y(p.v)); ctx.lineTo(x(p.t)+1,y(p.v)); }
       prev = p;
     }
@@ -2720,14 +3042,17 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
       ctx.fillStyle = ctx.strokeStyle;
       ctx.fillRect(x(point.t),10,1,height-36);
       if (point.v != null) {ctx.beginPath();ctx.arc(x(point.t),y(point.v),4,0,2*Math.PI);ctx.fill();}
-      output.textContent = new Date(point.t).toLocaleString() + ' · ' + format(point.v);
-    } else {
-      output.textContent = data.length ? 'Latest ' + format(points.at(-1).v) + ' · Peak ' + format(peak) : 'No readings in this range';
     }
+    ctx.restore();
+    const label = point ? new Date(point.t).toLocaleString() + ' · ' + format(point.v) : caption;
+    if (label !== lastLabel) output.textContent = lastLabel = label;
+    if (progress < 1 || max !== target) return true;
+    // At the day/week ranges even one pixel can take several minutes.
+    if (!view.fixed && points.length && elapsed < limit) return Math.min(1000, (end-start) / (32 * Math.max(1,width-52)));
   }
   canvas.onpointermove = e => {
     if (!points.length) return;
-    const time = start + (e.offsetX - 46) / (canvas.clientWidth - 52) * (end - start);
+    const time = start + offset + (e.offsetX - 46) / (canvas.clientWidth - 52) * (end - start);
     const i = points.findIndex(p => p.t >= time);
     const nearest = i < 0 ? points.length-1 : i && time-points[i-1].t < points[i].t-time ? i-1 : i;
     const next = Math.abs(points[nearest].t-time) < Math.max(15000,(end-start)*0.015) ? nearest : -1;
@@ -2740,13 +3065,25 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
     draw();
   };
   canvas.onpointerleave = canvas.onblur = () => {selected=-1; draw();};
-  new ResizeObserver(draw).observe(canvas);
+  new ResizeObserver(() => chartFrames(canvas, draw)).observe(canvas);
   document.addEventListener('appearancechange', draw);
   return (rows, from, to) => {
-    heading.textContent = title + ' · ' + range.selectedOptions[0].textContent;
-    start=from; end=to; selected=-1;
+    const label = view.fixed ? new Date(from).toLocaleString() + ' – ' + new Date(to).toLocaleString() : range.selectedOptions[0].textContent;
+    heading.textContent = title + ' · ' + label;
+    const sameRange = end-start === to-from && to >= end;
+    const inspected = points[selected]?.t;
+    const last = points.at(-1)?.t;
+    start=from; end=to;
+    received = performance.now();
     points=rows.map(r => ({t:r.time,v:analysis || schema || r.Limit ? value(r) : null}));
-    draw();
+    selected = sameRange ? points.findIndex(p => p.t === inspected) : -1;
+    reveal = sameRange && last != null && points.at(-2)?.t === last;
+    const data = points.filter(p => p.v != null);
+    peak = data.reduce((n,p) => Math.max(n,p.v),0);
+    target = (schema || analysis) && !minimum && peak > 0 && peak < 1 ? peak : Math.max(1,minimum,Math.ceil(peak));
+    extent = plotScale(sameRange ? extent : null, target);
+    caption = data.length ? 'Latest ' + format(points.at(-1).v) + ' · Peak ' + format(peak) : 'No readings in this range';
+    chartFrames(canvas, draw);
   };
 }
 
@@ -2821,7 +3158,7 @@ function analysisTable(parent, headers, rows, formats) {
 
 function setupAnalysis() {
   const updateReport = setupDatabaseReport();
-  const view = $('analysis-view'), range = $('analysis-range'), selector = $('analysis-change');
+  const view = $('analysis-view'), selector = $('analysis-change');
   const status = $('analysis-status'), comparison = $('analysis-comparison');
   const graph = (title,desc,key,unit='',max=0) => databaseChart(title,desc,r=>r[key],unit,max,'analysis');
   const charts = [
@@ -2835,7 +3172,7 @@ function setupAnalysis() {
     graph('Online players','Mean player count from live companion readings.','players'),
     databaseChart('Monitor response','Average status query round trip from the dashboard.',r=>r.Probe/r.Samples,' ms',0,'analysis'),
   ];
-  let history = [], changes = [], timer, loading = false;
+  let history = [], changes = [], loading = false;
   const fmt = n => n == null ? '—' : n.toLocaleString(undefined,{maximumFractionDigits:4});
   function compare() {
     comparison.replaceChildren();
@@ -2871,8 +3208,8 @@ function setupAnalysis() {
     comparison.append(element('p',advice));
   }
   function render() {
-    const end = Date.now(), start = end-Number(range.value)*86400000;
-    const rows = history.filter(r=>r.Last>=start);
+    const {start,end} = analysisRange.period(Date.now());
+    const rows = history.filter(r=>r.Last>=start && r.Time<=end);
     const last = rows.at(-1);
     status.textContent = last ? rows.length+' intervals · up to 15 min each · updated '+new Date(last.Last).toLocaleString() : 'Waiting for the first successful database sample.';
     if (last && end-last.Last>150000) status.append(element('p','Sampling delayed. Showing historical readings.'));
@@ -2942,14 +3279,14 @@ function setupAnalysis() {
       updateReport(history);
       render();
     } catch {updateReport([]);status.textContent='Analysis unavailable. Retrying in one minute.';}
-    finally {loading=false;if(!view.hidden) timer=setTimeout(poll,60000);}
+    finally {loading=false;}
   }
+  livePage.watch('schemas', () => { if (!view.hidden) return poll(); }, 60000);
   selector.onchange=compare;
-  range.onchange=render;
+  analysisRange.onChange(render);
   function show(active) {
-    clearTimeout(timer);
     view.hidden=!active;
-    $('db-overview-body').hidden=$('db-range').hidden=$('db-caption').hidden=active;
+    $('db-overview-body').hidden=databaseRange.controls.hidden=$('db-caption').hidden=active;
     $('db-overview').setAttribute('aria-pressed',String(!active));
     $('db-analysis').setAttribute('aria-pressed',String(active));
     if (active) poll();
@@ -2961,7 +3298,7 @@ function setupAnalysis() {
 function setupSchemas() {
   const api = '/api/mariadb/schemas';
   const list = $('schema-list'), filter = $('schema-search'), detail = $('schema-detail');
-  const info = $('schema-info'), summary = $('schema-summary'), range = $('db-range');
+  const info = $('schema-info'), summary = $('schema-summary');
   const mib = 1024 * 1024;
   const size = n => n >= mib ? (n / mib).toFixed(2) + ' MiB' : (n / 1024).toFixed(1) + ' KiB';
   const rate = n => n == null ? '—' : n.toLocaleString(undefined, {maximumFractionDigits:3});
@@ -2976,8 +3313,8 @@ function setupSchemas() {
   ];
   let inventory = [], selected = '', history = [], generation = 0;
   function renderDetail() {
-    const end = Date.now(), start = end - Number(range.value)*60000;
-    const rows = history.filter(r => r.time >= start);
+    const {start,end} = databaseRange.period(Date.now());
+    const rows = history.filter(r => r.time >= start && r.time <= end);
     const total = r => r.Data + r.Index;
     const last = rows.at(-1);
     const parts = [rows.length + ' samples'];
@@ -3036,14 +3373,14 @@ function setupSchemas() {
   }
   filter.oninput = renderList;
   $('schema-close').onclick = () => {select(''); filter.focus();};
-  range.addEventListener('change', () => {if (selected) renderDetail();});
+  databaseRange.onChange(() => {if (selected) renderDetail();});
   async function poll() {
-    let delay = 60000;
+
     try {
       const data = await request(api, {signal:AbortSignal.timeout(8000)});
       if (!data) {
         info.textContent = 'Waiting for a successful MariaDB check.';
-        delay = 15000;
+
         return;
       }
       inventory = Object.entries(data.Databases || {}).sort(([,a],[,b]) => b.Data+b.Index-a.Data-a.Index);
@@ -3054,14 +3391,19 @@ function setupSchemas() {
       if (selected) select(inventory.some(([name]) => name === selected) ? selected : '');
     } catch {
       info.textContent = 'Could not refresh database inventory.';
-    } finally {setTimeout(poll,delay);}
+    }
   }
-  poll();
+  livePage.watch('schemas', poll, 60000);
 }
 
 function setupDatabase() {
-  if ($('schema-panel')) { setupSchemas(); setupAnalysis(); }
-  const range = $('db-range'), caption = $('db-caption');
+  databaseRange = chartRange('db-range', 60000);
+  if ($('schema-panel')) {
+    analysisRange = chartRange('analysis-range', 86400000);
+    setupSchemas();
+    setupAnalysis();
+  }
+  const caption = $('db-caption');
   const charts = [
     databaseChart('Response time','Status query round trip, including connection setup.',r=>r.Latency,' ms'),
     databaseChart('Connections','Open connections as a share of max_connections.',r=>100*r.Connections/r.Limit,'%',100),
@@ -3076,35 +3418,52 @@ function setupDatabase() {
   ];
   let history = [];
   function render() {
-    const end = Date.now(), start = end - Number(range.value)*60000;
+    const {start,end} = databaseRange.period(Date.now());
     const rows = history.filter(r => r.time >= start && r.time <= end);
     const failed = rows.filter(r => !r.Limit).length;
     caption.textContent = rows.length + ' checks · ' + failed + ' failed · 15s interval · 24h retention';
     databaseAdvice(rows);
     for (const chart of charts) chart(rows,start,end);
   }
-  range.onchange = render;
+  databaseRange.onChange(render);
+  function merge(rows) {
+    const points = new Map(history.filter(r => r.time > Date.now()-86400000).map(r => [r.time,r]));
+    for (const r of rows) {
+      const time = Date.parse(r.Checked);
+      points.set(time, {...r,time});
+    }
+    history = [...points.values()].sort((a,b) => a.time-b.time);
+    render();
+  }
+  livePage.on('database', ({sample}) => {
+    if (sample) { merge([sample]); refreshMaria(sample); }
+  });
   async function poll() {
     try {
       const rows = await request('/api/mariadb/history?since=' + (history.at(-1)?.time || 0), {signal:AbortSignal.timeout(10000)});
-      history = history.filter(r => r.time > Date.now()-86400000);
-      for (const r of rows) history.push({...r,time:Date.parse(r.Checked)});
-      render();
-    } catch {
+      merge(rows);
+    } catch (error) {
       caption.textContent = 'History unavailable · retrying in 15s';
       $('db-advice').replaceChildren(element('div','Recommendations paused until history is available.'));
-    } finally {setTimeout(poll,15000);}
+      throw error;
+    }
   }
-  poll();
+  livePage.watch('databaseHistory', poll);
 }
 
-async function refreshMaria() {
+let lastDatabaseCheck = 0, databaseExpiry;
+async function refreshMaria(sample) {
   const badge = $('maria-state'), info = $('maria-info'), grid = $('maria-metrics');
   try {
-    const r = await request('/api/mariadb', {signal: AbortSignal.timeout(6000)});
+    const r = sample || await request('/api/mariadb', {signal: AbortSignal.timeout(6000)});
     if (!r) return;
     const checked = new Date(r.Checked);
-    const stale = Date.now() - checked.getTime() > 45000;
+    if (checked.getTime() < lastDatabaseCheck) return;
+    lastDatabaseCheck = checked.getTime();
+    clearTimeout(databaseExpiry);
+    const age = Date.now() - lastDatabaseCheck;
+    const stale = age >= 45000;
+    if (!stale) databaseExpiry = setTimeout(() => refreshMaria(r), 45000-age);
     badge.textContent = stale ? 'Stale' : r.State;
     badge.className = 'badge ' + (stale || !r.Limit ? 'issue' : r.Issues?.length ? 'review' : 'good');
     const windowLabel = r.Window ? 'Last ' + Math.round(r.Window) + 's' : 'Collecting rates';
@@ -3133,8 +3492,6 @@ async function refreshMaria() {
     badge.textContent = 'Status unavailable';
     badge.className = 'badge issue';
     info.textContent = 'Could not reach the dashboard.';
-  } finally {
-    setTimeout(refreshMaria, 15000);
   }
 }
 
@@ -3184,6 +3541,16 @@ async function setupNotifications() {
   if (settings.mariaEnabled) groups.push(['MariaDB', [
     ['database', 'Database health and recovery', 'Outages, restarts, high latency, connection pressure, slow queries and lock contention.'],
   ]]);
+  const destinations = new Map();
+  livePage.watch('settings gateway', async () => {
+    const next = await request(endpoint);
+    $('notify-crash-warning').hidden = !!next.crashLogAvailable;
+    for (const [channel, update] of destinations) {
+      if (next[channel]) update(next[channel]);
+    }
+    const gateway = $('discord-link')?.querySelector('small');
+    if (gateway && next.gatewayConnected !== undefined) gateway.textContent = next.gatewayConnected ? 'Gateway connected' : 'Gateway disconnected';
+  });
   for (const channel of ['discord', 'discord_dm', 'smtp', 'telegram', 'ntfy', 'sms']) {
     const form = $('notify-' + channel);
     if (!form || !settings[channel]) continue;
@@ -3210,6 +3577,14 @@ async function setupNotifications() {
     }
     if (channel === 'smtp') {
       setupEmail(form, settings[channel], endpoint);
+      destinations.set(channel, next => {
+        const badge = form.querySelector('.badge');
+        const active = next.saved && next.config.events?.length > 0;
+        badge.textContent = !next.saved ? 'Not configured' : active ? 'Active' : 'Paused';
+        badge.classList.toggle('good', !!active);
+        if (next.result && next.result !== settings[channel].result) form.querySelector('[role=status]').textContent = next.result;
+        settings[channel] = next;
+      });
       continue;
     }
     const footer = element('div', '', 'notify-footer');
@@ -3244,6 +3619,14 @@ async function setupNotifications() {
       result.textContent = last;
     }
     render(settings[channel]);
+    let dirty = false;
+    form.addEventListener('input', () => { dirty = true; });
+    destinations.set(channel, next => {
+      result.textContent = next.result;
+      if (dirty || save.disabled) return;
+      if (next.saved !== settings[channel].saved || JSON.stringify(next.config) !== JSON.stringify(settings[channel].config)) render(next);
+      settings[channel] = next;
+    });
     if (channel === 'discord_dm' && settings.gatewayConnected !== undefined) {
       setupDiscordLink(form, settings.gatewayConnected, () => {
         fields.to.dataset.linked = '';
@@ -3264,7 +3647,11 @@ async function setupNotifications() {
           method: deleting ? 'DELETE' : testing ? 'POST' : 'PUT',
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config),
         });
-        if (!testing) render((await request(endpoint))[channel]);
+        if (!testing) {
+          settings[channel] = (await request(endpoint))[channel];
+          render(settings[channel]);
+          dirty = false;
+        }
         const sent = channel === 'sms' ? 'Test accepted by SMS gateway.' : 'Test sent.';
         feedback.textContent = testing ? sent + ' Changes have not been saved.' : deleting ? 'Destination removed.' : 'Settings saved.';
       } catch (error) {
@@ -3281,34 +3668,101 @@ async function setupNotifications() {
 
 if (page === 'database') setupDatabase();
 function setupDashboardPanels() {
-  const compact = matchMedia('(max-width: 760px)').matches;
-  for (const panel of document.querySelectorAll('#updates-view .dash-fold, #updates-view .fold-heading')) {
-    const button = panel.matches('button');
-    const key = 'papermcdash.fold.' + (button ? panel.getAttribute('aria-controls') : panel.id);
-    let open = button || !compact;
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved !== null) open = saved === 'true';
-    } catch {}
-    function remember() {
-      try { localStorage.setItem(key, String(open)); } catch {}
-    }
-    if (button) {
-      function display() {
-        panel.setAttribute('aria-expanded', String(open));
-        $(panel.getAttribute('aria-controls')).hidden = !open;
-      }
-      display();
-      panel.onclick = () => { open = !open; display(); remember(); };
-    } else {
-      panel.open = open;
-      panel.addEventListener('toggle', () => {
-        if (open === panel.open) return;
-        open = panel.open;
-        remember();
-      });
-    }
+  const health = $('health-panels');
+  const heading = $('server-health').querySelector('.fold-heading');
+  const updates = $('release-fold');
+  const reset = $('fit-panels');
+  const sections = [...health.querySelectorAll('.dash-fold')];
+  const panels = [health, ...sections, updates];
+  const manual = new Map();
+  const key = panel => 'papermcdash.fold.' + panel.id;
+  let frame;
+
+  function showHealth(open) {
+    health.hidden = !open;
+    heading.setAttribute('aria-expanded', String(open));
   }
+
+  function remember(panel, open) {
+    manual.set(panel, open);
+    try { localStorage.setItem(key(panel), String(open)); } catch {}
+    reset.hidden = false;
+    scheduleFit();
+  }
+
+  // Native toggle events are asynchronous. Only persist changes the user made.
+  const expected = new Map();
+  function expand(panel, open) {
+    expected.set(panel, open);
+    if (panel.open !== open) panel.open = open;
+  }
+  for (const panel of panels) {
+    try {
+      const saved = localStorage.getItem(key(panel));
+      if (saved !== null) manual.set(panel, saved === 'true');
+    } catch {}
+    if (panel === health) continue;
+    expand(panel, manual.get(panel) ?? true);
+    panel.addEventListener('toggle', () => {
+      if (expected.get(panel) === panel.open) return;
+      expected.set(panel, panel.open);
+      remember(panel, panel.open);
+    });
+  }
+  heading.onclick = () => {
+    showHealth(health.hidden);
+    remember(health, !health.hidden);
+  };
+  reset.hidden = !manual.size;
+  reset.onclick = () => {
+    for (const panel of manual.keys()) {
+      try { localStorage.removeItem(key(panel)); } catch {}
+    }
+    manual.clear();
+    reset.hidden = true;
+    scheduleFit();
+  };
+
+  function automatic(panel) {
+    if (manual.has(panel) || (panel !== health && expected.get(panel) !== panel.open)) return false;
+    if (!panel.contains(document.activeElement)) return true;
+    // Wait until the user leaves the control before hiding it.
+    panel.addEventListener('focusout', scheduleFit, {once: true});
+    return false;
+  }
+
+  function fit() {
+    frame = 0;
+    const bottom = node => node.getBoundingClientRect().bottom + window.scrollY;
+    const height = document.documentElement.clientHeight;
+    // Measure the actual wrapped layout, including optional data and saved panels.
+    showHealth(manual.get(health) ?? true);
+    const overviewFits = health.hidden || $('health-metrics').hidden || bottom($('health-metrics')) <= height;
+    if (!overviewFits && automatic(health) && !sections.some(panel => manual.get(panel)) &&
+        !$('tick-profile').open) showHealth(false);
+    const flexible = health.hidden ? [] : sections.filter(panel => !panel.hidden && automatic(panel));
+    for (const panel of flexible) expand(panel, true);
+    const fitUpdates = automatic(updates);
+    if (fitUpdates) expand(updates, true);
+    // Reserve room for the update filters before expanding health details in page order.
+    let end = bottom(updates.open ? updates.querySelector('.inventory-toolbar') : $('update-table-heading'));
+    const costs = flexible.map(panel => bottom(panel.lastElementChild) - bottom(panel.firstElementChild));
+    for (let i = flexible.length - 1; i >= 0 && end > height; i--) {
+      end -= costs[i];
+      expand(flexible[i], false);
+    }
+    if (fitUpdates) expand(updates, overviewFits && end <= height);
+  }
+
+  function scheduleFit() {
+    if (!frame) frame = requestAnimationFrame(fit);
+  }
+  const observer = new ResizeObserver(scheduleFit);
+  for (const node of document.querySelectorAll('#updates-view > :not(#release-fold), #update-table-heading')) {
+    observer.observe(node);
+  }
+  window.addEventListener('resize', scheduleFit);
+  fit();
 }
 
 if (page === 'dashboard') {
@@ -3316,36 +3770,43 @@ if (page === 'dashboard') {
   setupDashboardPanels();
   setupHealth();
 }
-if ($('maria-state')) refreshMaria();
+if ($('maria-state')) livePage.watch('databaseInitial', refreshMaria);
 if (page !== 'dashboard') document.title = `${$(`nav-${page}`).textContent.trim()} · ${document.title}`;
 if (page === 'console') {
   setupConsoleCompletions($('console-command'), $('console-suggestions'), () => request('/api/console/completions'));
-  refreshConsole();
+  livePage.watch('console', () => {
+    liveConsoleText = undefined;
+    return refreshConsole();
+  }, 2000);
+  livePage.on('log', change => {
+    if (change.missing) {
+      liveConsoleText = undefined;
+      refreshConsole();
+    } else if (change.text !== undefined) {
+      liveConsoleText = livePage.append(liveConsoleText, change, 65536);
+      if (!$('console-log').hidden) displayConsole(liveConsoleText);
+    }
+  });
 } else if (page === 'logs') {
   setupLogHistory();
 } else if (page === 'notifications') {
   setupNotifications();
 } else if (page === 'repositories') {
   setupRepositories();
-} else if (page === 'files') {
-  setupFileManager();
 } else if (page === 'history') {
   setupInstallHistory();
-} else setInterval(refreshLookupCountdowns, 1000);
-if (['dashboard', 'plugins', 'sources'].includes(page)) {
-  refresh();
-} else {
-  // Repositories already loads the full inventory on first open.
-  if (page === 'repositories') setTimeout(refreshSidebar, 15000);
-  else refreshSidebar();
 }
-
-async function refreshSidebar() {
-  try {
+if (['dashboard','plugins','sources'].includes(page)) {
+  setInterval(refreshLookupCountdowns, 1000);
+  livePage.watch('inventory', refresh, () => state.scanning ? 1000 :
+    updateHistory.some(item => ['publishing','queued'].includes(item.status)) ? 3000 : 15000);
+  livePage.on('updates', () => {
+    if (page !== 'sources' || state.canStage) return refreshUpdates().catch(error => showMessage(sourceError, error.message));
+  });
+  if (page === 'dashboard') livePage.on('history', () => refreshUpdateHistory(true).catch(error => showMessage('updates-feedback', error.message)));
+} else if (page !== 'repositories') {
+  const refreshSidebar = livePage.watch('sidebar', async () => {
     renderSidebar(await request('/api/inventory?view=sidebar'));
-  } catch {
-    // Keep the last known count and version until the connection recovers.
-  } finally {
-    setTimeout(refreshSidebar, 15000);
-  }
+  });
+  if (page === 'files') setupFileManager(refreshSidebar);
 }

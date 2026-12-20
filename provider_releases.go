@@ -32,7 +32,7 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 		case "Direct JAR":
 			release, state, err = c.directRelease(ctx, source, plugin)
 		case "Jenkins":
-			release, state, err = c.jenkinsRelease(ctx, source, plugin)
+			release, state, err = c.jenkinsRelease(ctx, listing, plugin)
 		default:
 			release, err = c.mavenRelease(ctx, source)
 		}

@@ -35,6 +35,7 @@ type notificationConfig struct {
 }
 
 type notifier struct {
+	live                   *liveBus
 	maria                  *mariaMonitor
 	gateway                *discordGateway
 	discordToken           string
@@ -74,7 +75,7 @@ func newNotifier(app *dashboard, basic bool) *notifier {
 	if app.oidc != nil {
 		realm = "oidc:" + app.oidc.config.issuer + "\x00" + app.oidc.config.client
 	}
-	return &notifier{store: app.credentials, auth: app.oidc, basic: basic, directory: app.state.Directory, console: app.console,
+	return &notifier{live: &app.live, store: app.credentials, auth: app.oidc, basic: basic, directory: app.state.Directory, console: app.console,
 		scope: fmt.Sprintf("%x", sha256.Sum256([]byte(realm+"\x00"+app.state.Directory))), name: app.branding.displayName(),
 		discordToken: strings.TrimSpace(os.Getenv("PPU_DISCORD_BOT_TOKEN")),
 		smtp:         smtpFromEnv(), sms: smsFromEnv(), send: sendNotification, lastTest: make(map[string]time.Time)}
@@ -170,7 +171,11 @@ func (n *notifier) save(ctx context.Context, owner string, c notificationConfig,
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	n.live.publish("settings:" + owner)
+	return nil
 }
 
 func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {

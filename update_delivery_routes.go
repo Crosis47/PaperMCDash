@@ -116,7 +116,7 @@ func (app *dashboard) writeStagedUpdate(w http.ResponseWriter, r *http.Request, 
 			values, _ := app.credentials.active(r.Context())
 			auth = values.authorization(githubAPI)
 		}
-		source, err = downloadUpdate(r.Context(), update.Release, auth)
+		source, err = app.downloadUpdate(r.Context(), update.Release, auth)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
 			return

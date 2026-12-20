@@ -58,16 +58,23 @@ func TestPlayerListAccess(t *testing.T) {
 		w := httptest.NewRecorder()
 		server.Config.Handler.ServeHTTP(w, req)
 		check(w.Body.String())
-		ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/health/live", &websocket.DialOptions{HTTPHeader: headers})
-		if err != nil {
-			t.Fatal(err)
+		for _, path := range []string{"/api/health/live", "/api/live?page=dashboard", "/api/live?page=network"} {
+			ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+path, &websocket.DialOptions{HTTPHeader: headers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if path != "/api/health/live" {
+				if _, ready, err := ws.Read(ctx); err != nil || string(ready) != `{"event":"ready"}` {
+					t.Fatalf("%s: %s %v", path, ready, err)
+				}
+			}
+			_, body, err := ws.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(string(body))
+			ws.CloseNow()
 		}
-		defer ws.CloseNow()
-		_, body, err := ws.Read(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		check(string(body))
 	}
 }
 

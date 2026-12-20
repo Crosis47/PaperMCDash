@@ -62,13 +62,67 @@ function chart() {
     window: {}, document: {}, feed: {stopped:false}, graph: {clientWidth: 1000, clientHeight: 64},
     ctx: {setTransform() {}, clearRect() { bars.length = 0; },
       fillRect(x, y, width, height) { if (height < 0) bars.push({x, width, height, color:this.fillStyle}); }},
-    $: () => label, requestAnimationFrame() { return 1; }, label, bars,
-    ticks: [], playback: null, accent: 'blue', danger: 'red', tickSeverity: metrics.tickSeverity,
+    $: () => label, label, bars,
+    ticks: [], playback: null, frozenTicks:null, tickScale:null, reducedMotion:{matches:false}, tickRange:{period:end=>({start:end-10000,end})},
+    accent: 'blue', danger: 'red', tickSeverity: metrics.tickSeverity,
     pressure:false, colors
   };
-  vm.runInNewContext(app.slice(app.indexOf('function tickTime('), app.indexOf('function renderTicks(')), env);
+  vm.runInNewContext(app.slice(app.indexOf('function plotTime('), app.indexOf('const reducedMotion')) +
+    app.slice(app.indexOf('function plotScale('), app.indexOf('let healthClock')) +
+    app.slice(app.indexOf('function bufferTicks('), app.indexOf('function renderTicks(')), env);
+  const buffer = env.bufferTicks;
+  env.bufferTicks = (batch, end, animate) => buffer(batch, env.extendPlot(env.playback, end, animate ? 1000 : 0));
   return env;
 }
+
+test('zoom works in either direction and keeps the minimum interval inside the current view', () => {
+  const env = {};
+  vm.runInNewContext(app.slice(app.indexOf('function selectedPeriod('), app.indexOf('function chartRange(')), env);
+  const period = {start:10000, end:20000};
+  const select = (a,b) => ({...env.selectedPeriod(period, a,b, 500)});
+  assert.deepEqual(select(.25,.75), {start:12500,end:17500});
+  assert.deepEqual(select(.75,.25), select(.25,.75));
+  assert.deepEqual(select(.01,0), {start:10000,end:10500});
+  assert.deepEqual(select(.99,1), {start:19500,end:20000});
+  assert.equal(env.selectedPeriod(period,0,1,15000), undefined);
+});
+
+test('direct and file playback move continuously across irregular reports and stop at the last sample', () => {
+  for (const [interval,delay] of [[250,500],[1000,1400]]) {
+    const g = chart();
+    let end = 10000, clock = g.extendPlot(null,end,delay);
+    for (const jitter of [100,-50,-80,30,90,-90]) {
+      g.time += interval + jitter;
+      const before = g.plotTime(clock);
+      end += interval;
+      clock = g.extendPlot(clock,end,delay);
+      assert.equal(g.plotTime(clock),before);
+      g.time += 16;
+      const step = g.plotTime(clock) - before;
+      assert.ok(step > 14 && step < 18);
+    }
+    g.time += 30000;
+    assert.equal(g.plotTime(clock),end);
+    assert.equal(g.plotTime(g.extendPlot(clock,5000,delay)),5000-delay);
+    assert.equal(g.plotTime(g.extendPlot(clock,end,0)),end);
+  }
+});
+
+test('a fixed tick selection survives live buffer eviction and resumes at the latest reading', () => {
+  const g = chart();
+  g.bufferTicks([10,20,30].map((ms,i) => ({number:i+1,time:1000+i*50,ms})),1200,false);
+  g.frozenTicks = g.ticks.slice();
+  g.tickRange.fixed = {start:525,end:1075};
+  g.tickRange.period = end => g.tickRange.fixed || {start:end-10000,end};
+  g.bufferTicks([{number:1400,time:71000,ms:40}],71100,false);
+  assert.equal(g.ticks.length,1);
+  g.drawTicks();
+  assert.equal(g.label.textContent,'20.00 ms');
+  assert.equal(g.bars.length,2);
+  g.tickRange.fixed = g.frozenTicks = undefined;
+  g.drawTicks();
+  assert.equal(g.label.textContent,'40.00 ms');
+});
 
 test('the same spike changes color with context without altering its height or label', () => {
   const g = chart();
@@ -102,7 +156,7 @@ test('late batches do not snap playback, leak future spikes or double count tick
   assert.equal(g.label.textContent, '120.00 ms');
   assert.equal(g.bars.at(-1).height, -60);
   g.time = 6000;
-  assert.equal(g.tickTime(g.playback), 2450);
+  assert.equal(g.plotTime(g.playback), 2450);
 });
 
 test('long and short ticks have identical widths and spacing across live batches', () => {
@@ -144,5 +198,5 @@ test('snapshot spacing tolerates jitter without bridging missing ticks or stalls
   assert.ok(Math.abs(gap(0) - 0.7) < 0.001);
   assert.ok(Math.abs(gap(1) - 0.7) < 0.001);
   assert.ok(gap(2) > 5 && gap(3) > 25);
-  assert.equal(g.frame, 0);
+  assert.ok(!g.drawTicks());
 });

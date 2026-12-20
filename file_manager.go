@@ -245,15 +245,22 @@ func (m *fileManager) createFolder(w http.ResponseWriter, r *http.Request, root 
 }
 
 func listFiles(w http.ResponseWriter, r *http.Request, root *os.Root, relative string) {
-	info, err := fileInfo(root, relative)
-	if err != nil || !info.IsDir() {
-		fileError(w, cmp.Or(err, errUnsupportedFile))
-		return
-	}
-	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(relative))
+	result, err := directoryEntries(root, relative)
 	if err != nil {
 		fileError(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func directoryEntries(root *os.Root, relative string) ([]fileEntry, error) {
+	info, err := fileInfo(root, relative)
+	if err != nil || !info.IsDir() {
+		return nil, cmp.Or(err, errUnsupportedFile)
+	}
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(relative))
+	if err != nil {
+		return nil, err
 	}
 	result := make([]fileEntry, 0, len(entries))
 	for _, entry := range entries {
@@ -282,7 +289,7 @@ func listFiles(w http.ResponseWriter, r *http.Request, root *os.Root, relative s
 		}
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
-	writeJSON(w, http.StatusOK, result)
+	return result, nil
 }
 
 func openRegularFile(root *os.Root, relative string) (*os.File, os.FileInfo, error) {

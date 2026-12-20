@@ -65,10 +65,11 @@ func artifactURL(provider, value string) bool {
 
 func canDownloadUpdate(release *Release) bool {
 	return release != nil && !release.Premium && validUpdateFilename(release.Artifact) &&
-		(artifactURL(release.Provider, release.Download) || release.Provider == "GitHub" && artifactURL("GitHub", release.githubAsset))
+		(artifactURL(release.Provider, release.Download) || release.Provider == "Jenkins" && release.publicJenkins ||
+			release.Provider == "GitHub" && artifactURL("GitHub", release.githubAsset))
 }
 
-func downloadUpdate(ctx context.Context, release *Release, auth providerAuthorization) (io.ReadCloser, error) {
+func (app *dashboard) downloadUpdate(ctx context.Context, release *Release, auth providerAuthorization) (io.ReadCloser, error) {
 	client := &http.Client{
 		Timeout: 90 * time.Second,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
@@ -86,7 +87,11 @@ func downloadUpdate(ctx context.Context, release *Release, auth providerAuthoriz
 		endpoint = release.githubAsset
 	}
 	target, err := url.Parse(endpoint)
-	if err != nil || !allowedArtifactURL(release.Provider, target) {
+	if err == nil && release.Provider == "Jenkins" && release.publicJenkins && publicSourceURL(target) && app.catalog != nil {
+		// Apply the custom source IP and redirect checks to every hop, including
+		// a fresh DNS resolution between scanning and staging.
+		client = app.catalog.publicClient
+	} else if err != nil || !allowedArtifactURL(release.Provider, target) {
 		return nil, errors.New("this release has no supported direct download")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)

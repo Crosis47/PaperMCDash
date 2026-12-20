@@ -47,6 +47,7 @@ type snapshot struct {
 }
 
 type dashboard struct {
+	live          liveBus
 	branding      branding
 	oidc          *oidcAuth
 	db            *sql.DB
@@ -144,6 +145,7 @@ func run() error {
 		app.provider = newModrinth()
 		app.catalog = newSourceCatalog()
 	}
+	app.credentials.live = &app.live
 	app.notifications = newNotifier(app, password != "")
 	gateway, err := newDiscordGateway(app)
 	if err != nil {
@@ -157,12 +159,16 @@ func run() error {
 		app.notifications.gateway = gateway
 		app.worker.Go(func() { gateway.run(ctx) })
 	}
-	delivery.notify = app.notifications.attempt
+	delivery.notify = func(ctx context.Context, attempt updateAttempt) {
+		app.live.publish("history")
+		app.notifications.attempt(ctx, attempt)
+	}
 	app.worker.Go(func() { app.notifications.run(ctx) })
 	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
 	app.worker.Go(func() { app.monitorUpdates(ctx) })
 	app.startScan()
 	if *interval > 0 {
+		app.worker.Go(func() { app.watchPlugins(ctx) })
 		go func() {
 			ticker := time.NewTicker(*interval)
 			defer ticker.Stop()
@@ -223,6 +229,7 @@ func (app *dashboard) startScanLocked(queueIfRunning bool) {
 		return
 	}
 	app.state.Scanning = true
+	app.live.publish("inventory")
 	app.worker.Go(app.scan)
 }
 
@@ -239,9 +246,13 @@ func (app *dashboard) scan() {
 		app.state.LookupIssues = lookupIssues
 		if scanError == "" {
 			now := time.Now()
+			if app.state.ScannedAt == nil || len(app.state.Plugins) != len(plugins) {
+				app.live.publish("sidebar")
+			}
 			app.state.Plugins, app.state.ScannedAt = plugins, &now
 		}
 		app.state.Scanning = false
+		app.live.publish("inventory")
 		app.mu.Unlock()
 		if app.notifications != nil {
 			app.notifications.scan(app.ctx, plugins, scanError != "" || sourceError != "" || len(lookupIssues) > 0)
@@ -313,6 +324,9 @@ func (app *dashboard) routes(password string) http.Handler {
 	assets, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(assets)
 	api := http.NewServeMux()
+	api.Handle("GET /live.js", static)
+	api.HandleFunc("GET /api/live", app.liveStream(authenticated))
+	api.HandleFunc("GET /api/files/live", app.liveStream(authenticated))
 	api.Handle("GET /network.js", static)
 	api.Handle("GET /errors.js", static)
 	for _, route := range []string{"GET /styles.css", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
@@ -342,6 +356,7 @@ func (app *dashboard) routes(password string) http.Handler {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 	})
 	api.HandleFunc("PUT /api/source", app.updateSource)
+	api.HandleFunc("POST /api/source/jenkins", app.listJenkinsJars)
 	if app.notifications != nil {
 		if monitor := app.notifications.maria; monitor != nil {
 			if authenticated {
@@ -436,7 +451,7 @@ func (app *dashboard) updateSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnsupportedMediaType, "Expected a JSON request")
 		return
 	}
-	var input struct{ Key, Kind, URL string }
+	var input struct{ Key, Kind, URL, JenkinsJar string }
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
@@ -466,6 +481,13 @@ func (app *dashboard) updateSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Choose a project, local management, or automatic discovery")
 		return
 	}
+	if jar := strings.TrimSpace(input.JenkinsJar); jar != "" {
+		if source == nil || source.Provider != "Jenkins" || !validJenkinsJar(jar) {
+			writeError(w, http.StatusBadRequest, "Use a Jenkins job and an exact JAR filename or relative artifact path.")
+			return
+		}
+		source.JenkinsJar = jar
+	}
 	app.mu.Lock()
 	var found bool
 	for i, plugin := range app.state.Plugins {
@@ -484,6 +506,13 @@ func (app *dashboard) updateSource(w http.ResponseWriter, r *http.Request) {
 		for j := range plugins[i].Sources {
 			listing := &plugins[i].Sources[j]
 			listing.Confirmed = source != nil && sourceID(listing.Source, nil) == sourceID(*source, nil)
+			if listing.Confirmed && listing.JenkinsJar != source.JenkinsJar {
+				// Never offer the previous variant while the replacement scan runs.
+				*listing = SourceListing{Source: *source, Confirmed: true, JenkinsJars: listing.JenkinsJars}
+				if plugins[i].Match != nil && plugins[i].Match.Source.Provider == "Jenkins" {
+					plugins[i].Match = nil
+				}
+			}
 		}
 		markTracked(plugins[i].Sources, trackedSource(plugins[i]), nil)
 		app.state.Plugins = plugins
@@ -496,7 +525,7 @@ func (app *dashboard) updateSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Scan for a single valid JAR for this plugin before saving a source")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"saved": true})
+	writeJSON(w, http.StatusOK, map[string]any{"saved": true, "source": source})
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {

@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Choose a time range or drag across a Dashboard, Network or Database chart to zoom in. Related graphs stay aligned while you inspect an interval. Choose **Live** to resume scrolling.
+- Select a specific Jenkins JAR under **Plugins → Details → Track a source**. Download and queue it directly from the dashboard. If a later build is missing the selected variant, the dashboard flags it for review.
+- The sidebar shows the live connection status. Pages use WebSockets for updates, reconnect automatically and fall back to HTTP when needed. Reverse proxies should forward WebSocket upgrades for `/api/live` and `/api/files/live`.
+
+### Changed
+
+- Charts scroll smoothly between readings, including slower file-based updates. Summary metrics still show the latest report. Reduced motion keeps charts in snapshot mode.
+- Dashboard panels adjust to the available window height and remember manual choices. Choose **Fit to window** to restore automatic sizing.
+- The Discord bot clears alert DMs after successful acknowledgements, snoozes, reminders and confirmed update actions. Cancelled or failed actions leave the alert available.
+- Automatic scans detect changes to installed plugin JARs between scheduled checks.
+
 ## [0.2.0-beta.34] - 2026-12-20
 
 ### Fixed

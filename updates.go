@@ -149,7 +149,12 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 		if release == nil || sameVersion(plugin.Name, plugin.Version, release.Version) || compareReleaseVersion(plugin.Name, plugin.Version, release.Version) > 0 {
 			continue
 		}
-		identity, _ := json.Marshal([]string{plugin.Key, sourceID(source.Source, nil), release.Version, release.URL})
+		parts := []string{plugin.Key, sourceID(source.Source, nil), release.Version, release.URL}
+		if source.JenkinsJar != "" {
+			// A skip or pending confirmation for one variant cannot apply to another.
+			parts = append(parts, source.JenkinsJar)
+		}
+		identity, _ := json.Marshal(parts)
 		digest := sha256.Sum256(identity)
 		updates = append(updates, pluginUpdate{
 			plugin: plugin,
@@ -222,5 +227,6 @@ func (app *dashboard) setUpdateSkipped(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Could not save the update preference")
 		return
 	}
+	app.live.publish("updates")
 	writeJSON(w, http.StatusOK, map[string]bool{"saved": true})
 }

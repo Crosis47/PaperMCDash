@@ -55,9 +55,19 @@ function sqlEvidence(sources) {
 }
 
 function setupNetwork() {
-  const details = $('net-details'), filter = $('net-player'), range = $('net-range'), chart = $('net-chart');
+  const details = $('net-details'), filter = $('net-player'), chart = $('net-chart');
+  setupHealthRange();
+  let frozenHistory, frozenSamples;
+  healthRange.onChange(() => {
+    frozenHistory = healthRange.fixed ? frozenHistory || history.slice() : undefined;
+    frozenSamples = healthRange.fixed ? frozenSamples || samples.slice() : undefined;
+    if (report) {
+      renderBandwidth(frozenHistory || history, history.at(-1));
+      draw();
+    }
+  });
   const hostNote = $('net-host').textContent;
-  let report, history = [], samples = [], roster = '', lastUpdate = 0;
+  let report, history = [], samples = [], roster = '', lastUpdate = 0, rateScale;
   const sessions = new Map();
   const allPlayers = [];
   const amount = values => values[2] + values[3];
@@ -89,32 +99,50 @@ function setupNetwork() {
   }
 
   function draw() {
-    if (!chart?.clientWidth || details.hidden) return;
+    if (!report || !chart?.clientWidth || details.hidden) return;
     const width = chart.clientWidth, height = chart.clientHeight, dpr = window.devicePixelRatio || 1;
-    chart.width = Math.round(width*dpr);
-    chart.height = Math.round(height*dpr);
+    if (chart.width !== Math.round(width*dpr)) chart.width = Math.round(width*dpr);
+    if (chart.height !== Math.round(height*dpr)) chart.height = Math.round(height*dpr);
     const ctx = chart.getContext('2d');
-    ctx.scale(dpr,dpr);
-    const span = Number(range.value)*1000, end = report.samples.at(-1).time;
-    const points = samples.filter(p => p.time > end-span);
+    const {start,end} = healthRange.period(report.samples.at(-1).time);
+    const span = end-start;
+    const points = (frozenSamples || samples).filter(p => p.time > start-5000 && p.time <= end);
     let peak = 0;
-    for (const p of points) peak = Math.max(peak,p.rx+p.tx);
+    for (const p of points) if (p.time > end-span) peak = Math.max(peak,p.rx+p.tx);
     $('net-peak').textContent = 'Peak ' + bitRate(peak);
-    $('net-start').textContent = span < 60000 ? '30s ago' : span/60000 + ' min ago';
-    ctx.fillStyle = getComputedStyle(chart).getPropertyValue('--border');
-    for (let i=1;i<4;i++) ctx.fillRect(0,height*i/4,width,1);
+    healthRange.labels($('net-start'), $('net-end'));
+    const border = getComputedStyle(chart).getPropertyValue('--border');
+    rateScale = plotScale(rateScale, peak || 1);
+    // Cache each colour as a single path. A frame only moves and fills the
+    // eight paths, even with ten minutes of readings in the selected range.
+    const paths = packetColors.map(() => new Path2D());
     for (let i=0;i<points.length;i++) {
       const p = points[i], x = width*(1-(end-p.time)/span);
       const step = Math.min(3500,i ? p.time-points[i-1].time : 1000);
-      const w = Math.max(1,width*step/span);
+      const w = width*step/span;
       let y = height;
       p.groups.forEach(([rx,tx],index) => {
         const h = (rx+tx)*(height-4)/(peak || 1);
-        ctx.fillStyle = packetColors[index];
-        ctx.fillRect(x-w,y-h,w,h);
+        if (h) paths[index].rect(x-w,y-h,w,h);
         y -= h;
       });
     }
+    chartFrames(chart, () => {
+      if (!report || !healthClock || details.hidden) return false;
+      const lag = reducedMotion.matches || healthRange.fixed ? 0 : end - plotTime(healthClock);
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.clearRect(0,0,width,height);
+      ctx.fillStyle = border;
+      for (let i=1;i<4;i++) ctx.fillRect(0,height*i/4,width,1);
+      const factor = (peak || 1) / rateScale();
+      ctx.translate(width*Math.max(0,lag)/span,height*(1-factor));
+      ctx.scale(1, factor);
+      paths.forEach((path,index) => {
+        ctx.fillStyle = packetColors[index];
+        ctx.fill(path);
+      });
+      return lag > 0 || factor !== 1;
+    });
   }
 
   function render() {
@@ -126,6 +154,7 @@ function setupNetwork() {
       const selected = filter.value;
       filter.replaceChildren(new Option('All players',''), ...names.map(n => new Option(n,n)));
       if (names.includes(selected)) filter.value = selected;
+      else if (selected) frozenSamples = undefined;
       for (const name of sessions.keys()) if (!names.includes(name)) sessions.delete(name);
     }
     const selected = filter.value ? players.filter(p => p.name === filter.value) : players;
@@ -134,9 +163,9 @@ function setupNetwork() {
     const measured = selected.filter(p => p.traffic).length;
     const available = measured || !selected.length;
     function remember(series, r) {
-      if (series.length && time - series.at(-1).time < 900) return;
+      if (series.length && time === series.at(-1).time) return;
       series.push({time,...r});
-      while (series[0].time <= time - 600000) series.shift();
+      while (series[0].time <= time - 605000) series.shift();
     }
     if (!players.length || players.some(p=>p.traffic)) remember(allPlayers,trafficRates(players));
     const editions = new Map();
@@ -151,6 +180,7 @@ function setupNetwork() {
       return {name:p.name, ping, t, r, rate, total:t ? t.received+t.sent : -1};
     });
     samples = filter.value ? sessions.get(filter.value) || [] : allPlayers;
+    if (healthRange.fixed && !frozenSamples) frozenSamples = samples.slice();
     $('net-rates').textContent = available ? '↓ In ' + bitRate(rates.rx) + '    ↑ Out ' + bitRate(rates.tx) : 'Waiting for player counters';
     $('net-scope').textContent = filter.value || 'All online players';
     draw();
@@ -182,14 +212,16 @@ function setupNetwork() {
   }
 
   if (details) {
-    filter.onchange = render;
-    range.onchange = $('net-sort').onchange = render;
+    healthRange.bind(chart, healthTime, 3000);
+    filter.onchange = () => { frozenSamples = undefined; render(); };
+    $('net-sort').onchange = render;
     new ResizeObserver(draw).observe(chart);
+    document.addEventListener('appearancechange', draw);
   }
   subscribeHealth((next,error) => {
     const time = next?.samples?.at(-1)?.time;
     if (!next?.live || time < history.at(-1)?.time || next.uptime < report?.uptime) {
-      history = []; samples = []; lastUpdate = 0;
+      history = []; samples = []; lastUpdate = 0; rateScale = undefined;
       sessions.clear();
       allPlayers.length = 0;
     }
@@ -201,11 +233,11 @@ function setupNetwork() {
       $('net-host').textContent = 'No live network readings.';
       return;
     }
-    if (time - lastUpdate < 900) return;
+    if (time === lastUpdate) return;
     lastUpdate = time;
-    history = history.filter(p => time-p.time <= 120000);
+    history = history.filter(p => time-p.time <= 605000);
     for (const p of report.samples) if (p.time > (history.at(-1)?.time || 0)) history.push(p);
-    renderBandwidth(history);
+    renderBandwidth(frozenHistory || history, history.at(-1));
     $('net-host').textContent = $('bandwidth').hidden ? 'Waiting for host network counters.' : hostNote;
     $('net-status').textContent = 'Paper ' + report.minecraft + ' · ' + new Date(time).toLocaleTimeString() +
       (details?.hidden ? ' · Player details require roster access.' : !report.pluginTraffic && details ? ' · No traffic details received. Check the companion version and report size.' : '');

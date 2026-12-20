@@ -343,12 +343,14 @@ func (n *notifier) monitorMaria(ctx context.Context) {
 		if err := n.recordMaria(ctx, report); err != nil && ctx.Err() == nil {
 			log.Print("Could not save MariaDB health history")
 		}
+		n.live.publish("database")
 		if (n.auth != nil || n.basic) && report.Limit > 0 && start.Sub(lastInventory) >= 55*time.Second {
 			lastInventory = start
 			n.sampleSchemas(ctx, &schemas, report)
 			if err := n.collectAnalysis(ctx, &analysis, report); err != nil && ctx.Err() == nil {
 				log.Print("MariaDB performance analysis sample unavailable")
 			}
+			n.live.publish("schemas")
 		}
 		select {
 		case <-ctx.Done():

@@ -7,6 +7,13 @@
       <div id="maria-metrics" hidden></div>
     </section>
 {{end}}
+{{define "chart-range"}}
+        <select class="chart-range" id="health-range" aria-label="Graph time range" title="Choose a live range or drag across a graph to zoom">
+          <option value="15">15 seconds</option><option value="30">30 seconds</option>
+          <option value="60">1 minute</option><option value="120" selected>2 minutes</option>
+          <option value="300">5 minutes</option><option value="600">10 minutes</option>
+        </select>
+{{end}}
 {{define "bandwidth"}}
       <section id="bandwidth" aria-label="Network bandwidth" hidden>
         <div class="tick-head">
@@ -17,7 +24,7 @@
         <svg viewBox="0 0 1000 64" preserveAspectRatio="none" aria-hidden="true">
           <path class="rx"></path><path class="tx"></path>
         </svg>
-        <div class="tick-scale"><span>2 min ago</span><span id="network-scale"></span><span>Now</span></div>
+        <div class="tick-scale"><span id="bandwidth-start"></span><span id="network-scale"></span><span id="bandwidth-end"></span></div>
       </section>
 {{end}}
 {{define "health"}}
@@ -26,6 +33,7 @@
         <h2><button type="button" class="fold-heading" aria-controls="health-panels" aria-expanded="true">Server health</button></h2>
         <span id="health-rating" class="badge" title="Based on TPS and MSPT"></span>
         <span id="health-summary"></span>
+        {{template "chart-range" .}}
         <button id="view-players" type="button" aria-haspopup="dialog" hidden>View players</button>
         <button id="empty-restart" type="button" hidden>Restart when empty</button>
       </div>
@@ -35,9 +43,14 @@
         <summary>Tick performance</summary>
       <div id="tick-stats" hidden>
         <div class="tick-live">
-          <div class="tick-head"><strong>Tick duration</strong><span id="tick-latest"></span><small id="tick-mode"></small></div>
-          <canvas id="tick-graph" height="80" aria-label="Individual tick durations over ten seconds, with a 50 millisecond budget"></canvas>
-          <div class="tick-scale"><span id="tick-start">11s ago</span><span>50 ms budget</span><span id="tick-end">1s ago</span></div>
+          <div class="tick-head"><strong>Tick duration</strong><span id="tick-latest"></span><small id="tick-mode"></small>
+            <select class="chart-range" id="tick-range" aria-label="Tick graph time range" title="Choose a live range or drag across the graph to zoom">
+              <option value="2">2s</option><option value="5">5s</option><option value="10" selected>10s</option>
+              <option value="30">30s</option><option value="60">1 min</option>
+            </select>
+          </div>
+          <canvas id="tick-graph" height="80" aria-label="Individual tick durations with a 50 millisecond budget"></canvas>
+          <div class="tick-scale"><span id="tick-start"></span><span>50 ms budget</span><span id="tick-end"></span></div>
           <div id="tps-windows"></div>
         </div>
         <div class="tick-history">
@@ -124,6 +137,7 @@
   {{if .EditorNonce}}<script id="yaml-editor-script" src="/yaml-editor.js" nonce="{{.EditorNonce}}" defer></script>{{end}}
   <script src="/files.js" defer></script>
   {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
+  <script src="/live.js" defer></script>
   <script src="/app.js" defer></script>
   {{if eq .Page "errors"}}<script src="/errors.js" defer></script>{{end}}
   {{if eq .Page "network"}}<script src="/network.js" defer></script>{{end}}
@@ -154,6 +168,7 @@
       <a class="nav-link" id="nav-notifications" href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0"/></svg>Notifications</a>
     </nav>
     <div class="sidebar-footer">
+      <span id="live-status" role="status" hidden></span>
       <div class="appearance">
         <fieldset class="mode-toggle">
           <legend class="sr-only">Appearance mode</legend>
@@ -227,7 +242,7 @@
   </main>
   {{if eq .Page "network"}}
   <main id="network-view" class="layout">
-    <div class="page-heading"><div><h1>Network</h1><p id="net-status" class="directory">Connecting to Paper…</p></div></div>
+    <div class="page-heading"><div><h1>Network</h1><p id="net-status" class="directory">Connecting to Paper…</p></div>{{template "chart-range" .}}</div>
     <section class="inventory">
       {{template "bandwidth" .}}
       <p class="net-note" id="net-host">All applications on the Paper host or container, excluding loopback. Virtual interfaces can count traffic twice.</p>
@@ -237,12 +252,11 @@
       <section class="inventory">
         <div class="inventory-toolbar"><h2>Player traffic</h2>
           <select id="net-player" aria-label="Filter traffic by player"><option value="">All players</option></select>
-          <select id="net-range" aria-label="Packet history range"><option value="30">30 seconds</option><option value="120" selected>2 minutes</option><option value="600">10 minutes</option></select>
         </div>
         <div class="net-plot">
           <div class="tick-head"><strong id="net-rates"></strong><span id="net-peak"></span></div>
           <canvas id="net-chart" aria-label="Combined incoming and outgoing player traffic by packet type"></canvas>
-          <div class="tick-scale"><span id="net-start"></span><span>Combined traffic</span><span>Now</span></div>
+          <div class="tick-scale"><span id="net-start"></span><span>Combined traffic</span><span id="net-end"></span></div>
         </div>
         <div class="table-scroll"><table aria-label="Current packet rates"><thead><tr><th>Packet type</th><th>In</th><th>Out</th><th>Share</th></tr></thead><tbody id="net-groups"></tbody></table></div>
         <p class="net-note">Paper game frames after compression when enabled, excluding framing and transport overhead. History builds while this page is open. The table shows current rates.</p>
@@ -355,7 +369,8 @@
         <h1>Dashboard</h1>
         <p id="updates-status" class="directory" role="status">Loading release checks…</p>
       </div>
-      <div class="update-actions"{{if .ReadOnly}} hidden{{end}}>
+      <div class="update-actions">
+        <button id="fit-panels" type="button" title="Clear saved panel choices and fit the dashboard to the window" hidden>Fit to window</button>
         <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
       </div>
     </div>
@@ -888,6 +903,16 @@
       <label for="source-url" id="source-url-label" hidden>Source URL</label>
       <input type="url" id="source-url" name="url" placeholder="https://…" maxlength="2048" aria-describedby="source-help" hidden>
       <small id="source-help" hidden></small>
+      <div id="jenkins-fields" hidden>
+        <label for="jenkins-jar">Jenkins JAR</label>
+        <div class="jenkins-picker">
+          <select id="jenkins-jar" aria-describedby="jenkins-help"></select>
+          <button type="button" id="jenkins-load">Load JARs</button>
+        </div>
+        <input id="jenkins-path" aria-label="Jenkins JAR filename or path" maxlength="500" placeholder="Example.jar or build/libs/Example.jar" hidden>
+        <small id="jenkins-status" role="status"></small>
+        <small id="jenkins-help">Choose a JAR to download and queue it from the dashboard. Each scan checks the latest successful build for your selection.</small>
+      </div>
       <div class="form-actions"><button id="save-source" class="primary" type="submit">Save source</button><span id="form-status" role="status"></span></div>
     </form>
   </dialog>

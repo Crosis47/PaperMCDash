@@ -31,6 +31,73 @@ type discordGateway struct {
 type discordConfirmation struct {
 	user, action, arg string
 	until             time.Time
+	alert             *discordAlert
+}
+
+// A confirmation comes from a different message. Keep the original DM address
+// with the single-use token, never in a button argument supplied by a client.
+type discordAlert struct {
+	channel, message string
+}
+
+type discordAction struct {
+	*discordGateway
+	alert   *discordAlert
+	handled bool
+}
+
+func (g *discordGateway) action(i *dg.Interaction) *discordAction {
+	a := &discordAction{discordGateway: g}
+	if i == nil || i.Type != dg.InteractionMessageComponent || i.GuildID != "" {
+		return a
+	}
+	m := i.Message
+	if m == nil || m.Author == nil || !m.Author.Bot || m.Author.ID != i.AppID ||
+		m.GuildID != "" || m.WebhookID != "" || m.Flags&dg.MessageFlagsEphemeral != 0 ||
+		m.ChannelID != i.ChannelID || !validDiscordID(m.ChannelID) || !validDiscordID(m.ID) {
+		return a
+	}
+	// Only notification cards have Acknowledge, including cards sent before an upgrade.
+	for _, component := range m.Components {
+		row, ok := component.(*dg.ActionsRow)
+		if !ok {
+			continue
+		}
+		for _, child := range row.Components {
+			if b, ok := child.(*dg.Button); ok && strings.HasPrefix(b.CustomID, "pm:ack:") {
+				a.alert = &discordAlert{channel: m.ChannelID, message: m.ID}
+				return a
+			}
+		}
+	}
+	return a
+}
+
+func (a *discordAction) handledNote(text string) botReply {
+	a.handled = true
+	return note(text)
+}
+
+func (a *discordAction) dismiss(ctx context.Context, s *dg.Session) {
+	if !a.handled || a.alert == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	opt := dg.WithContext(ctx)
+	err := s.ChannelMessageDelete(a.alert.channel, a.alert.message, opt)
+	var rest *dg.RESTError
+	if err == nil || (errors.As(err, &rest) && rest.Message != nil && rest.Message.Code == dg.ErrCodeUnknownMessage) {
+		return
+	}
+	// If deletion is unavailable, remove the alert details and stale action buttons.
+	edit := dg.NewMessageEdit(a.alert.channel, a.alert.message).SetContent("✓ Alert handled.")
+	edit.Components = &[]dg.MessageComponent{}
+	edit.Embeds = &[]*dg.MessageEmbed{}
+	edit.AllowedMentions = &dg.MessageAllowedMentions{}
+	if _, err := s.ChannelMessageEditComplex(edit, opt); err != nil {
+		log.Print("Could not dismiss handled Discord alert")
+	}
 }
 
 func newDiscordGateway(app *dashboard) (*discordGateway, error) {
@@ -129,7 +196,7 @@ func (g *discordGateway) run(ctx context.Context) {
 }
 
 func (g *discordGateway) serve(ctx context.Context, s *dg.Session) {
-	defer g.connected.Store(false)
+	defer g.setConnected(false)
 	s.Identify.Intents = 0
 	s.Identify.Presence.Status = "invisible"
 	s.StateEnabled = false
@@ -169,7 +236,7 @@ func (g *discordGateway) serve(ctx context.Context, s *dg.Session) {
 		if s.Open() == nil {
 			presenceCtx, stopPresence := context.WithCancel(ctx)
 			work.Go(func() { g.presenceLoop(presenceCtx, s) })
-			g.connected.Store(registered)
+			g.setConnected(registered)
 			log.Print("Discord Gateway connected")
 			online := true
 			for online {
@@ -179,7 +246,7 @@ func (g *discordGateway) serve(ctx context.Context, s *dg.Session) {
 					s.Close()
 					return
 				case <-disconnected:
-					g.connected.Store(false)
+					g.setConnected(false)
 					online = false
 				case <-retry.C:
 					if !registered && applicationID != "" {
@@ -200,7 +267,7 @@ func (g *discordGateway) serve(ctx context.Context, s *dg.Session) {
 							}
 						}
 					}
-					g.connected.Store(registered)
+					g.setConnected(registered)
 					if !statusStarted && g.channel != "" {
 						statusStarted = true
 						work.Go(func() { g.statusLoop(ctx, s) })
@@ -218,7 +285,7 @@ func (g *discordGateway) serve(ctx context.Context, s *dg.Session) {
 	}
 }
 
-func (g *discordGateway) confirm(user, action, arg, description string) botReply {
+func (g *discordAction) confirm(user, action, arg, description string) botReply {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
@@ -228,7 +295,7 @@ func (g *discordGateway) confirm(user, action, arg, description string) botReply
 		}
 	}
 	key := rand.Text()
-	g.pending[key] = discordConfirmation{user, action, arg, now.Add(time.Minute)}
+	g.pending[key] = discordConfirmation{user: user, action: action, arg: arg, until: now.Add(time.Minute), alert: g.alert}
 	return botReply{"Confirm action", description + "\nOnly you can confirm within 60 seconds.", []dg.Button{button("Confirm", "confirm", key, dg.DangerButton), button("Cancel", "discard", key, dg.SecondaryButton)}}
 }
 
@@ -285,6 +352,7 @@ func (g *discordGateway) interact(ctx context.Context, s *dg.Session, i *dg.Inte
 		return
 	}
 	var reply = note("Access denied. Check your Discord ID and server roles with the dashboard administrator.")
+	request := g.action(i)
 	if i.GuildID == "" {
 		if member, err := s.GuildMember(g.guild, user, dg.WithContext(ctx)); err == nil {
 			roles = member.Roles
@@ -296,7 +364,7 @@ func (g *discordGateway) interact(ctx context.Context, s *dg.Session, i *dg.Inte
 		if action == "link" && i.GuildID == g.guild && i.Type == dg.InteractionApplicationCommand {
 			reply = g.claimCode(ctx, user, i.Member.User.Username, arg)
 		} else if linked, admin := g.linkAccess(ctx, user); linked {
-			reply = g.dispatch(ctx, user, admin, action, arg)
+			reply = request.dispatch(ctx, user, admin, action, arg)
 		} else {
 			reply = note("Sign in to the dashboard and open Notifications → Discord direct messages to link your account or renew access.")
 		}
@@ -305,5 +373,12 @@ func (g *discordGateway) interact(ctx context.Context, s *dg.Session, i *dg.Inte
 	_, err := s.InteractionResponseEdit(i, &dg.WebhookEdit{Embeds: &embeds, Components: &rows, AllowedMentions: &dg.MessageAllowedMentions{}}, dg.WithContext(ctx))
 	if err != nil {
 		log.Print("Discord interaction response failed")
+	}
+	request.dismiss(ctx, s)
+}
+
+func (g *discordGateway) setConnected(active bool) {
+	if g.connected.Swap(active) != active && g.app != nil {
+		g.app.live.publish("gateway")
 	}
 }

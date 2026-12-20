@@ -1,15 +1,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"sync"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 func (app *dashboard) canSeePlayers(r *http.Request, authenticated bool) bool {
@@ -142,46 +139,7 @@ func (feed *healthFeed) broadcast(data healthMessage) {
 }
 
 func (app *dashboard) healthStream(authenticated bool) http.HandlerFunc {
-	feed := &app.console.feed
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") == "" {
-			writeError(w, http.StatusForbidden, "Missing dashboard origin")
-			return
-		}
-		ws, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer ws.CloseNow()
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-		if app.ctx != nil {
-			stop := context.AfterFunc(app.ctx, cancel)
-			defer stop()
-		}
-		ctx = ws.CloseRead(ctx)
-		updates, unsubscribe := feed.subscribe(app.console.pluginsDir)
-		defer unsubscribe()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case msg := <-updates:
-				if app.oidc != nil && app.oidc.sessionRole(r) == 0 {
-					ws.Close(websocket.StatusPolicyViolation, "Session expired")
-					return
-				}
-				data := msg.public
-				if msg.admin != nil && app.canSeePlayers(r, authenticated) {
-					data = msg.admin
-				}
-				send, stop := context.WithTimeout(ctx, 5*time.Second)
-				err := ws.Write(send, websocket.MessageText, data)
-				stop()
-				if err != nil {
-					return
-				}
-			}
-		}
+		app.streamPage(w, r, livePlan{health: true}, authenticated, true)
 	}
 }

@@ -54,7 +54,7 @@ func gatewayFixture(t *testing.T) *discordGateway {
 }
 
 func TestGatewayPermissionsAndConfirmation(t *testing.T) {
-	g := gatewayFixture(t)
+	g := gatewayFixture(t).action(nil)
 	ctx := t.Context()
 	if ok, _ := g.allowed("stranger", nil); ok {
 		t.Fatal("unknown user allowed")
@@ -124,7 +124,7 @@ func TestGatewayPermissionsAndConfirmation(t *testing.T) {
 }
 
 func TestGatewayAlertControls(t *testing.T) {
-	g := gatewayFixture(t)
+	g := gatewayFixture(t).action(nil)
 	n := g.app.notifications
 	ctx := t.Context()
 	c := notificationConfig{Channel: "discord_dm", To: testAdmin, Events: []string{"crash", "available"}}

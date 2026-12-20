@@ -92,6 +92,7 @@ func validCredential(secret string) bool {
 }
 
 type credentialStore struct {
+	live        *liveBus
 	db          *sql.DB
 	keyPath     string
 	environment credentialValues

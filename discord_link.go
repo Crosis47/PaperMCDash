@@ -128,6 +128,7 @@ func (g *discordGateway) claimCode(ctx context.Context, user, name, code string)
 		c.candidate = discordIdentity{ID: user, Name: name}
 		c.digest = [32]byte{}
 		g.challenges[owner] = c
+		g.app.live.publish("link:" + owner)
 		return note("Return to Notifications and confirm your Discord username and ID before the code expires. No access has been granted yet.")
 	}
 	return note("This code is invalid, expired or already used. Generate a new code in Notifications.")
@@ -266,6 +267,9 @@ func (g *discordGateway) handleLink(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, 400, "Unknown Discord link action.")
 		return
+	}
+	if input.Action != "" {
+		g.app.live.publish("link:" + owner)
 	}
 	if state.Linked != nil {
 		allowed, canAdmin := g.idAccess(state.Linked.ID)

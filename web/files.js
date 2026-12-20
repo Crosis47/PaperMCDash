@@ -1,4 +1,4 @@
-function setupFileManager() {
+function setupFileManager(refreshSidebar) {
   const panel = $('files-panel');
   const status = $('files-status');
   const folderList = $('file-root');
@@ -330,7 +330,9 @@ function setupFileManager() {
     listLoad?.abort();
     const load = new AbortController();
     listLoad = load;
+    deferredEntries = undefined;
     location = target;
+    livePage.start({root:target.root, path:target.path});
     search.disabled = true;
     if (!sameFolder) {
       search.value = '';
@@ -378,6 +380,54 @@ function setupFileManager() {
       if (!load.signal.aborted) $('files-empty').textContent = error.message;
     }
   }
+
+  let deferredEntries;
+  function reconcile(result) {
+    if (search.disabled || panel.hidden) return;
+    if (dragged || uploading || pasting || menu.matches(':popover-open')) {
+      deferredEntries = {location, result};
+      return;
+    }
+    if (JSON.stringify(result) === JSON.stringify(entries)) return;
+    if (activeFile && !activeFile.saving && preview.open) {
+      const current = activeFile.target;
+      const matches = entry => current.root === location.root && current.path === childPath(location.path, entry.name);
+      const previous = entries.find(matches);
+      if (previous && result.find(matches)?.revision !== previous.revision) {
+        previewStatus.textContent = 'File changed outside this editor. Your edits are preserved. Reload to read the current file.';
+        $('file-reload').hidden = false;
+      }
+    }
+    const focused = rows.contains(document.activeElement) && document.activeElement.dataset.name;
+    entries = result;
+    selected = entries.find(entry => entry.name === selected?.name);
+    rememberFolders(location, entries);
+    renderFolders(location);
+    renderEntries();
+    if (focused) [...rows.querySelectorAll('button')].find(b => b.dataset.name === focused)?.focus({preventScroll:true});
+  }
+  function applyDeferred() {
+    const change = deferredEntries;
+    deferredEntries = undefined;
+    if (change?.location === location) reconcile(change.result);
+  }
+  menu.addEventListener('toggle', applyDeferred);
+  document.addEventListener('dragend', applyDeferred);
+  let snapshot;
+  livePage.on('folder', change => {
+    if (change.unavailable) { status.textContent = 'Folder unavailable. Waiting for it to return…'; return; }
+    if (status.textContent.startsWith('Folder unavailable.')) status.textContent = '';
+    if (change.reset) snapshot = new Map();
+    for (const name of change.removed || []) snapshot.delete(name);
+    for (const entry of change.entries) snapshot.set(entry.name, entry);
+    reconcile([...snapshot.values()]);
+  });
+  livePage.watch('fileFallback', async () => {
+    if (livePage.streaming || !location.root || search.disabled || panel.hidden) return;
+    const target = location;
+    const result = await request(api('list', target));
+    if (target === location && !livePage.streaming) reconcile(result);
+  }, 5000);
 
   function browseFromURL() {
     const query = new URLSearchParams(window.location.search);
@@ -576,8 +626,13 @@ function setupFileManager() {
       $('files-logout').hidden = !access.loginEnabled || !canWrite;
       panel.hidden = !roots.length;
       if (roots.length) browseFromURL();
-      else if (!access.configured) status.textContent = 'Set PPU_FILE_ROOTS to choose which folders appear here.';
-      else status.textContent = 'File access requires a local connection, dashboard password, or admin sign-in.';
+      else {
+        // Without a folder there is no live connection to start the sidebar watch.
+        refreshSidebar();
+        status.textContent = access.configured
+          ? 'File access requires a local connection, dashboard password, or admin sign-in.'
+          : 'Set PPU_FILE_ROOTS to choose which folders appear here.';
+      }
       if (new URLSearchParams(window.location.search).has('auth')) {
         const message = element('p', 'Admin sign-in failed or this account has no file access.', 'notice');
         message.setAttribute('role', 'alert');
@@ -585,6 +640,7 @@ function setupFileManager() {
         history.replaceState(history.state, '', '/files');
       }
     } catch (error) {
+      refreshSidebar();
       status.textContent = error.message;
     }
   }
@@ -845,6 +901,7 @@ function setupFileManager() {
       } else status.textContent = message;
     } finally {
       uploading = false;
+      applyDeferred();
       upload.disabled = false;
     }
   }
@@ -910,6 +967,7 @@ function setupFileManager() {
       status.textContent = error.message;
     } finally {
       pasting = false;
+      applyDeferred();
       $('files-paste').disabled = false;
     }
   }
@@ -940,6 +998,7 @@ function setupFileManager() {
       status.textContent = error.message;
     } finally {
       pasting = false;
+      applyDeferred();
       $('files-paste').disabled = false;
     }
   }
@@ -1136,6 +1195,7 @@ function setupFileManager() {
   $('files-logout').addEventListener('click', async () => {
     try {
       await request('/api/files/logout', { method: 'POST' });
+      livePage.close();
       await loadAccess();
     } catch (error) {
       status.textContent = error.message;

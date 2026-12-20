@@ -4,7 +4,14 @@ function setupErrors() {
   const file = $('error-file'), severity = $('error-level'), search = $('error-search');
   const status = $('error-status'), table = $('error-table'), reports = $('crash-select');
   const crashStatus = $('crash-status'), text = $('crash-text');
-  let scan, preview, result;
+  let scan, preview, result, latest;
+  function showLive() {
+    if (!latest || file.value !== 'latest.log') return false;
+    scan?.abort();
+    result = {partial:latest.partial, groups:[...latest.groups.values()].sort((a,b) => b.count-a.count || a.first.localeCompare(b.first))};
+    render();
+    return true;
+  }
 
   function render() {
     if (!result) return;
@@ -21,12 +28,15 @@ function setupErrors() {
         count(matches.length) + (matches.length === 1 ? ' group' : ' groups')
       : 'No matching entries in this log.';
     if (result.partial) status.textContent += ' Partial scan · limited to 16 MiB, 500 groups and 64 KiB per line.';
+    const expanded = new Set([...$('error-rows').querySelectorAll('details[open]')].map(item => item.dataset.group));
     table.hidden = !matches.length;
     $('error-rows').replaceChildren(...matches.map(group => {
       const row = element('tr');
       row.insertCell().textContent = group.source;
       row.insertCell().append(element('span', group.level, group.level.startsWith('WARN') ? 'badge review' : 'badge issue'));
       const details = element('details');
+      details.dataset.group = group.id;
+      details.open = expanded.has(group.id);
       details.append(element('summary', group.message || 'View entry'), element('pre', group.example));
       row.insertCell().append(details);
       row.insertCell().textContent = count(group.count);
@@ -44,6 +54,10 @@ function setupErrors() {
     const name = file.value;
     $('error-log-link').href = '/logs?file=' + encodeURIComponent(name);
     if (!name) { status.textContent = 'No Paper logs found.'; return; }
+    if (livePage.streaming && name === 'latest.log') {
+      if (!showLive()) status.textContent = 'Waiting for the current log…';
+      return;
+    }
     status.textContent = 'Scanning ' + name + '…';
     try {
       const data = await request('/api/console/logs/' + encodeURIComponent(name) + '?errors=1', {signal:controller.signal});
@@ -90,12 +104,23 @@ function setupErrors() {
     } catch (error) { status.textContent = error.message; }
   }
 
-  async function refreshCrashes() {
+  async function refreshCrashes(background = false) {
+    const currentNames = background ? await request('/api/console/crashes') : null;
+    if (background) {
+      const names = currentNames;
+      const last = reports.value;
+      if (last && names.includes(last)) {
+        reports.replaceChildren(new Option('Select a report…', ''), ...names.map(name => new Option(name, name)));
+        reports.value = last;
+        $('crash-count').textContent = '(' + names.length + ')';
+        return;
+      }
+    }
     preview?.abort();
     reports.hidden = text.hidden = true;
     $('crash-count').textContent = '';
     try {
-      const names = await request('/api/console/crashes');
+      const names = currentNames ?? await request('/api/console/crashes');
       $('crash-count').textContent = '(' + names.length + ')';
       if (!names.length) { crashStatus.textContent = 'No server crash reports found.'; return; }
       const last = reports.value;
@@ -115,6 +140,34 @@ function setupErrors() {
   severity.onchange = search.oninput = render;
   reports.onchange = showReport;
   $('refresh-errors').onclick = refresh;
-  refresh();
+  livePage.on('log', change => {
+    if (change.crashes) refreshCrashes(true).catch(() => refreshCrashes());
+    if (change.archives) refreshNames().catch(() => {});
+    if (change.missing) {
+      latest = null;
+      if (file.value === 'latest.log') { table.hidden = true; result = null; status.textContent = 'Waiting for the current log…'; }
+    }
+    if ('groups' in change) {
+      if (change.reset || !latest) latest = {groups:new Map()};
+      for (const id of change.removed || []) latest.groups.delete(id);
+      for (const group of change.groups || []) latest.groups.set(group.id, group);
+      latest.partial = change.partial;
+      showLive();
+    }
+  });
+  async function refreshNames() {
+    const names = await request('/api/console/logs');
+    const last = file.value;
+    file.replaceChildren(...names.map(name => new Option(name,name)));
+    file.disabled = !names.length;
+    if (names.includes(last)) file.value = last;
+    else await loadLog();
+  }
+  livePage.watch('errorFallback', async () => {
+    latest = null;
+    if (!file.options.length) return refresh();
+    await Promise.all([refreshNames(), refreshCrashes(true).catch(() => refreshCrashes())]);
+    if (!livePage.streaming && file.value === 'latest.log') await loadLog();
+  }, 5000);
 }
 setupErrors();

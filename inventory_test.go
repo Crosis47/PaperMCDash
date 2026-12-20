@@ -160,8 +160,13 @@ func TestSidebarInventoryTracksCompletedScans(t *testing.T) {
 	dir := t.TempDir()
 	app := &dashboard{db: db, ctx: t.Context(), state: snapshot{Directory: dir, Offline: true, Minecraft: "26.3"}}
 	handler := app.routes("")
-	check := func(scanned bool, count int) {
+	client, leave := app.live.subscribe([]string{"sidebar"})
+	defer leave()
+	check := func(scanned bool, count int, changed bool) {
 		t.Helper()
+		if got := app.live.take(client)["sidebar"]; got != changed {
+			t.Errorf("sidebar notification = %v, want %v", got, changed)
+		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest("GET", "/api/inventory?view=sidebar", nil))
 		var data map[string]any
@@ -170,12 +175,14 @@ func TestSidebarInventoryTracksCompletedScans(t *testing.T) {
 			t.Fatalf("unexpected sidebar data: %s", rec.Body)
 		}
 	}
-	check(false, 0)
+	check(false, 0, false)
 	app.scan()
-	check(true, 0)
+	check(true, 0, true)
 	writeFile(t, dir, "example.jar", jarBytes(t, map[string]string{"plugin.yml": bukkitFixture}))
 	app.scan()
-	check(true, 1)
+	check(true, 1, true)
+	app.scan()
+	check(true, 1, false)
 }
 
 func TestSourceChoicesPersistAcrossScansAndStayScoped(t *testing.T) {

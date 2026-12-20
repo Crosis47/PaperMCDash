@@ -15,7 +15,7 @@ import (
 	"github.com/Crosis47/PaperMCDash/internal/control"
 )
 
-func (g *discordGateway) dispatch(ctx context.Context, user string, admin bool, action, arg string) botReply {
+func (g *discordAction) dispatch(ctx context.Context, user string, admin bool, action, arg string) botReply {
 	a := g.app
 	switch action {
 	case "status", "performance", "tps":
@@ -55,6 +55,7 @@ func (g *discordGateway) dispatch(ctx context.Context, user string, admin bool, 
 		}
 		log.Printf("Discord admin %s confirmed %s", user, c.action)
 		if c.action == "stage" || c.action == "skip" {
+			g.alert = c.alert
 			return g.applyUpdate(ctx, c.action, c.arg)
 		}
 		return g.control(ctx, c.action, c.arg)
@@ -197,7 +198,7 @@ func updateFingerprint(u pluginUpdate) string {
 	return fmt.Sprintf("%x", sha256.Sum256(append(data, u.plugin.SHA256...)))
 }
 
-func (g *discordGateway) applyUpdate(ctx context.Context, action, selection string) botReply {
+func (g *discordAction) applyUpdate(ctx context.Context, action, selection string) botReply {
 	id, fingerprint, _ := strings.Cut(selection, ":")
 	a := g.app
 	u, ok := g.findUpdate(ctx, id)
@@ -209,7 +210,8 @@ func (g *discordGateway) applyUpdate(ctx context.Context, action, selection stri
 		if err != nil {
 			return note("Could not skip this release.")
 		}
-		return note("Skipped " + u.Name + " " + u.Release.Version + ". Restore it from the dashboard.")
+		a.live.publish("updates")
+		return g.handledNote("Skipped " + u.Name + " " + u.Release.Version + ". Restore it from the dashboard.")
 	}
 	if !discordStageable(u) {
 		return note("Use the dashboard to review this release.")
@@ -219,7 +221,7 @@ func (g *discordGateway) applyUpdate(ctx context.Context, action, selection stri
 		values, _ := a.credentials.active(ctx)
 		auth = values.authorization(githubAPI)
 	}
-	source, err := downloadUpdate(ctx, u.Release, auth)
+	source, err := a.downloadUpdate(ctx, u.Release, auth)
 	if err != nil {
 		return note("Could not download this release. Check the dashboard.")
 	}
@@ -230,7 +232,7 @@ func (g *discordGateway) applyUpdate(ctx context.Context, action, selection stri
 		return note("Staging failed. Check the release and installed JAR in the dashboard.")
 	}
 	if attempt.NeedsReview {
-		return note("Staged. Review this JAR in the dashboard before queuing.")
+		return g.handledNote("Staged. Review this JAR in the dashboard before queuing.")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -242,5 +244,5 @@ func (g *discordGateway) applyUpdate(ctx context.Context, action, selection stri
 	if _, err = d.queue(ctx, saved, filepath.Join(d.stagingDir, saved.ID+".jar")); err != nil {
 		return note("Could not queue the staged JAR. Check update history.")
 	}
-	return note(u.Name + " " + u.Release.Version + " queued for the next restart.")
+	return g.handledNote(u.Name + " " + u.Release.Version + " queued for the next restart.")
 }

@@ -24,6 +24,7 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		provider TEXT NOT NULL,
 		project TEXT NOT NULL,
 		url TEXT NOT NULL,
+		jenkins_jar TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (server_path, plugin_key)
 	);
 	CREATE TABLE IF NOT EXISTS file_versions (
@@ -99,6 +100,14 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		'$.observedAt', strftime('%Y-%m-%dT%H:%M:%SZ','now')) AS BLOB)
 		WHERE status = 'verified' AND json_extract(CAST(record AS TEXT), '$.verifiedAt') IS NULL
 		AND json_extract(CAST(record AS TEXT), '$.observedAt') IS NULL`)
+	// Existing jobs retain automatic artifact matching until an operator selects a JAR.
+	if err == nil {
+		var present bool
+		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('source_choices') WHERE name='jenkins_jar')`).Scan(&present)
+		if err == nil && !present {
+			_, err = db.ExecContext(ctx, `ALTER TABLE source_choices ADD COLUMN jenkins_jar TEXT NOT NULL DEFAULT ''`)
+		}
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -107,7 +116,7 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 }
 
 func sourceChoices(ctx context.Context, db *sql.DB, serverPath string) (map[string]Source, error) {
-	rows, err := db.QueryContext(ctx, `SELECT plugin_key, provider, project, url FROM source_choices WHERE server_path = ?`, serverPath)
+	rows, err := db.QueryContext(ctx, `SELECT plugin_key, provider, project, url, jenkins_jar FROM source_choices WHERE server_path = ?`, serverPath)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +125,7 @@ func sourceChoices(ctx context.Context, db *sql.DB, serverPath string) (map[stri
 	for rows.Next() {
 		var key string
 		var source Source
-		if err := rows.Scan(&key, &source.Provider, &source.Project, &source.URL); err != nil {
+		if err := rows.Scan(&key, &source.Provider, &source.Project, &source.URL, &source.JenkinsJar); err != nil {
 			return nil, err
 		}
 		// Older versions saved job and JAR links as generic websites.
@@ -135,8 +144,9 @@ func saveChoice(ctx context.Context, db *sql.DB, serverPath, key string, source 
 		_, err := db.ExecContext(ctx, `DELETE FROM source_choices WHERE server_path = ? AND plugin_key = ?`, serverPath, key)
 		return err
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO source_choices (server_path, plugin_key, provider, project, url)
-		VALUES (?, ?, ?, ?, ?) ON CONFLICT(server_path, plugin_key) DO UPDATE SET provider = excluded.provider,
-		project = excluded.project, url = excluded.url`, serverPath, key, source.Provider, source.Project, source.URL)
+	_, err := db.ExecContext(ctx, `INSERT INTO source_choices (server_path, plugin_key, provider, project, url, jenkins_jar)
+		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(server_path, plugin_key) DO UPDATE SET provider = excluded.provider,
+		project = excluded.project, url = excluded.url, jenkins_jar = excluded.jenkins_jar`,
+		serverPath, key, source.Provider, source.Project, source.URL, source.JenkinsJar)
 	return err
 }

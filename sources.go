@@ -20,10 +20,11 @@ const providerCacheTTL = 15 * time.Minute
 const modrinthAPI = "https://api.modrinth.com/v2"
 
 type Source struct {
-	Provider string `json:"provider"`
-	Project  string `json:"project,omitempty"`
-	URL      string `json:"url,omitempty"`
-	Evidence string `json:"evidence,omitempty"`
+	Provider   string `json:"provider"`
+	Project    string `json:"project,omitempty"`
+	URL        string `json:"url,omitempty"`
+	JenkinsJar string `json:"jenkinsJar,omitempty"`
+	Evidence   string `json:"evidence,omitempty"`
 }
 
 type Match struct {
@@ -53,11 +54,13 @@ type Release struct {
 	Premium       bool                 `json:"premium,omitempty"`
 	Artifacts     []repositoryDownload `json:"artifacts,omitempty"`
 	githubAsset   string
+	publicJenkins bool   // Only set for an explicitly selected artifact found in public job metadata.
 	Compatibility string `json:"compatibility"`
 }
 
 type SourceListing struct {
 	Source
+	JenkinsJars   []string     `json:"jenkinsJars,omitempty"`
 	Match         *Match       `json:"match,omitempty"`
 	Release       *Release     `json:"release,omitempty"`
 	LatestRelease *Release     `json:"latestRelease,omitempty"`
