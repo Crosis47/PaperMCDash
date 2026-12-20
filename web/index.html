@@ -139,7 +139,10 @@
   {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
   <script src="/live.js" defer></script>
   <script src="/app.js" defer></script>
-  {{if and .AI (not .ReadOnly) (or (eq .Page "assistant") (eq .Page "files"))}}<script src="/ai.js" defer></script>{{end}}
+  {{if and .AI (not .ReadOnly) (or (eq .Page "assistant") (eq .Page "files"))}}
+  <script src="/ai-markdown.js" defer></script>
+  <script src="/ai.js" defer></script>
+  {{end}}
   {{if eq .Page "errors"}}<script src="/errors.js" defer></script>{{end}}
   {{if eq .Page "network"}}<script src="/network.js" defer></script>{{end}}
 </head>
@@ -502,9 +505,15 @@
           <label>Provider<select id="ai-template"></select></label>
           <label>API format<select id="ai-format"><option value="responses">Responses</option><option value="chat">Chat Completions</option><option value="messages">Anthropic Messages</option></select></label>
           <label class="ai-wide">Full API endpoint<input type="url" id="ai-endpoint" required maxlength="2048" placeholder="https://pooler.example.com/v1/responses"></label>
-          <label>Model ID<input id="ai-model" maxlength="200" required placeholder="Enter the model your provider serves"></label>
           <label>API key<input id="ai-key" type="password" autocomplete="new-password" maxlength="4096"></label>
+          <div class="ai-model-picker">
+            <label for="ai-model-list">Model</label>
+            <select id="ai-model-list" required aria-describedby="ai-model-status"></select>
+            <button type="button" id="ai-load-models">Load models</button>
+          </div>
+          <label class="ai-wide" id="ai-manual" hidden>Model ID<input id="ai-model" maxlength="200" placeholder="Enter the model your provider serves"></label>
         </div>
+        <p class="directory" id="ai-model-status" role="status"></p>
         <p class="directory">Shared by dashboard admins. Changing the provider, endpoint or format clears the saved key. Private endpoints must match PPU_AI_TRUSTED_ENDPOINT.</p>
         <label><input id="ai-editor" type="checkbox"> Offer Ask AI in the file editor</label>
         <label><input id="ai-monitor" type="checkbox"> Automatically investigate performance incidents</label>
@@ -514,7 +523,7 @@
     </details>
     <p id="ai-settings-status" class="directory" role="status"></p>
     <details class="inventory ai-card" id="ai-report" hidden>
-      <summary id="ai-report-title"></summary><pre id="ai-findings"></pre>
+      <summary id="ai-report-title"></summary><div id="ai-findings"></div>
       <details><summary>Evidence sent</summary><pre id="ai-evidence"></pre></details>
     </details>
     {{template "chat" .}}
@@ -981,7 +990,17 @@
 </html>
 {{define "chat"}}
 <section class="inventory ai-card" id="ai-chat" aria-label="Ask AI" hidden>
-  <div class="files-actions"><strong id="ai-heading">Ask AI</strong><button type="button" id="ai-clear">Clear chat</button></div>
+  <div class="files-actions"><strong>Ask AI</strong><button type="button" id="ai-clear">Clear chat</button></div>
+  <div class="ai-chat-options">
+    <label>Model<select id="ai-chat-model"></select></label>
+    <label>Reasoning<select id="ai-effort">
+      <option value="">Provider default</option>
+      <option value="none">None</option><option value="minimal">Minimal</option>
+      <option value="low">Low</option><option value="medium">Medium</option>
+      <option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option>
+    </select></label>
+  </div>
+  <p class="directory" id="ai-chat-model-status" role="status" hidden></p>
   <div id="ai-thread" role="log"></div>
   <form id="ai-question" method="post">
     <textarea id="ai-prompt" aria-label="Question" rows="4" maxlength="12000" placeholder="{{if eq .Page "files"}}What does this setting do?{{else}}What would you like to check on your server?{{end}}" required></textarea>

@@ -136,15 +136,18 @@ Both integrations start disabled. You can run either one independently. Neither 
 ### Dashboard and editor
 
 1. Enable dashboard OIDC or `PPU_PASSWORD`. Set `PPU_AI_ENABLED=true` and restart the dashboard without `-offline`. Use HTTPS for remote access. Only dashboard admins can see **Ask AI**.
-2. Under **Ask AI → Provider settings**, choose a preset or **Custom**. Enter the complete API endpoint, the model ID served by that endpoint, and an API key if required. **Codex Pooler** uses the Responses format by default. Enter your own Pooler URL ending in `/v1/responses`. Custom endpoints can use Responses, Chat Completions or Anthropic Messages. This version expects a non-streaming JSON response.
+2. Under **Ask AI → Provider settings**, choose a preset or **Custom**. Enter the complete API endpoint and an API key if required. **Codex Pooler** uses the Responses format by default. Enter your own Pooler URL ending in `/v1/responses`. Custom endpoints can use Responses, Chat Completions or Anthropic Messages. This version expects a non-streaming JSON response.
 3. For a private endpoint, a nonstandard port or HTTP, set `PPU_AI_TRUSTED_ENDPOINT` in the deployment to the **exact** URL entered in the dashboard. For example, an Ollama service on the same private Compose network could use `http://ollama:11434/v1/chat/completions`. Loopback in Docker points to the dashboard container. Use HTTP only on a trusted local network. Other endpoints must use public HTTPS on port 443. Redirects are rejected.
-4. Save the settings. To try a question without attaching server data, leave both context boxes clear in a new chat. Choose **Preview request**, check the destination and text, then **Send to provider**. Provider charges and retention policies may apply.
+4. Choose **Load models** and select a model from the provider’s list. This requests the corresponding `/models` endpoint without sending a prompt or server data. If the provider does not list your model, choose **Enter ID manually**.
+5. Save the settings. To try a question without attaching server data, leave both context boxes clear in a new chat. Choose **Preview request**, check the destination and text, then **Send to provider**. Provider charges and retention policies may apply.
 
 Admins share the provider settings. The dashboard encrypts the settings and latest investigation in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears the settings and report. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
 
 Chats live in the current page. Up to six previous exchanges, including attached text, accompany follow-ups. **Clear chat** removes that context. The preview masks common credentials, but may miss unusual secrets. Review all text before sending. The provider also receives a fixed instruction to give advisory recommendations and treat attachments as untrusted data.
 
 Enable **Offer Ask AI in the file editor** separately. When editing a writable file, select the relevant lines and choose **Ask AI**. For example, ask “I'm setting up ExamplePlugin 1.2. Which options here would I change to enable per-world permissions?” You can share selected text, the entire current draft, or just your question. The assistant receives no other files. If it returns one fenced code block for an unchanged, unredacted attachment, **Apply to draft and review** opens the usual diff. Check the rest of the file, undo in the editor if needed, and use the normal **Save** button when ready.
+
+Use **Model** and **Reasoning** in either chat header to change how the next question is answered. Opening a configured chat requests the provider’s model list. If the list is unavailable, the saved model remains usable. Switching models resets reasoning to **Provider default**, which omits the effort setting. Supported levels vary by model. These choices leave the shared default and automatic investigations unchanged.
 
 ### Automatic investigations
 

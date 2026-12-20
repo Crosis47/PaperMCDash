@@ -357,6 +357,8 @@ func (app *dashboard) routes(password string) http.Handler {
 	app.branding.registerRoutes(api, app.oidc, app.notifications, app.assistant != nil)
 	if app.assistant != nil {
 		api.Handle("GET /ai.js", static)
+		api.Handle("GET /ai-markdown.js", static)
+		api.Handle("GET /ai-markdown.js.LEGAL.txt", static)
 		api.HandleFunc("/api/ai/", app.assistant.handle)
 	}
 	if app.oidc != nil {

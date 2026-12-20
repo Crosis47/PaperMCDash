@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Ask AI conversations and investigation reports now render Markdown tables, headings, lists, links and code blocks.
+- Choose a model and reasoning level directly in the dashboard and file editor Ask AI panels. Provider settings also include a model list and manual ID entry for the shared default.
+
 ## [0.2.0-beta.37] - 2026-12-20
 
 ### Added

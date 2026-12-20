@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -80,9 +81,7 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 		if err := c.validate(); err != nil {
 			return err
 		}
-		if c.Key == "" && a.cfg.Key != "" && c.Endpoint == a.cfg.Endpoint && c.Format == a.cfg.Format && c.Provider == a.cfg.Provider {
-			c.Key = a.cfg.Key
-		}
+		c.reuseKey(a.cfg)
 		c.Revision = rand.Text()
 		store := a.app.credentials
 		store.mu.Lock()
@@ -103,6 +102,8 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 }
 
 type aiQuestion struct {
+	Model    string      `json:"model,omitempty"`
+	Effort   string      `json:"effort,omitempty"`
 	Revision string      `json:"revision"`
 	Messages []aiMessage `json:"messages"`
 	Health   bool        `json:"health"`
@@ -177,6 +178,26 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	switch route {
+	case "POST /api/ai/models":
+		var input aiConfig
+		if !decode(&input) {
+			return
+		}
+		if input.Revision != cfg.Revision {
+			writeError(w, 409, "Provider settings changed. Reload before listing models.")
+			return
+		}
+		if err := input.validateProvider(); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		input.reuseKey(cfg)
+		ids, err := input.models(ctx)
+		if err != nil {
+			writeError(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, ids)
 	case "PUT /api/ai/settings", "DELETE /api/ai/settings":
 		var input aiConfig
 		if !decode(&input) {
@@ -194,6 +215,18 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if cfg.Revision == "" || cfg.Revision != q.Revision {
 			writeError(w, 409, "Provider settings changed. Reload before sending.")
+			return
+		}
+		// Only override the per-request copy. Investigations use the saved default.
+		if q.Model != "" {
+			if len(q.Model) > 200 || strings.TrimSpace(q.Model) != q.Model || strings.ContainsAny(q.Model, "\r\n") {
+				writeError(w, 400, "Invalid model ID.")
+				return
+			}
+			cfg.Model = q.Model
+		}
+		if !validEffort(cfg.Format, q.Effort) {
+			writeError(w, 400, "Choose a supported reasoning level.")
 			return
 		}
 		preview := r.URL.Path == "/api/ai/preview"
@@ -217,7 +250,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		defer context.AfterFunc(generation, cancel)()
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
-		answer, err := cfg.ask(ctx, messages)
+		answer, err := cfg.askWithEffort(ctx, messages, q.Effort)
 		if err != nil {
 			writeError(w, 502, err.Error())
 			return

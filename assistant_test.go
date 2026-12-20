@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,8 +93,21 @@ func TestAIConversation(t *testing.T) {
 	}
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		if r.URL.Path == "/v1/models" {
+			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer private-key-value" {
+				t.Error("model discovery did not use expected credentials")
+			}
+			io.WriteString(w, `{"data":[{"id":"z"},{"id":"a"},{"id":"z"},{"id":"private-key-value"}]}`)
+			return
+		}
+		n := calls.Add(1)
 		data, _ := io.ReadAll(r.Body)
+		if n == 1 && (bytes.Contains(data, []byte(`"reasoning"`)) || !bytes.Contains(data, []byte(`"model":"test"`))) {
+			t.Error("expected provider defaults")
+		}
+		if n == 2 && (!bytes.Contains(data, []byte(`"reasoning":{"effort":"high"}`)) || !bytes.Contains(data, []byte(`"model":"a"`))) {
+			t.Error("missing chat overrides")
+		}
 		if r.Header.Get("Authorization") != "Bearer private-key-value" || bytes.Contains(data, []byte("private")) || !bytes.Contains(data, []byte("ExamplePlugin")) || !bytes.Contains(data, []byte(`"store":false`)) {
 			t.Error("incorrect request or disclosure")
 		}
@@ -104,7 +118,16 @@ func TestAIConversation(t *testing.T) {
 	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", "")
 	call("PUT", "settings", c, 400)
 	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", c.Endpoint)
+	discovery := c
+	discovery.Model = ""
+	if got := call("POST", "models", discovery, 200); strings.TrimSpace(string(got)) != `["a","z"]` {
+		t.Fatal("expected sorted unique models", string(got))
+	}
 	call("PUT", "settings", c, 200)
+	call("POST", "models", discovery, 409)
+	discovery.Revision = app.assistant.cfg.Revision
+	discovery.Key = ""
+	call("POST", "models", discovery, 200)
 	call("GET", "settings", nil, 200)
 	if err := app.loadAssistant(); err != nil {
 		t.Fatal(err)
@@ -126,6 +149,14 @@ func TestAIConversation(t *testing.T) {
 	if !bytes.Contains(call("POST", "ask", q, 200), []byte("works")) || calls.Load() != 1 {
 		t.Fatal("missing provider response")
 	}
+	q.Model, q.Effort = "a", "invalid"
+	call("POST", "ask", q, 400)
+	q.Effort = "high"
+	call("POST", "preview", q, 200)
+	call("POST", "ask", q, 200)
+	if calls.Load() != 2 || app.assistant.cfg != cfg {
+		t.Fatal("chat changed provider settings or dispatched extra requests")
+	}
 	q.Messages[0].Role = "system"
 	call("POST", "ask", q, 400)
 	cfg.Endpoint = "https://example.org/v1/responses"
@@ -141,6 +172,34 @@ func TestAIConversation(t *testing.T) {
 	}
 }
 
+func TestAIModelDiscovery(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/prefix/v1/models" || r.Header.Get("Authorization") != "" {
+			t.Error("wrong model path or leaked key")
+		}
+		if r.Header.Get("x-api-key") == "mock-key" {
+			io.WriteString(w, `{"data":[{"id":"example"}]}`)
+			return
+		}
+		http.Error(w, "private response", 401)
+	}))
+	defer server.Close()
+	c := aiConfig{Format: "messages", Endpoint: server.URL + "/prefix/v1/messages", Key: "mock-key"}
+	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", c.Endpoint)
+	if ids, err := c.models(t.Context()); err != nil || len(ids) != 1 || ids[0] != "example" {
+		t.Fatal(ids, err)
+	}
+	other := aiConfig{Format: "chat", Endpoint: server.URL + "/prefix/v1/chat/completions"}
+	other.reuseKey(c)
+	if _, err := other.models(t.Context()); err == nil {
+		t.Fatal("private endpoint exception applied to different URL")
+	}
+	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", other.Endpoint)
+	if _, err := other.models(t.Context()); err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "private") {
+		t.Fatal(err)
+	}
+}
+
 func TestAIProviderFormats(t *testing.T) {
 	var redirects atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,11 +209,17 @@ func TestAIProviderFormats(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/messages":
+			if fmt.Sprint(payload["output_config"]) != "map[effort:medium]" {
+				t.Error("missing Messages effort")
+			}
 			if r.Header.Get("x-api-key") != "test-key" || payload["system"] == nil {
 				t.Error("missing Messages header or instructions")
 			}
 			io.WriteString(w, `{"content":[{"type":"text","text":"ok"}]}`)
 		case "/chat":
+			if payload["reasoning_effort"] != "medium" {
+				t.Error("missing chat effort")
+			}
 			if r.Header.Get("Authorization") != "Bearer test-key" || payload["messages"] == nil {
 				t.Error("missing Chat header or messages")
 			}
@@ -169,7 +234,7 @@ func TestAIProviderFormats(t *testing.T) {
 	for _, format := range []string{"messages", "chat", "redirect"} {
 		c := aiConfig{Endpoint: server.URL + "/" + format, Model: "test", Key: "test-key", Format: format}
 		t.Setenv("PPU_AI_TRUSTED_ENDPOINT", c.Endpoint)
-		answer, err := c.ask(t.Context(), []aiMessage{{"user", "hi"}})
+		answer, err := c.askWithEffort(t.Context(), []aiMessage{{"user", "hi"}}, "medium")
 		if format == "redirect" {
 			if err == nil || redirects.Load() != 0 {
 				t.Fatal("followed redirect")
