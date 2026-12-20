@@ -92,10 +92,11 @@ func (c *sourceCatalog) checkPlugin(ctx context.Context, plugin *Plugin, discove
 		listing := &plugin.Sources[i]
 		c.checkRelease(ctx, *plugin, listing, minecraft)
 		if listing.Release != nil && (listing.ReleaseState == "comparison-unknown" || listing.ReleaseState == "newer-release" || listing.ReleaseState == "compatibility-unknown") {
+			installed := listing.installedVersion(plugin.Version)
 			switch {
-			case sameVersion(plugin.Name, plugin.Version, listing.Release.Version):
+			case sameVersion(plugin.Name, installed, listing.Release.Version):
 				listing.ReleaseState = "same-version"
-			case compareReleaseVersion(plugin.Name, plugin.Version, listing.Release.Version) > 0:
+			case compareReleaseVersion(plugin.Name, installed, listing.Release.Version) > 0:
 				listing.ReleaseState = "installed-newer"
 			}
 		}

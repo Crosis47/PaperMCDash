@@ -381,7 +381,7 @@ func (n *notifier) flush(ctx context.Context) error {
 		// Only releases and install attempts need persistent deduplication.
 		if tries == 3 {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM notification_queue WHERE id=? AND
-				(event_id NOT LIKE 'available:%' AND event_id NOT LIKE 'review:%' AND event_id NOT LIKE 'queue:%' AND event_id NOT LIKE 'verified:%' AND event_id NOT LIKE 'failed:%')`, i.id); err != nil {
+				(event_id NOT LIKE 'available:%' AND event_id NOT LIKE 'paper:%' AND event_id NOT LIKE 'review:%' AND event_id NOT LIKE 'queue:%' AND event_id NOT LIKE 'verified:%' AND event_id NOT LIKE 'failed:%')`, i.id); err != nil {
 				return err
 			}
 		}

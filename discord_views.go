@@ -164,7 +164,14 @@ func (g *discordGateway) inventory(ctx context.Context, action, arg string, admi
 		g.app.mu.Unlock()
 		for _, p := range plugins {
 			if strings.EqualFold(p.Name, arg) {
-				msg := "Installed " + p.Version + " · " + strings.Join(p.Authors, ", ") + "\n" + p.Description
+				version := p.Version
+				for _, s := range p.Sources {
+					if s.Tracked {
+						version = s.installedVersion(p.Version)
+						break
+					}
+				}
+				msg := "Installed " + version + " · " + strings.Join(p.Authors, ", ") + "\n" + p.Description
 				for _, s := range p.Sources {
 					msg += "\n" + s.Provider
 					if s.Tracked {

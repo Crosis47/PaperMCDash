@@ -167,6 +167,7 @@ function sourceStatus(plugin) {
   const verified = [...providers].join(', ');
   const suggested = [...suggestions].filter((provider) => !providers.has(provider)).join(', ');
   if (plugin.choice?.provider === 'Local') return ['Locally managed', '', ''];
+  if (plugin.sources?.some(source => source.tracked && source.match)) return ['Exact file match', verified, 'good', suggested];
   if (plugin.choice) return ['Confirmed source', verified, 'good', suggested];
   if (plugin.match) return ['Exact file match', verified, 'good', suggested];
   if (suggested) return ['Suggested match', suggested, 'review'];
@@ -176,7 +177,7 @@ function sourceStatus(plugin) {
 
 function releaseStatus(item) {
   switch (item.releaseState) {
-    case 'current': return item.provider === 'Jenkins' ? ['Up to date', 'good'] : ['Matches installed JAR', ''];
+    case 'current': return ['Up to date', 'good'];
     case 'same-version': return ['Same version installed', ''];
     case 'newer-release': return ['Newer release', 'good'];
     case 'installed-newer': return ['Installed build is newer', ''];
@@ -267,17 +268,18 @@ const filters = {
 };
 
 function installedVersion(plugin) {
-  const build = plugin.sources?.find(source => source.tracked && source.provider === 'Jenkins'
-    && source.match?.digest === 'SHA-256')?.match.version;
-  if (!build || build === plugin.version) return plugin.version;
-  return plugin.version ? `${plugin.version} (${build})` : build;
+  const tracked = plugin.sources?.find(source => source.tracked);
+  const matched = tracked?.releaseState === 'current' ? tracked.release?.version : tracked?.match?.version;
+  if (!matched || matched === plugin.version) return plugin.version;
+  if (tracked.provider === 'Jenkins' && plugin.version) return `${plugin.version} (${matched})`;
+  return matched;
 }
 
 function renderTable() {
   const query = $('search').value.trim().toLowerCase();
   const filter = filters[$('filter').value] || filters.all;
   const results = state.plugins.filter((plugin) => filter(plugin) && [
-    plugin.name, plugin.filename, installedVersion(plugin), ...(plugin.sources || []).flatMap((source) => [
+    plugin.name, plugin.filename, plugin.version, installedVersion(plugin), ...(plugin.sources || []).flatMap((source) => [
       source.provider, source.project, source.jenkinsJar, source.release?.version, source.latestRelease?.version,
     ]),
   ].some((value) => value?.toLowerCase().includes(query)));
@@ -389,7 +391,7 @@ function renderSources() {
     const row = element('tr');
     const title = element('td');
     title.sortValue = name;
-    title.append(element('strong', name), element('small', [plugin.version, plugin.filename].filter(Boolean).join(' · ')));
+    title.append(element('strong', name), element('small', [installedVersion(plugin), plugin.filename].filter(Boolean).join(' · ')));
     const current = element('td');
     const tracked = plugin.sources?.find((source) => source.tracked);
     const [label, , style] = sourceStatus(plugin);
@@ -432,8 +434,9 @@ function renderSources() {
     : 'No plugins found.';
 }
 
-function renderSidebar({minecraft, scannedAt, plugins, pluginCount}) {
-  $('server-version').textContent = minecraft ? `Paper · Minecraft ${minecraft}` : 'Paper server';
+function renderSidebar({minecraft, paper, scannedAt, plugins, pluginCount}) {
+  $('server-version').textContent = paper ? `Paper #${paper.build} · Minecraft ${paper.minecraft}` :
+    minecraft ? `Paper · Minecraft ${minecraft}` : 'Paper server';
   $('plugin-total').textContent = scannedAt ? number.format(pluginCount ?? plugins.length) : '';
 }
 
@@ -2092,8 +2095,10 @@ function renderDetails(plugin) {
   for (const issue of plugin.issues || []) details.append(element('p', issue, 'notice error'));
   details.append(renderSourceListings(plugin));
   const fields = element('dl', '', 'metadata');
+  const installed = installedVersion(plugin);
   for (const [label, value, code] of [
-    ['Installed version', installedVersion(plugin)], ['Descriptor', plugin.descriptor], ['Main class', plugin.main, true], ['API version', plugin.apiVersion],
+    ['Installed version', installed], ['Descriptor version', installed !== plugin.version ? plugin.version : ''],
+    ['Descriptor', plugin.descriptor], ['Main class', plugin.main, true], ['API version', plugin.apiVersion],
     ['Authors', plugin.authors], ['Contributors', plugin.contributors], ['Website', plugin.website], ['BukkitDev URL', plugin.devUrl],
     ['Required plugins', plugin.required], ['Optional plugins', plugin.optional], ['Loads before', plugin.loadBefore], ['Provides', plugin.provides],
     ['Libraries', plugin.libraries], ['Commands', plugin.commands], ['Permissions', plugin.permissions], ['Maven entries', plugin.maven],
@@ -3503,6 +3508,7 @@ async function setupNotifications() {
       ['scan', 'Scan problems and recovery', 'Includes repository lookup failures.'],
     ]],
     ['Server activity', [
+      ['paper', 'Paper updates available', 'Once per newer stable build for your Minecraft version.'],
       ['crash', 'Server crashes and recovery', 'Fatal server errors, watchdog timeouts and successful restarts after a crash. Requires latest.log.'],
       ['heartbeat', 'Companion disconnected or restored'],
       ['tps', 'Low TPS and recovery', 'One-minute TPS below 18 for three checks.'],
@@ -3667,6 +3673,135 @@ async function setupNotifications() {
 }
 
 if (page === 'database') setupDatabase();
+function setupPaperUpdates() {
+  const button = $('paper-status'), panel = $('paper-review'), feedback = $('paper-feedback');
+  const actions = $('paper-actions'), changes = $('paper-changes');
+  let status, busy = false, generation = 0;
+  const newer = s => s.current > 0 && s.latest?.build > s.current;
+  const name = a => 'paper-' + a.minecraft + '-' + a.build + '.jar';
+
+  async function refreshPaper(force = false) {
+    const requestId = ++generation;
+    try {
+      const next = await request('/api/paper');
+      if (requestId !== generation) return;
+      if (!force && status && next.checked === status.checked && next.staged?.sha256 === status.staged?.sha256 &&
+          next.canManage === status.canManage && next.problem === status.problem) return;
+      status = next;
+      button.hidden = !next.minecraft && !next.staged;
+      button.classList.toggle('available', Boolean(newer(next) || next.staged));
+      button.textContent = next.staged ? 'Paper #' + next.staged.build + ' staged' :
+        next.problem ? 'Paper check' : newer(next) ? 'Paper #' + next.latest.build + ' available' :
+        next.current ? 'Paper #' + next.current : 'Paper builds';
+      if (panel.open && !busy) render();
+    } catch (error) {
+      if (requestId !== generation) return;
+      status = {problem:error.message};
+      button.hidden = false;
+      button.textContent = 'Paper check failed';
+      if (panel.open) render();
+    }
+  }
+
+  async function manage(method, artifact, current) {
+    if (busy) return;
+    busy = true;
+    for (const b of actions.querySelectorAll('button')) b.disabled = true;
+    feedback.textContent = method === 'POST' ? 'Downloading and verifying the server JAR…' : 'Removing staged copy…';
+    const params = new URLSearchParams({sha256:artifact.sha256});
+    if (current) params.set('current',current);
+    try {
+      await request('/api/paper/stage?' + params, {method});
+      feedback.textContent = method === 'POST' ? 'Staged and verified. The running server is unchanged.' : 'Staged copy removed.';
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      busy = false;
+      await refreshPaper(true);
+    }
+  }
+
+  function render() {
+    const s = status;
+    const version = (title,value) => {
+      const box = element('div','','review-version');
+      box.append(element('span',title),element('strong',value ? 'Build #' + value : 'Unknown'));
+      return box;
+    };
+    $('paper-version').textContent = s.minecraft ? 'Minecraft ' + s.minecraft + ' · Checked ' + date.format(new Date(s.checked)) : 'Waiting for server information';
+    $('paper-summary').replaceChildren(version(s.source || 'Current',s.current),version('Latest stable',s.latest?.build));
+    actions.replaceChildren();
+    changes.replaceChildren();
+    const hint = $('paper-hint');
+    if (s.problem) hint.textContent = s.problem;
+    else if (!s.current) hint.textContent = 'Install the updated companion, or configure PPU_MINECRAFT and PPU_PAPER_JAR to identify your current Paper build.';
+    else if (!newer(s)) hint.textContent = s.current === s.latest?.build ? 'You have the latest stable build.' : 'Your build is newer than the latest stable build.';
+    else if (s.staged) hint.textContent = 'Staged copy · ' + name(s.staged);
+    else if (s.notifyOnly) hint.textContent = 'Notify-only mode. Use your existing updater to install this build.';
+    else if (s.canManage) hint.textContent = 'Stage a verified copy for manual installation. Staging leaves the running JAR and startup script unchanged.';
+    else hint.textContent = 'A stable update is available. Staging requires administrator access.';
+    if (s.staged) {
+      const a = s.staged;
+      const location = element('details');
+      location.append(element('summary','Staged file details'),element('small',s.stagePath),element('small','SHA-256 · ' + a.sha256));
+      changes.append(location);
+      if (s.minecraft === a.minecraft && s.current && s.current < a.build && a.sha256 === s.latest?.sha256) {
+        hint.append(element('small','Back up your server and stop Paper. Replace the JAR your startup script launches with this copy, keeping its original filename. Start Paper and verify the build here. A restart alone won’t install it.'));
+      } else if (s.minecraft === a.minecraft && s.current === a.build) {
+        hint.append(element('small','This build is installed. You can remove the staged copy.'));
+      } else {
+        hint.append(element('small','The staged copy does not match a current upgrade. Review your server build before using it.'));
+      }
+      const download = element('a','Download staged JAR','page-link');
+      download.href = '/api/paper/stage?sha256=' + a.sha256;
+      download.download = name(a);
+      const remove = element('button','Remove staged copy');
+      remove.onclick = () => manage('DELETE',a);
+      actions.append(download,remove);
+    } else if (newer(s) && s.canManage) {
+      const stage = element('button','Stage Paper #' + s.latest.build,'primary');
+      stage.onclick = () => manage('POST',s.latest,s.current);
+      actions.append(stage);
+    }
+    if (s.latest && s.staged?.sha256 !== s.latest.sha256) {
+      const file = element('details');
+      file.append(element('summary',name(s.latest) + ' · ' + (s.latest.size/1048576).toFixed(1) + ' MiB'),
+        element('small','SHA-256 · ' + s.latest.sha256));
+      changes.append(file);
+    }
+    const source = link('PaperMC downloads ↗','https://papermc.io/downloads/paper');
+    source.className = 'page-link';
+    changes.append(source);
+    if (!s.changes?.length) return;
+    changes.append(element('h3',newer(s) ? 'Changes since build #' + s.current : 'Latest stable changes'));
+    for (const [i,b] of s.changes.entries()) {
+      const details = element('details');
+      details.open = i === 0;
+      details.append(element('summary','#' + b.id + ' · ' + date.format(new Date(b.time)) + (b.channel === 'STABLE' ? '' : ' · ' + b.channel)));
+      const list = element('ul');
+      for (const c of b.commits || []) {
+        const item = element('li',c.message.trim());
+        if (/^[a-f0-9]{40}$/.test(c.sha)) {
+          const commit = link(c.sha.slice(0,7) + ' ↗','https://github.com/PaperMC/Paper/commit/' + c.sha);
+          commit.className = 'page-link';
+          item.append(' ',commit);
+        }
+        list.append(item);
+      }
+      details.append(list.childElementCount ? list : element('small','No change notes published for this build.'));
+      changes.append(details);
+    }
+  }
+  button.onclick = () => {
+    if (!busy) feedback.textContent = '';
+    render();
+    if (busy) for (const b of actions.querySelectorAll('button')) b.disabled = true;
+    panel.showModal();
+    panel.scrollTop = 0;
+  };
+  livePage.watch('paper',refreshPaper,30000);
+}
+
 function setupDashboardPanels() {
   const health = $('health-panels');
   const heading = $('server-health').querySelector('.fold-heading');
@@ -3768,6 +3903,7 @@ function setupDashboardPanels() {
 if (page === 'dashboard') {
   if (location.hash === '#update-history' || location.hash.startsWith('#attempt-')) location.replace('/updates/history' + location.hash);
   setupDashboardPanels();
+  setupPaperUpdates();
   setupHealth();
 }
 if ($('maria-state')) livePage.watch('databaseInitial', refreshMaria);

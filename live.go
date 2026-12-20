@@ -101,7 +101,7 @@ func (app *dashboard) planLive(r *http.Request, authenticated bool) (livePlan, b
 	case "network", "dashboard":
 		p.health = app.console != nil
 		if page == "dashboard" {
-			p.topics = []string{"inventory", "updates"}
+			p.topics = []string{"inventory", "updates", "paper"}
 			if app.canDeliver(r) {
 				p.topics = append(p.topics, "history")
 			}

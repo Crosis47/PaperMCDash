@@ -205,13 +205,13 @@ func (c *sourceCatalog) guizhanRelease(ctx context.Context, source Source, plugi
 			best, bestID, bestPriority, state = candidate, version.ID, priority, status
 		}
 	}
-	if best != nil && match != nil && state == "comparison-unknown" {
+	if best != nil && match != nil {
 		switch {
 		case match.ID == bestID:
 			state = "current"
-		case best.Published.After(match.Date):
+		case state == "comparison-unknown" && best.Published.After(match.Date):
 			state = "newer-release"
-		default:
+		case state == "comparison-unknown":
 			state = "installed-newer"
 		}
 	}

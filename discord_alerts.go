@@ -153,7 +153,12 @@ func (g *discordGateway) prepareAlert(ctx context.Context, owner string, c *noti
 		return false, err
 	}
 	until, _ := strconv.ParseInt(pause, 10, 64)
-	value, err := g.pref(ctx, c.To, kind)
+	// Paper shares the existing update mute control (Discord caps a message at 25 buttons).
+	preference := kind
+	if kind == "paper" {
+		preference = "available"
+	}
+	value, err := g.pref(ctx, c.To, preference)
 	if err != nil {
 		return false, err
 	}
@@ -165,6 +170,8 @@ func (g *discordGateway) prepareAlert(ctx context.Context, owner string, c *noti
 		return false, nil
 	}
 	switch kind {
+	case "paper":
+		card.title = "Paper update"
 	case "available", "review":
 		card.title = "Updates"
 		if update.Release != nil {

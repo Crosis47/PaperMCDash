@@ -33,17 +33,18 @@ const appName = "PaperMCDash"
 var minecraftVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+(?:\.[0-9]+)?$`)
 
 type snapshot struct {
-	HasControl   bool          `json:"hasControl,omitempty"`
-	Plugins      []Plugin      `json:"plugins"`
-	Directory    string        `json:"directory"`
-	Minecraft    string        `json:"minecraft,omitempty"`
-	Offline      bool          `json:"offline"`
-	Scanning     bool          `json:"scanning"`
-	ScannedAt    *time.Time    `json:"scannedAt,omitempty"`
-	ScanError    string        `json:"scanError,omitempty"`
-	SourceError  string        `json:"sourceError,omitempty"`
-	LookupIssues []lookupIssue `json:"lookupIssues,omitempty"`
-	CanStage     bool          `json:"canStage,omitempty"`
+	HasControl   bool            `json:"hasControl,omitempty"`
+	Plugins      []Plugin        `json:"plugins"`
+	Directory    string          `json:"directory"`
+	Minecraft    string          `json:"minecraft,omitempty"`
+	Paper        *installedPaper `json:"paper,omitempty"`
+	Offline      bool            `json:"offline"`
+	Scanning     bool            `json:"scanning"`
+	ScannedAt    *time.Time      `json:"scannedAt,omitempty"`
+	ScanError    string          `json:"scanError,omitempty"`
+	SourceError  string          `json:"sourceError,omitempty"`
+	LookupIssues []lookupIssue   `json:"lookupIssues,omitempty"`
+	CanStage     bool            `json:"canStage,omitempty"`
 }
 
 type dashboard struct {
@@ -56,6 +57,7 @@ type dashboard struct {
 	console       *paperConsole
 	files         *fileManager
 	delivery      *updateDelivery
+	paper         *paperUpdater
 	provider      *modrinth
 	catalog       *sourceCatalog
 	ctx           context.Context
@@ -144,6 +146,10 @@ func run() error {
 	if !*offline {
 		app.provider = newModrinth()
 		app.catalog = newSourceCatalog()
+		app.paper, err = newPaperUpdater(*data, pluginsPath, envOr("PPU_PAPER_UPDATES", "stage"), os.Getenv("PPU_PAPER_JAR"))
+		if err != nil {
+			return err
+		}
 	}
 	app.credentials.live = &app.live
 	app.notifications = newNotifier(app, password != "")
@@ -166,6 +172,7 @@ func run() error {
 	app.worker.Go(func() { app.notifications.run(ctx) })
 	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
 	app.worker.Go(func() { app.monitorUpdates(ctx) })
+	app.worker.Go(app.monitorPaper)
 	app.startScan()
 	if *interval > 0 {
 		app.worker.Go(func() { app.watchPlugins(ctx) })
@@ -229,6 +236,12 @@ func (app *dashboard) startScanLocked(queueIfRunning bool) {
 		return
 	}
 	app.state.Scanning = true
+	if app.paper != nil {
+		select {
+		case app.paper.check <- struct{}{}:
+		default:
+		}
+	}
 	app.live.publish("inventory")
 	app.worker.Go(app.scan)
 }
@@ -342,9 +355,13 @@ func (app *dashboard) routes(password string) http.Handler {
 		state := app.state
 		app.mu.Unlock()
 		if r.URL.Query().Get("view") == "sidebar" {
-			writeJSON(w, http.StatusOK, map[string]any{
+			summary := map[string]any{
 				"minecraft": state.Minecraft, "scannedAt": state.ScannedAt, "pluginCount": len(state.Plugins),
-			})
+			}
+			if state.Paper != nil {
+				summary["paper"] = state.Paper
+			}
+			writeJSON(w, http.StatusOK, summary)
 			return
 		}
 		state.CanStage = app.canDeliver(r)
@@ -356,6 +373,10 @@ func (app *dashboard) routes(password string) http.Handler {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
 	})
 	api.HandleFunc("PUT /api/source", app.updateSource)
+	api.HandleFunc("GET /api/paper", app.paperStatus)
+	api.HandleFunc("POST /api/paper/stage", app.stagePaper)
+	api.HandleFunc("DELETE /api/paper/stage", app.unstagePaper)
+	api.HandleFunc("GET /api/paper/stage", app.downloadPaper)
 	api.HandleFunc("POST /api/source/jenkins", app.listJenkinsJars)
 	if app.notifications != nil {
 		if monitor := app.notifications.maria; monitor != nil {

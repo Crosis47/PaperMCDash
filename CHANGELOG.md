@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Review Paper builds and change notes from the Dashboard. Enable **Paper updates available** in Notifications for alerts about newer stable builds for your Minecraft version.
+- Stage a verified Paper server JAR for manual installation. Staging checks the file size and SHA-256 and leaves the running server, startup script and plugin queue untouched. A restart alone will not install the staged copy.
+- Set `PPU_PAPER_UPDATES=notify` if your startup script already downloads Paper, or `off` to disable checks. The default `stage` mode allows manual staging.
+- The sidebar shows the installed Paper build alongside the Minecraft version on every tab. Update the companion JAR and restart Paper for automatic detection, or set `PPU_MINECRAFT` and `PPU_PAPER_JAR` to identify the server JAR on disk.
+
+### Fixed
+
+- Exact plugin JAR matches now show **Up to date** with the tracked release label even when the plugin descriptor reports an older version. Details keeps the original descriptor version visible. Identical files are excluded from update offers and alerts.
+
 ## [0.2.0-beta.35] - 2026-12-20
 
 ### Added

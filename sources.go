@@ -70,6 +70,38 @@ type SourceListing struct {
 	LookupIssue   *lookupIssue `json:"lookupIssue,omitempty"`
 }
 
+// Compare the actual offered files, not just a project match. An older
+// release of the same project may also have a verified installed JAR.
+func (r *Release) installedArtifact(p Plugin) (name, digest string) {
+	if r == nil {
+		return "", ""
+	}
+	if p.SHA512 != "" && strings.EqualFold(r.SHA512, p.SHA512) {
+		return r.Artifact, "SHA-512"
+	}
+	if p.SHA256 != "" {
+		if strings.EqualFold(r.SHA256, p.SHA256) {
+			return r.Artifact, "SHA-256"
+		}
+		for _, file := range r.Artifacts {
+			if strings.EqualFold(file.SHA256, p.SHA256) {
+				return file.Name, "SHA-256"
+			}
+		}
+	}
+	return "", ""
+}
+
+func (s SourceListing) installedVersion(descriptor string) string {
+	if s.ReleaseState == "current" && s.Release != nil && s.Release.Version != "" {
+		return s.Release.Version
+	}
+	if s.Match != nil && s.Match.Version != "" {
+		return s.Match.Version
+	}
+	return descriptor
+}
+
 func minecraftCompatibility(versions []string, target string) string {
 	switch {
 	case target == "" || len(versions) == 0:

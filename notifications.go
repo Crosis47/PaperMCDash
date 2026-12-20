@@ -270,7 +270,7 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Player filter is limited to 512 bytes.")
 			return
 		}
-		events := []string{"available", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "database"}
+		events := []string{"available", "paper", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "database"}
 		if admin {
 			events = append(events, "queue", "verified", "failed", "players", "first")
 		}

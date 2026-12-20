@@ -12,6 +12,9 @@ services:
       - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
     environment:
       PPU_MINECRAFT: "${PPU_MINECRAFT:-}"
+      PPU_PAPER_UPDATES: "${PPU_PAPER_UPDATES:-stage}"
+      # Optional read-only build detection without a current companion.
+      # PPU_PAPER_JAR: /paper-server.jar
       PPU_BRAND_NAME: "${PPU_BRAND_NAME:-PaperMCDash}"
       PPU_BRAND_ACCENT: "${PPU_BRAND_ACCENT:-}"
       PPU_PASSWORD: "${PPU_PASSWORD:-}"
@@ -58,6 +61,8 @@ services:
       # PPU_FILE_ROOTS: '{"Plugins":"/plugins"}'
     volumes:
       - dashboard-data:/data
+      # Optional. Adjust the host filename to match the JAR your server runs.
+      # - "${PAPER_DIR}/paper.jar:/paper-server.jar:ro"
       - type: bind
         source: "${PAPER_DIR:?Set PAPER_DIR in .env}/plugins"
         target: /plugins

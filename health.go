@@ -152,6 +152,7 @@ type healthReport struct {
 	Profile       *tickProfile   `json:"profile,omitempty"`
 	Schema        int            `json:"schema"`
 	Minecraft     string         `json:"minecraft"`
+	PaperBuild    *int           `json:"paperBuild,omitempty"`
 	Capacity      int            `json:"capacity"`
 	MaxHeap       int64          `json:"maxHeap"`
 	Uptime        int64          `json:"uptime"`

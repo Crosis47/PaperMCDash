@@ -110,6 +110,8 @@ func (auth *oidcAuth) authorize(w http.ResponseWriter, r *http.Request) bool {
 		}
 		if read {
 			switch r.URL.Path {
+			case "/api/paper":
+				return true
 			case "/", "/updates", "/plugins", "/sources", "/live.js", "/api/live", "/app.js", "/files.js", "/console.js", "/api/inventory", "/api/updates", "/api/health", "/api/health/live", "/api/mariadb", "/database", "/api/mariadb/history", "/network", "/network.js":
 				return true
 			}

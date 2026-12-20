@@ -109,6 +109,12 @@ func (c *sourceCatalog) checkRelease(ctx context.Context, plugin Plugin, listing
 		listing.ReleaseState = "no-published-release"
 	default:
 		release.Provider = source.Provider
+		if asset, digest := release.installedArtifact(plugin); digest != "" {
+			state = "current"
+			if listing.Match == nil || listing.Match.Version != release.Version {
+				listing.Match = &Match{Source: source, Version: release.Version, Asset: asset, Digest: digest, Date: release.Published}
+			}
+		}
 		if release.Compatibility == "" {
 			release.Compatibility = "unknown"
 		}
@@ -176,7 +182,8 @@ func (c *sourceCatalog) modrinthRelease(ctx context.Context, source Source, matc
 		return nil, nil, "", err
 	}
 	var latest *Release
-	if candidate := selectModrinthVersion(versions, match, "", true); candidate.ID != "" {
+	candidate := selectModrinthVersion(versions, match, "", true)
+	if candidate.ID != "" {
 		latest = modrinthReleaseLink(candidate)
 		latest.Compatibility = minecraftCompatibility(candidate.Minecraft, minecraft)
 	}
@@ -190,6 +197,10 @@ func (c *sourceCatalog) modrinthRelease(ctx context.Context, source Source, matc
 			release.Compatibility = "compatible"
 			return release, latest, "prerelease-only", nil
 		}
+	}
+	if latest != nil && match != nil && match.Source.Project == candidate.Project &&
+		(match.ID == candidate.ID || hasModrinthArtifact(candidate, match.SHA512)) {
+		return latest, nil, "current", nil
 	}
 	if latest == nil {
 		if preview := selectModrinthVersion(versions, match, "", false); preview.ID != "" {
@@ -239,7 +250,7 @@ func (c *sourceCatalog) hangarRelease(ctx context.Context, source Source, sha256
 		if !exists || version.Name == "" || version.Published.IsZero() || (!isPluginAsset(artifact.File.Name, "") && artifact.External == "") {
 			continue
 		}
-		if sha256 != "" && strings.EqualFold(sha256, artifact.File.SHA256) {
+		if sha256 != "" && strings.EqualFold(sha256, artifact.File.SHA256) && (match == nil || version.Published.After(match.Date)) {
 			match = &Match{Source: source, Version: version.Name, Asset: artifact.File.Name, Digest: "SHA-256", Date: version.Published}
 		}
 		if !slices.Contains([]string{"release", "stable", "default"}, strings.ToLower(version.Channel.Name)) {
@@ -274,6 +285,9 @@ func (c *sourceCatalog) hangarRelease(ctx context.Context, source Source, sha256
 		}
 		return compatible, latest, match, status, nil
 	}
+	if latest != nil && match != nil && match.Version == latest.Version && match.Date.Equal(latest.Published) {
+		return latest, nil, match, "current", nil
+	}
 	return latest, nil, match, releaseCompatibilityState(latest, minecraft), nil
 }
 
@@ -298,7 +312,7 @@ func (c *sourceCatalog) githubRelease(ctx context.Context, source Source, sha256
 			if !isPluginAsset(artifact.Name, "") {
 				continue
 			}
-			if sha256 != "" && strings.EqualFold(artifact.Digest, "sha256:"+sha256) {
+			if sha256 != "" && strings.EqualFold(artifact.Digest, "sha256:"+sha256) && (match == nil || version.Published.After(match.Date)) {
 				match = &Match{Source: source, Version: version.Tag, Asset: artifact.Name, Digest: "SHA-256", Date: version.Published}
 			}
 		}

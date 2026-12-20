@@ -443,6 +443,18 @@ Choose a time range to keep a rolling window in view. Drag horizontally across a
 
 Dashboard health and Network charts offer ranges from 15 seconds to 10 minutes. Tick duration has a separate range from 2 seconds to 1 minute. Longer ranges fill as the tab collects readings. Empty space indicates missing history. Database charts use the available saved history and support the same drag and reset controls.
 
+### Paper server updates
+
+Open the **Paper** button next to **Check for updates** to compare the current build with the newest stable Paper build for the same Minecraft version. Expand a build to see the commit messages and links published by [PaperMC](https://docs.papermc.io/misc/downloads-service/). The dashboard checks at startup, during scans and when the companion reports a different build. Repeated scans within a minute reuse the previous check. Under **Notifications → Server activity**, enable **Paper updates available** to receive one alert per new stable build on each selected channel.
+
+Install the updated companion and restart Paper for automatic build detection. Alternatively, set `PPU_MINECRAFT` and point `PPU_PAPER_JAR` at a readable copy of the installed server JAR. In Docker, enable the matching read-only mount and environment variable in `compose.example.yaml`. The dashboard compares its SHA-256 with the official build list. This identifies the file on disk, which can differ from the running server. A live companion takes priority. With only the Minecraft version, you can read release notes, but staging and alerts require a known build. Forks and unnumbered builds reported by the updated companion are excluded.
+
+Set `PPU_PAPER_UPDATES=notify` if your startup script already downloads Paper. This keeps checks and alerts enabled and disables staging. Use `off` to disable both. Offline mode also disables Paper checks and staging.
+
+In the default `stage` mode, an administrator or a direct localhost user without authentication can select **Stage Paper**. PaperMCDash rechecks the build, downloads the official server JAR, verifies its size and SHA-256, and saves one copy under `paper/` in the dashboard data directory. The filesystem must support hard links. **Staged file details** shows its location. Use **Download staged JAR** to retrieve it from a container or **Remove staged copy** to discard it.
+
+Staging leaves the startup script, active server and plugin queue untouched. A restart alone will not apply the update. Back up the server, stop it, replace the server JAR your launcher uses with the staged copy under the same filename, then start the server and check the reported build. Keep the previous server JAR and backup until you verify the update.
+
 ### Paper companion
 
 Place one copy of `papermcdash-companion-<version>.jar` in Paper's `plugins/` folder and restart Paper. Use the matching dashboard release. The plugin targets Paper 1.21.11 and newer and was tested on Paper 26.3. To build locally with Java 21 or newer and Maven, run `mvn -f companion/pom.xml package` and use the JAR in `companion/target/`.
@@ -759,6 +771,8 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 | `-data` | `PPU_DATA` | `data` |
 | `-listen` | `PPU_LISTEN` | `127.0.0.1:8080` |
 | `-minecraft` | `PPU_MINECRAFT` | Compatibility checks disabled until configured |
+| | `PPU_PAPER_UPDATES` | `stage` for manual staging, `notify` for checks only, or `off` |
+| | `PPU_PAPER_JAR` | Optional read-only path to the installed Paper JAR |
 | `-interval` | | `30m`, or `0` to disable periodic scans |
 | `-offline` | | Off |
 | `-console-log` | `PPU_CONSOLE_LOG` | Console log viewing disabled |

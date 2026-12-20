@@ -2,6 +2,7 @@ package io.github.crosis47.papermcdash;
 
 import com.google.gson.Gson;
 import com.destroystokyo.paper.event.server.ServerTickEndEvent;
+import io.papermc.paper.ServerBuildInfo;
 import org.bukkit.Server;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -61,13 +62,19 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private record Audience(List<PlayerPing> roster, long pingSum, int measured, boolean excludeLan) {}
     private record Snapshot(String minecraft, int capacity, double[] tps, double mspt, String script,
                             boolean pending, int remaining, TickProfiler.Profile profile) {}
-    private record Report(int schema, String minecraft, int capacity, long maxHeap, long uptime,
+    private record Report(int schema, String minecraft, int paperBuild, int capacity, long maxHeap, long uptime,
                           boolean restartReady, boolean pending, int remaining, List<Point> samples,
                           TickProfiler.Profile profile, TickMetrics.Stats stats, PlanHistory.Sample plan,
                           List<PlayerPing> players, PluginTraffic.Snapshot pluginTraffic) {}
 
+    private int paperBuild;
+
     @Override
     public void onEnable() {
+        var serverBuild = ServerBuildInfo.buildInfo();
+        // Forks may be Paper-compatible but have unrelated build numbers.
+        paperBuild = ServerBuildInfo.BRAND_PAPER_ID.equals(serverBuild.brandId())
+                ? serverBuild.buildNumber().orElse(0) : 0;
         folder = getDataFolder().toPath();
         try {
             loadSettings();
@@ -313,11 +320,11 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
             var source = plan;
             var context = source == null ? null : source.latest;
             if (connected) {
-                live.send(encode(new Report(1, state.minecraft, state.capacity, runtime.maxMemory(), uptime,
+                live.send(encode(new Report(1, state.minecraft, paperBuild, state.capacity, runtime.maxMemory(), uptime,
                         ready, state.pending, state.remaining, List.of(point), state.profile, stats, context, roster, pluginSnapshot)), wall);
             }
             if (fileDue) {
-                publish(new Report(1, state.minecraft, state.capacity, runtime.maxMemory(), uptime,
+                publish(new Report(1, state.minecraft, paperBuild, state.capacity, runtime.maxMemory(), uptime,
                         ready, state.pending, state.remaining, List.copyOf(history), state.profile, stats, context, roster, pluginSnapshot));
                 lastFile = wall;
             }
@@ -332,7 +339,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
         String json = gson.toJson(report);
         if (json.length() <= 170_000 || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 512 * 1024) return json;
         var basic = report.players.stream().map(p -> new PlayerPing(p.name, p.ping, p.pingSource, p.excluded, null)).toList();
-        return gson.toJson(new Report(report.schema, report.minecraft, report.capacity, report.maxHeap, report.uptime,
+        return gson.toJson(new Report(report.schema, report.minecraft, report.paperBuild, report.capacity, report.maxHeap, report.uptime,
                 report.restartReady, report.pending, report.remaining, report.samples, report.profile, report.stats,
                 report.plan, basic, null));
     }

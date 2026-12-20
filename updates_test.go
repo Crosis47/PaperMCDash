@@ -4,8 +4,68 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestExactGitHubReleaseOverridesStaleDescriptor(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	const project = "Seblax/trashcan-plugin"
+	source := Source{Provider: "GitHub", Project: project, URL: "https://github.com/" + project}
+	check := func(newHash string) Plugin {
+		older := `{"tag_name":"1.2.3v","published_at":"2026-01-01T00:00:00Z","assets":[{"name":"trashcan-1.2.3.jar","digest":"sha256:` + hash + `","browser_download_url":"https://github.com/Seblax/trashcan-plugin/releases/download/1.2.3v/trashcan-1.2.3.jar"}]}`
+		if newHash != "" {
+			older = `{"tag_name":"1.2.4","published_at":"2026-02-01T00:00:00Z","assets":[{"name":"trashcan-1.2.4.jar","digest":"sha256:` + newHash + `"}]},` + older
+		}
+		catalog := fakeCatalog(t, "", map[string]string{"api.github.com/repos/" + project + "/releases": "[" + older + "]"})
+		p := Plugin{Key: "trashcan", Name: "trashcan", Filename: "trashcan-1.2.3.jar", Version: "1.2.2", SHA256: hash, Choice: &source}
+		catalog.checkPlugin(t.Context(), &p, pluginDiscovery{}, "26.3")
+		return p
+	}
+	for _, tc := range []struct{ hash, want string }{{"", "1.2.3v"}, {hash, "1.2.4"}} {
+		p := check(tc.hash)
+		if p.Version != "1.2.2" || p.ReleaseState != "current" || p.Sources[0].installedVersion(p.Version) != tc.want || len(availableUpdates([]Plugin{p})) != 0 {
+			t.Fatalf("identical file should be current under %s: %+v", tc.want, p)
+		}
+	}
+	p := check(strings.Repeat("b", 64))
+	got := availableUpdates([]Plugin{p})
+	if len(got) != 1 || got[0].Current != "1.2.3v" || got[0].Release.Version != "1.2.4" {
+		t.Fatalf("a different newer file must still be offered: %+v", got)
+	}
+}
+
+func TestExactFileExcludesFinalUpdateCandidate(t *testing.T) {
+	p := Plugin{Key: "example", Version: "1.0", SHA256: strings.Repeat("a", 64), SHA512: strings.Repeat("b", 128)}
+	for _, r := range []*Release{
+		{Version: "2.0", SHA256: strings.ToUpper(p.SHA256)},
+		{Version: "2.0", SHA512: p.SHA512},
+		{Version: "2.0", Artifacts: []repositoryDownload{{Name: "example.jar", SHA256: p.SHA256}}},
+	} {
+		for _, listing := range []SourceListing{
+			{Tracked: true, Release: r, ReleaseState: "newer-release"},
+			{Tracked: true, Release: r, ReleaseState: "compatibility-unknown"},
+			{Tracked: true, Release: &Release{Version: "1.0"}, LatestRelease: r, ReleaseState: "current"},
+		} {
+			p.Sources = []SourceListing{listing}
+			if got := availableUpdates([]Plugin{p}); len(got) != 0 {
+				t.Fatalf("identical file offered: %+v", got)
+			}
+		}
+	}
+}
+
+func TestExactModrinthFileWithoutCompatibilityTarget(t *testing.T) {
+	source := modrinthSource("example")
+	catalog := fakeCatalog(t, "", map[string]string{
+		"api.modrinth.com/v2/project/example/version": `[{"id":"installed","project_id":"example","version_number":"2.0","date_published":"2025-01-02T00:00:00Z","version_type":"release","status":"listed","loaders":["paper"],"files":[{"filename":"example.jar"}]}]`,
+	})
+	p := Plugin{Key: "example", Version: "1.0", Match: &Match{Source: source, ID: "installed", Version: "2.0"}}
+	catalog.checkPlugin(t.Context(), &p, pluginDiscovery{}, "")
+	if p.ReleaseState != "current" || len(availableUpdates([]Plugin{p})) != 0 {
+		t.Fatalf("verified version should be current even without a download link: %+v", p)
+	}
+}
 
 func TestAvailableUpdatesRespectsTrackedSourceAndCompatibility(t *testing.T) {
 	source := Source{Provider: "Modrinth", Project: "demo"}

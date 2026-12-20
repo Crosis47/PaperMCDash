@@ -121,9 +121,10 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 			continue
 		}
 		source := plugin.Sources[index]
+		current := source.installedVersion(plugin.Version)
 		release, latest, status := source.Release, source.LatestRelease, source.ReleaseState
-		if release != nil && latest != nil && (sameVersion(plugin.Name, plugin.Version, release.Version) || compareReleaseVersion(plugin.Name, plugin.Version, release.Version) > 0) &&
-			compareReleaseVersion(plugin.Name, plugin.Version, latest.Version) < 0 {
+		if release != nil && latest != nil && (sameVersion(plugin.Name, current, release.Version) || compareReleaseVersion(plugin.Name, current, release.Version) > 0) &&
+			compareReleaseVersion(plugin.Name, current, latest.Version) < 0 {
 			// A newer release for another Minecraft version can still be reviewed.
 			release, latest, status = latest, nil, "comparison-unknown"
 		}
@@ -146,7 +147,12 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 			}
 			release, latest, status = latest, nil, "review"
 		}
-		if release == nil || sameVersion(plugin.Name, plugin.Version, release.Version) || compareReleaseVersion(plugin.Name, plugin.Version, release.Version) > 0 {
+		if release == nil || sameVersion(plugin.Name, current, release.Version) || compareReleaseVersion(plugin.Name, current, release.Version) > 0 {
+			continue
+		}
+		// The candidate may have switched to LatestRelease above. Check the
+		// final selection before offering, alerting on or staging it.
+		if _, digest := release.installedArtifact(plugin); digest != "" {
 			continue
 		}
 		parts := []string{plugin.Key, sourceID(source.Source, nil), release.Version, release.URL}
@@ -159,8 +165,8 @@ func availableUpdates(plugins []Plugin) []pluginUpdate {
 		updates = append(updates, pluginUpdate{
 			plugin: plugin,
 			ID:     hex.EncodeToString(digest[:]), Filename: plugin.Filename, Name: plugin.Name,
-			Current: plugin.Version, Release: release, Latest: latest, Status: status,
-			Change: versionChange(plugin.Name, plugin.Version, release.Version),
+			Current: current, Release: release, Latest: latest, Status: status,
+			Change: versionChange(plugin.Name, current, release.Version),
 			Reason: source.ReleaseState, Match: source.Match, Confirmed: source.Confirmed, Required: plugin.Required,
 		})
 	}

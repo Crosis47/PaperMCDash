@@ -370,6 +370,7 @@
         <p id="updates-status" class="directory" role="status">Loading release checks…</p>
       </div>
       <div class="update-actions">
+        <button id="paper-status" type="button" aria-haspopup="dialog" hidden>Paper updates</button>
         <button id="fit-panels" type="button" title="Clear saved panel choices and fit the dashboard to the window" hidden>Fit to window</button>
         <button id="check-updates" class="primary" type="button"{{if .ReadOnly}} hidden{{end}}><span aria-hidden="true">↻</span> Check for updates</button>
       </div>
@@ -876,6 +877,17 @@
     </form>
   </dialog>
 
+  <dialog id="paper-review" aria-labelledby="paper-title">
+    <div class="dialog-heading">
+      <div><h2 id="paper-title">Paper server</h2><p id="paper-version" class="directory"></p></div>
+      <form method="dialog"><button aria-label="Close Paper review" class="close" type="submit" autofocus>×</button></form>
+    </div>
+    <div id="paper-summary" class="review-versions"></div>
+    <p id="paper-hint"></p>
+    <div id="paper-actions" class="update-actions"></div>
+    <p id="paper-feedback" role="status"></p>
+    <div id="paper-changes"></div>
+  </dialog>
   <dialog id="update-review" aria-labelledby="review-title">
     <div class="dialog-heading">
       <div><h2 id="review-title"></h2><p id="review-file" class="directory"></p></div>
