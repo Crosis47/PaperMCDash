@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- The sidebar shows the plugin count and configured Minecraft version on every tab. The Plugins page also fits narrow screens without sideways page scrolling.
+- Ping and MSPT graphs follow the selected color scheme. Tick and database charts repaint when the theme changes, and heap and lag profile bars have clearer contrast.
+- Tick readings and release totals keep consistent text colors across schemes. Dashboard links share the same styling, and Console no longer repeats the Logs shortcut beside Server log.
+
 ## [0.2.0-beta.33] - 2026-12-20
 
 ### Added

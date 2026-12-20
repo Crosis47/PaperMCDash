@@ -32,6 +32,7 @@
       root.dataset.mode = modes.find(input => input.checked).value;
       colors.content = root.dataset.mode === 'auto' ? 'light dark' : root.dataset.mode;
       root.dataset.scheme = schemes.value;
+      document.dispatchEvent(new Event('appearancechange'));
       try {
         localStorage.setItem(storageKey, JSON.stringify({ mode: root.dataset.mode, scheme: schemes.value }));
       } catch {
@@ -41,5 +42,8 @@
 
     toggle.addEventListener('change', applyAppearance);
     schemes.addEventListener('change', applyAppearance);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (root.dataset.mode === 'auto') document.dispatchEvent(new Event('appearancechange'));
+    });
   });
 })();

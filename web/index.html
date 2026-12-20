@@ -10,7 +10,7 @@
 {{define "bandwidth"}}
       <section id="bandwidth" aria-label="Network bandwidth" hidden>
         <div class="tick-head">
-          <strong>{{if eq .Page "network"}}Host bandwidth{{else}}<a href="/network">View traffic breakdown →</a>{{end}}</strong>
+          <strong>{{if eq .Page "network"}}Host bandwidth{{else}}<a class="page-link" href="/network">View traffic breakdown</a>{{end}}</strong>
           <span class="rx">↓ In <b id="network-in"></b></span>
           <span class="tx">↑ Out <b id="network-out"></b></span>
         </div>
@@ -193,13 +193,13 @@
     <div class="overview" aria-label="Inventory summary">
       <div><span>JARs found</span><strong id="count-all">—</strong></div>
       <div><span>Exact file matches</span><strong id="count-exact">—</strong></div>
-      <div><a href="/sources">Sources to review <span aria-hidden="true">↗</span></a><strong id="count-review">—</strong></div>
-      <div><a href="/">Available updates <span aria-hidden="true">↗</span></a><strong id="count-newer">—</strong></div>
+      <div><a class="page-link" href="/sources">Sources to review</a><strong id="count-review">—</strong></div>
+      <div><a class="page-link" href="/">Available updates</a><strong id="count-newer">—</strong></div>
     </div>
     <p id="scan-status" class="scan-status" role="status">Loading inventory…</p>
     <p id="scan-error" class="notice error" role="alert" hidden></p>
     <p id="source-error" class="notice" role="status" hidden></p>
-    <p id="dashboard-lookups" class="notice" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
+    <p id="dashboard-lookups" class="notice" hidden><a class="page-link" href="/sources#provider-lookups">View incomplete provider lookups</a></p>
     <section class="inventory" aria-labelledby="table-heading">
       <div class="inventory-toolbar">
         <h2 id="table-heading">Plugins</h2>
@@ -367,10 +367,10 @@
       <button data-category="skipped" aria-pressed="false">Skipped<strong>—</strong></button>
     </div>
     <div class="release-context">
-      <a href="/sources" id="tracked-count">View sources</a>
-      <p id="updates-lookups" hidden><a href="/sources#provider-lookups">View incomplete provider lookups</a></p>
-      <a href="/updates/history#update-history" id="delivery-summary" hidden></a>
-      <a href="/updates/history" id="install-history-link" hidden>Install history →</a>
+      <a class="page-link" href="/sources" id="tracked-count">View sources</a>
+      <p id="updates-lookups" hidden><a class="page-link" href="/sources#provider-lookups">View incomplete provider lookups</a></p>
+      <a class="page-link" href="/updates/history#update-history" id="delivery-summary" hidden></a>
+      <a class="page-link" href="/updates/history" id="install-history-link" hidden>Install history</a>
     </div>
     <p id="updates-scan-error" class="notice error" role="alert" hidden></p>
     <p id="updates-source-error" class="notice" role="status" hidden></p>
@@ -406,7 +406,7 @@
         <h1>Install history</h1>
         <p class="directory">Manage pending updates and review verified installs and rollbacks.</p>
       </div>
-      <a href="/">Back to dashboard</a>
+      <a class="page-link" href="/">Back to dashboard</a>
     </div>
     <p id="history-feedback" class="notice" role="status" hidden></p>
     {{if eq .Page "history"}}
@@ -535,7 +535,7 @@
   </main>
   {{end}}
   <main id="repositories-view" class="layout"{{if ne .Page "repositories"}} hidden{{end}}>
-    <div class="page-heading"><h1>Repositories</h1><a href="/sources">Manage plugin sources →</a></div>
+    <div class="page-heading"><h1>Repositories</h1><a class="page-link" href="/sources">Manage plugin sources</a></div>
     <p id="credential-loading" class="notice" role="status" hidden></p>
     <section class="inventory" aria-label="Repository access">
       <div class="inventory-toolbar">
@@ -570,7 +570,7 @@
           <option value="errors">Errors and fatal</option><option value="warnings">Warnings</option><option value="all">All issues</option>
         </select>
         <input type="search" id="error-search" aria-label="Filter errors" placeholder="Plugin, message or exception…">
-        <a href="/logs" id="error-log-link">Open log →</a>
+        <a class="page-link" href="/logs" id="error-log-link">Open log</a>
       </div>
       <p id="error-status" role="status">Reading logs…</p>
       <div class="table-scroll" id="error-table" hidden>
@@ -584,7 +584,7 @@
   </main>
   {{end}}
   <main id="logs-view" class="layout"{{if ne .Page "logs"}} hidden{{end}}>
-    <div class="page-heading"><h1>Logs</h1><a href="/errors">Errors and crash reports →</a><button id="reload-logs" type="button">Refresh logs</button></div>
+    <div class="page-heading"><h1>Logs</h1><a class="page-link" href="/errors">Errors and crash reports</a><button id="reload-logs" type="button">Refresh logs</button></div>
       <div class="history-body">
         <aside aria-label="Paper logs">
           <input id="history-filter" type="search" placeholder="Filter by date or filename" aria-label="Filter by date or filename">
@@ -653,10 +653,7 @@
   <main id="console-view" class="layout"{{if ne .Page "console"}} hidden{{end}}>
     <div class="page-heading">
       <h1 id="console-heading" tabindex="-1">Server console</h1>
-      <div class="log-actions">
-        <a id="open-history" href="/logs" hidden>Logs</a>
-        <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
-      </div>
+      <button id="show-console-tools" type="button" aria-controls="console-log console-controls" aria-expanded="false" hidden>Server log</button>
     </div>
     <section class="console-panel" id="server-banner" aria-label="Paper server controls" hidden>
       <div class="console-toolbar">

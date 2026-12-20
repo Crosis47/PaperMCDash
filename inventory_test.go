@@ -151,6 +151,33 @@ func TestModrinthKeepsInstalledPaperVariant(t *testing.T) {
 	}
 }
 
+func TestSidebarInventoryTracksCompletedScans(t *testing.T) {
+	db, err := openStore(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dir := t.TempDir()
+	app := &dashboard{db: db, ctx: t.Context(), state: snapshot{Directory: dir, Offline: true, Minecraft: "26.3"}}
+	handler := app.routes("")
+	check := func(scanned bool, count int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", "/api/inventory?view=sidebar", nil))
+		var data map[string]any
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &data) != nil || len(data) != 3 ||
+			data["minecraft"] != "26.3" || (data["scannedAt"] != nil) != scanned || data["pluginCount"] != float64(count) {
+			t.Fatalf("unexpected sidebar data: %s", rec.Body)
+		}
+	}
+	check(false, 0)
+	app.scan()
+	check(true, 0)
+	writeFile(t, dir, "example.jar", jarBytes(t, map[string]string{"plugin.yml": bukkitFixture}))
+	app.scan()
+	check(true, 1)
+}
+
 func TestSourceChoicesPersistAcrossScansAndStayScoped(t *testing.T) {
 	ctx := context.Background()
 	directory, data := t.TempDir(), t.TempDir()

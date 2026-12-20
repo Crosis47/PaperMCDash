@@ -429,9 +429,19 @@ function renderSources() {
     : 'No plugins found.';
 }
 
+function renderSidebar({minecraft, scannedAt, plugins, pluginCount}) {
+  $('server-version').textContent = minecraft ? `Paper · Minecraft ${minecraft}` : 'Paper server';
+  $('plugin-total').textContent = scannedAt ? number.format(pluginCount ?? plugins.length) : '';
+}
+
+async function loadInventory() {
+  const inventory = await request('/api/inventory');
+  renderSidebar(inventory);
+  return inventory;
+}
+
 function render() {
   $('directory').textContent = state.directory || '';
-  $('server-version').textContent = state.minecraft ? `Paper · Minecraft ${state.minecraft}` : 'Paper server';
   scanButton.disabled = state.scanning || pendingRequest;
   const lastScan = state.scannedAt ? `Last scan ${date.format(new Date(state.scannedAt))}` : 'Waiting for the first scan';
   scanStatus.textContent = `${state.scanning ? 'Checking plugins…' : lastScan}${state.offline ? ' · Offline scan' : ''}`;
@@ -441,7 +451,6 @@ function render() {
   for (const [id, filter] of [['all', filters.all], ['exact', filters.exact], ['review', needsSourceReview]]) {
     $(`count-${id}`).textContent = state.scannedAt ? number.format(state.plugins.filter(filter).length) : '—';
   }
-  $('plugin-total').textContent = state.scannedAt ? number.format(state.plugins.length) : '';
   if (page === 'plugins') renderTable();
   if (page === 'dashboard') renderUpdates();
   if (page === 'sources') renderSources();
@@ -695,7 +704,7 @@ async function refreshUpdateHistory(refreshReleases = false) {
   const queued = next.filter(item => item.status === 'queued').length;
   const other = next.length - staged - queued;
   $('delivery-summary').textContent = [staged && staged + ' staged', queued && queued + ' queued',
-    other && other + ' pending review', 'View pending →'].filter(Boolean).join(' · ');
+    other && other + ' pending review', 'View pending'].filter(Boolean).join(' · ');
   renderUpdates();
   if ($('update-review').open) {
     const current = updates.find(item => item.id === reviewedUpdate);
@@ -1292,10 +1301,14 @@ function setupHealth() {
     });
   }
 
-  // Repaint a buffered snapshot as soon as its panel is expanded.
-  new ResizeObserver(() => {
+  // A paused snapshot must also repaint when its panel expands or the theme changes.
+  function repaintTicks() {
+    accent = getComputedStyle(graph).color;
+    danger = getComputedStyle(document.querySelector('.tick-legend .tick-slow')).color;
     if (!frame && playback && graph.clientWidth) frame = requestAnimationFrame(drawTicks);
-  }).observe(graph);
+  }
+  new ResizeObserver(repaintTicks).observe(graph);
+  document.addEventListener('appearancechange', repaintTicks);
 
   function tickTime(clock) {
     return Math.min(clock.end, clock.start + (performance.now() - clock.received) * clock.speed);
@@ -1381,11 +1394,7 @@ function setupHealth() {
     const animate = feed.streaming && !reducedMotion.matches;
     renderConsistency(stats);
     bufferTicks(stats.ticks, p.time, animate);
-    accent = getComputedStyle(graph).color;
-    danger = getComputedStyle($('health-rating')).getPropertyValue('--error-text').trim();
-    // Resolve theme functions such as light-dark() in the browser.
-    if (!CSS.supports('color', danger) || danger.includes('(')) danger = '#e67566';
-    if (!frame) frame = requestAnimationFrame(drawTicks);
+    repaintTicks();
     $('tick-mode').textContent = animate ? 'Buffered · 10s' : 'Snapshot · 10s';
     $('tick-start').textContent = animate ? '11s ago' : '10s ago';
     $('tick-end').textContent = animate ? '1s ago' : 'Latest';
@@ -1723,9 +1732,9 @@ function renderUpdates() {
     provider.dataset.options = JSON.stringify(providers);
   }
   const providersWithIssues = [...new Set((state.lookupIssues || []).map(issue => issue.provider))];
-  $('updates-lookups').firstElementChild.textContent = `Incomplete checks · ${providersWithIssues.join(', ')} ↗`;
+  $('updates-lookups').firstElementChild.textContent = `Incomplete checks · ${providersWithIssues.join(', ')}`;
   const tracked = state.plugins.filter(plugin => plugin.sources?.some(source => source.tracked)).length;
-  $('tracked-count').textContent = state.scannedAt ? `${tracked} of ${state.plugins.length} plugins tracked · Manage sources ↗` : 'Manage sources ↗';
+  $('tracked-count').textContent = state.scannedAt ? `${tracked} of ${state.plugins.length} plugins tracked · Manage sources` : 'Manage sources';
   for (const button of $('release-summary').children) {
     const key = button.dataset.category;
     const count = updates.filter(item => key === 'all' || updateCategory(item) === key).length;
@@ -1793,7 +1802,7 @@ async function refresh() {
   clearTimeout(pollTimer);
   if (pendingRequest) return;
   try {
-    const next = await request('/api/inventory');
+    const next = await loadInventory();
     const serialized = JSON.stringify(next);
     if (serialized !== previousSnapshot || $(scanError).textContent !== (next.scanError || '')) {
       previousSnapshot = serialized;
@@ -2151,8 +2160,7 @@ async function setupRepositories() {
   });
   showMessage('credential-loading', 'Loading repositories…');
   try {
-    const [inventory, { providers }] = await Promise.all([request('/api/inventory'), request('/api/credentials')]);
-    $('server-version').textContent = inventory.minecraft ? 'Paper · Minecraft ' + inventory.minecraft : 'Paper server';
+    const [inventory, { providers }] = await Promise.all([loadInventory(), request('/api/credentials')]);
     const byID = new Map(providers.map(provider => [provider.id, {...provider, plugins: []}]));
     const key = name => name.toLowerCase().replace(/^gitlab\.com$/, 'gitlab');
     for (const plugin of inventory.plugins || []) {
@@ -2383,7 +2391,6 @@ async function refreshConsole() {
   consoleLoading = true;
   try {
     const result = await request('/api/console');
-    $('open-history').hidden = !result.logConfigured;
     if (result.terminalEnabled && $('native-terminal').hidden) {
       setupServerControls();
       $('native-terminal').hidden = false;
@@ -2681,7 +2688,6 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
     canvas.height = height * scale;
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);
-    const style = getComputedStyle(section);
     ctx.fillStyle = getComputedStyle(section.querySelector('p')).color;
     ctx.font = '11px system-ui';
     const data = points.filter(p => p.v != null);
@@ -2689,7 +2695,7 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
     const max = (schema || analysis) && !minimum && peak > 0 && peak < 1 ? peak : Math.max(1,minimum,Math.ceil(peak));
     const x = t => 46 + (width - 52) * (t - start) / (end - start);
     const y = v => 12 + (height - 40) * (1 - v / max);
-    ctx.strokeStyle = style.getPropertyValue('--border');
+    ctx.strokeStyle = getComputedStyle(section).borderTopColor;
     for (const v of [0,max / 2,max]) {
       ctx.beginPath(); ctx.moveTo(46,y(v)); ctx.lineTo(width-6,y(v)); ctx.stroke();
       ctx.fillText(String(+v.toPrecision(4)),0,y(v)+4,42);
@@ -2700,7 +2706,7 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
       ctx.fillText(clock.format(t), x(t), height-6);
     }
     ctx.beginPath();
-    ctx.strokeStyle = getComputedStyle(document.querySelector('#nav-database')).color;
+    ctx.strokeStyle = getComputedStyle(canvas).color;
     ctx.lineWidth = 2;
     let prev;
     for (const p of data) {
@@ -2735,6 +2741,7 @@ function databaseChart(title, description, value, unit = '', minimum = 0, mode =
   };
   canvas.onpointerleave = canvas.onblur = () => {selected=-1; draw();};
   new ResizeObserver(draw).observe(canvas);
+  document.addEventListener('appearancechange', draw);
   return (rows, from, to) => {
     heading.textContent = title + ' · ' + range.selectedOptions[0].textContent;
     start=from; end=to; selected=-1;
@@ -3325,4 +3332,20 @@ if (page === 'console') {
 } else if (page === 'history') {
   setupInstallHistory();
 } else setInterval(refreshLookupCountdowns, 1000);
-if (!['files', 'history', 'errors', 'logs', 'repositories', 'notifications', 'database', 'network'].includes(page)) refresh();
+if (['dashboard', 'plugins', 'sources'].includes(page)) {
+  refresh();
+} else {
+  // Repositories already loads the full inventory on first open.
+  if (page === 'repositories') setTimeout(refreshSidebar, 15000);
+  else refreshSidebar();
+}
+
+async function refreshSidebar() {
+  try {
+    renderSidebar(await request('/api/inventory?view=sidebar'));
+  } catch {
+    // Keep the last known count and version until the connection recovers.
+  } finally {
+    setTimeout(refreshSidebar, 15000);
+  }
+}

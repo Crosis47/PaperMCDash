@@ -327,6 +327,12 @@ func (app *dashboard) routes(password string) http.Handler {
 		app.mu.Lock()
 		state := app.state
 		app.mu.Unlock()
+		if r.URL.Query().Get("view") == "sidebar" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"minecraft": state.Minecraft, "scannedAt": state.ScannedAt, "pluginCount": len(state.Plugins),
+			})
+			return
+		}
 		state.CanStage = app.canDeliver(r)
 		state.HasControl = authenticated && app.console != nil && app.console.terminalSocket != ""
 		writeJSON(w, http.StatusOK, state)
