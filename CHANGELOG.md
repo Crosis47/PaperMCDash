@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.35] - 2026-12-20
+
 ### Added
 
 - Choose a time range or drag across a Dashboard, Network or Database chart to zoom in. Related graphs stay aligned while you inspect an interval. Choose **Live** to resume scrolling.
@@ -368,7 +370,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.34...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.35...HEAD
+[0.2.0-beta.35]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.34...v0.2.0-beta.35
 [0.2.0-beta.34]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.33...v0.2.0-beta.34
 [0.2.0-beta.33]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.32...v0.2.0-beta.33
 [0.2.0-beta.32]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.31...v0.2.0-beta.32
