@@ -3513,6 +3513,7 @@ async function setupNotifications() {
       ['heartbeat', 'Companion disconnected or restored'],
       ['tps', 'Low TPS and recovery', 'One-minute TPS below 18 for three checks.'],
       ['mspt', 'High MSPT and recovery', 'Average tick time at or above 50 ms for three checks.'],
+      ...($('nav-assistant') ? [['investigation', 'AI investigations', 'Notify me when a report is ready or a check fails. Report text stays in Ask AI.']] : []),
       ['empty', 'Last player left'],
       ['restart', 'Restart scheduled'],
       ['countdown', 'Empty restart countdown and completion'],

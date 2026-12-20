@@ -526,6 +526,7 @@ function setupFileManager(refreshSidebar) {
   });
 
   function closeEditor() {
+    window.fileAssistant?.close();
     stopSyntaxCheck();
     endReview();
     editor?.destroy();
@@ -682,6 +683,13 @@ function setupFileManager(refreshSidebar) {
         if (editable) {
           activeFile = { target, version: data.version, original: data.text, initial: editor.text(),
             endings: data.text.match(/\r\n|\r|\n/g) || [] };
+          window.fileAssistant?.bind(editor, (draft, replacement) => {
+            if (!activeFile || activeFile.saving || editor.text() !== draft) return false;
+            endReview();
+            editor.replace(replacement);
+            showReview();
+            return true;
+          });
           loadVersions(activeFile);
           checkSyntax(activeFile, activeFile.initial);
         }

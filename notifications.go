@@ -35,6 +35,7 @@ type notificationConfig struct {
 }
 
 type notifier struct {
+	assistant              bool
 	live                   *liveBus
 	maria                  *mariaMonitor
 	gateway                *discordGateway
@@ -273,6 +274,9 @@ func (n *notifier) handle(w http.ResponseWriter, r *http.Request) {
 		events := []string{"available", "paper", "review", "scan", "heartbeat", "crash", "tps", "mspt", "empty", "restart", "lifecycle", "countdown", "memory", "latency", "disk", "exceptions", "daily", "weekly", "database"}
 		if admin {
 			events = append(events, "queue", "verified", "failed", "players", "first")
+			if n.assistant {
+				events = append(events, "investigation")
+			}
 		}
 		for _, event := range c.Events {
 			if !slices.Contains(events, event) {

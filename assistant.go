@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"crypto/cipher"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"sync"
+	"time"
+)
+
+type assistant struct {
+	app         *dashboard
+	scope       string
+	slots       chan struct{}
+	mu          sync.Mutex
+	cfg         aiConfig
+	latest      aiReport
+	lastAttempt int64
+	stop        context.CancelFunc
+	generation  context.Context
+}
+
+type aiReport struct {
+	Time     time.Time `json:"time"`
+	Evidence string    `json:"evidence"`
+	Answer   string    `json:"answer"`
+}
+
+func (app *dashboard) loadAssistant() error {
+	a := &assistant{app: app, scope: app.notifications.scope, slots: make(chan struct{}, 2)}
+	a.generation, a.stop = context.WithCancel(app.ctx)
+	var settings, report []byte
+	err := app.db.QueryRowContext(app.ctx, "SELECT config, report, last_attempt FROM assistant_settings WHERE scope=?", a.scope).Scan(&settings, &report, &a.lastAttempt)
+	if err == nil {
+		key, err := app.credentials.protector(app.ctx, false)
+		if err != nil {
+			return err
+		}
+		open := func(raw []byte, kind string, out any) bool {
+			plain, err := key.Open(nil, nil, raw, a.aad(kind))
+			return err == nil && json.Unmarshal(plain, out) == nil
+		}
+		if !open(settings, "settings", &a.cfg) || len(report) > 0 && !open(report, "report", &a.latest) {
+			return errors.New("cannot decrypt AI settings or report")
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	app.assistant = a
+	return nil
+}
+
+func (a *assistant) aad(kind string) []byte { return []byte("assistant:" + a.scope + ":" + kind) }
+func (a *assistant) seal(key cipher.AEAD, kind string, value any) []byte {
+	data, _ := json.Marshal(value)
+	return key.Seal(nil, nil, data, a.aad(kind))
+}
+
+func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c.Revision != a.cfg.Revision {
+		return errors.New("Settings changed. Reload before saving.")
+	}
+	failure := errors.New("Cannot save AI settings. Check the data directory and encryption key.")
+	if remove {
+		if _, err := a.app.db.ExecContext(ctx, "DELETE FROM assistant_settings WHERE scope=?", a.scope); err != nil {
+			return failure
+		}
+		c = aiConfig{}
+		a.latest = aiReport{}
+		a.lastAttempt = 0
+	} else {
+		if err := c.validate(); err != nil {
+			return err
+		}
+		if c.Key == "" && a.cfg.Key != "" && c.Endpoint == a.cfg.Endpoint && c.Format == a.cfg.Format && c.Provider == a.cfg.Provider {
+			c.Key = a.cfg.Key
+		}
+		c.Revision = rand.Text()
+		store := a.app.credentials
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		key, err := store.protector(ctx, true)
+		if err != nil {
+			return failure
+		}
+		if _, err = a.app.db.ExecContext(ctx, `INSERT INTO assistant_settings(scope,config) VALUES(?,?)
+    ON CONFLICT(scope) DO UPDATE SET config=excluded.config`, a.scope, a.seal(key, "settings", c)); err != nil {
+			return failure
+		}
+	}
+	a.stop()
+	a.generation, a.stop = context.WithCancel(a.app.ctx)
+	a.cfg = c
+	return nil
+}
+
+type aiQuestion struct {
+	Revision string      `json:"revision"`
+	Messages []aiMessage `json:"messages"`
+	Health   bool        `json:"health"`
+	Plugins  bool        `json:"plugins"`
+}
+
+func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
+	n := len(q.Messages)
+	if n == 0 || n > 13 || n%2 == 0 {
+		return nil, errors.New("Start a new conversation.")
+	}
+	if preview {
+		context := map[string]any{}
+		if q.Health {
+			context["server"] = a.app.aiHealth()
+		}
+		if q.Plugins {
+			context["plugins"] = a.app.aiPlugins()
+		}
+		if len(context) > 0 {
+			data, _ := json.MarshalIndent(context, "", "  ")
+			q.Messages[n-1].Content += "\n\nDashboard snapshot\n" + string(data)
+		}
+	}
+	total := 0
+	for i, m := range q.Messages {
+		if i%2 == 0 && m.Role != "user" || i%2 == 1 && m.Role != "assistant" || m.Content == "" {
+			return nil, errors.New("Invalid conversation.")
+		}
+		clean := redactAI(m.Content)
+		if !preview && clean != m.Content {
+			return nil, errors.New("Review redactions before sending.")
+		}
+		q.Messages[i].Content = clean
+		total += len(clean)
+	}
+	if total > 96<<10 {
+		return nil, errors.New("Too much context. Select fewer lines or clear the chat.")
+	}
+	return q.Messages, nil
+}
+
+func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
+	// Dashboard authentication has run and setup requires Basic or OIDC.
+	if a.app.oidc != nil && a.app.oidc.sessionRole(r) != oidcAdmin {
+		writeError(w, 403, "Administrator access required")
+		return
+	}
+	ctx := r.Context()
+	a.mu.Lock()
+	cfg, report, generation := a.cfg, a.latest, a.generation
+	a.mu.Unlock()
+	route := r.Method + " " + r.URL.Path
+	switch route {
+	case "GET /api/ai/settings":
+		hasKey := cfg.Key != ""
+		cfg.Key = ""
+		writeJSON(w, 200, map[string]any{"settings": cfg, "hasKey": hasKey, "healthAvailable": a.app.console != nil})
+		return
+	case "GET /api/ai/report":
+		writeJSON(w, 200, report)
+		return
+	}
+	decode := func(dst any) bool {
+		content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 192<<10))
+		decoder.DisallowUnknownFields()
+		if content != "application/json" || decoder.Decode(dst) != nil || decoder.Decode(new(any)) != io.EOF {
+			writeError(w, 400, "Expected a bounded JSON request. Select less text if necessary.")
+			return false
+		}
+		return true
+	}
+	switch route {
+	case "PUT /api/ai/settings", "DELETE /api/ai/settings":
+		var input aiConfig
+		if !decode(&input) {
+			return
+		}
+		if err := a.save(ctx, input, r.Method == "DELETE"); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, true)
+	case "POST /api/ai/preview", "POST /api/ai/ask":
+		var q aiQuestion
+		if !decode(&q) {
+			return
+		}
+		if cfg.Revision == "" || cfg.Revision != q.Revision {
+			writeError(w, 409, "Provider settings changed. Reload before sending.")
+			return
+		}
+		preview := r.URL.Path == "/api/ai/preview"
+		messages, err := a.prepare(q, preview)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		if preview {
+			writeJSON(w, 200, messages)
+			return
+		}
+		select {
+		case a.slots <- struct{}{}:
+			defer func() { <-a.slots }()
+		default:
+			writeError(w, 429, "The assistant is busy. Try again shortly.")
+			return
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(generation, cancel)()
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
+		answer, err := cfg.ask(ctx, messages)
+		if err != nil {
+			writeError(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"answer": answer})
+	default:
+		http.NotFound(w, r)
+	}
+}

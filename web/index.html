@@ -139,6 +139,7 @@
   {{if and .SchemaEnabled (not .ReadOnly) (eq .Page "database")}}<script src="/database-report.js" defer></script>{{end}}
   <script src="/live.js" defer></script>
   <script src="/app.js" defer></script>
+  {{if and .AI (not .ReadOnly) (or (eq .Page "assistant") (eq .Page "files"))}}<script src="/ai.js" defer></script>{{end}}
   {{if eq .Page "errors"}}<script src="/errors.js" defer></script>{{end}}
   {{if eq .Page "network"}}<script src="/network.js" defer></script>{{end}}
 </head>
@@ -165,6 +166,7 @@
       {{if not .ReadOnly}}<a class="nav-link" id="nav-errors" href="/errors"{{if eq .Page "errors"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3zM12 9v5M12 17v1"/></svg>Errors</a>{{end}}
       <a class="nav-link" id="nav-logs" href="/logs"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "logs"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20H5zM9 7h6M9 12h6M9 17h4"/></svg>Logs</a>
       <a class="nav-link" id="nav-files" href="/files"{{if .ReadOnly}} hidden{{end}}{{if eq .Page "files"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 11h20"/></svg>Files</a>
+      {{if and .AI (not .ReadOnly)}}<a class="nav-link" id="nav-assistant" href="/assistant"{{if eq .Page "assistant"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5"/></svg>Ask AI</a>{{end}}
       <a class="nav-link" id="nav-notifications" href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0"/></svg>Notifications</a>
     </nav>
     <div class="sidebar-footer">
@@ -488,6 +490,36 @@
       <p id="source-empty" class="empty">Waiting for the first scan.</p>
     </section>
   </main>
+  {{if and .AI (not .ReadOnly) (eq .Page "assistant")}}
+  <main id="assistant-view" class="layout">
+    <div class="page-heading">
+      <div><h1>Ask AI</h1><p class="directory" id="ai-destination">Loading provider settings…</p></div>
+    </div>
+    <details class="inventory ai-card" id="ai-provider">
+      <summary>Provider settings</summary>
+      <form id="ai-settings" method="post" autocomplete="off">
+        <div class="ai-fields">
+          <label>Provider<select id="ai-template"></select></label>
+          <label>API format<select id="ai-format"><option value="responses">Responses</option><option value="chat">Chat Completions</option><option value="messages">Anthropic Messages</option></select></label>
+          <label class="ai-wide">Full API endpoint<input type="url" id="ai-endpoint" required maxlength="2048" placeholder="https://pooler.example.com/v1/responses"></label>
+          <label>Model ID<input id="ai-model" maxlength="200" required placeholder="Enter the model your provider serves"></label>
+          <label>API key<input id="ai-key" type="password" autocomplete="new-password" maxlength="4096"></label>
+        </div>
+        <p class="directory">Shared by dashboard admins. Changing the provider, endpoint or format clears the saved key. Private endpoints must match PPU_AI_TRUSTED_ENDPOINT.</p>
+        <label><input id="ai-editor" type="checkbox"> Offer Ask AI in the file editor</label>
+        <label><input id="ai-monitor" type="checkbox"> Automatically investigate performance incidents</label>
+        <p class="directory" id="ai-budget">After three checks below 18 TPS or at least 50 MSPT, send aggregate health and scan counts. At most one request per hour. Provider fees may apply. Only the latest report is kept.</p>
+        <div class="files-actions"><button class="primary" type="submit">Save settings</button><button id="ai-forget" type="button">Remove provider</button></div>
+      </form>
+    </details>
+    <p id="ai-settings-status" class="directory" role="status"></p>
+    <details class="inventory ai-card" id="ai-report" hidden>
+      <summary id="ai-report-title"></summary><pre id="ai-findings"></pre>
+      <details><summary>Evidence sent</summary><pre id="ai-evidence"></pre></details>
+    </details>
+    {{template "chat" .}}
+  </main>
+  {{end}}
   {{if eq .Page "notifications"}}
   <main id="notifications-view" class="layout">
     <div class="page-heading"><div><h1>Notifications</h1>
@@ -846,14 +878,20 @@
         <option value="text">Plain text</option><option value="log" disabled>Log</option>
       </select>
       <button id="file-find" type="button">Find</button>
+      {{if and .AI (not .ReadOnly) (eq .Page "files")}}<button id="file-ask" type="button" hidden aria-expanded="false" aria-controls="ai-chat">Ask AI</button>{{end}}
       <select id="file-versions" aria-label="Restore a backup" hidden></select>
       <button id="file-compare" type="button" hidden>Review changes</button>
     </div>
+    <div class="editor-workspace">
+    <div>
     <pre id="file-text" class="file-content" tabindex="0" aria-label="File contents" hidden></pre>
     <div id="file-yaml" class="file-content" hidden></div>
     <div id="file-review" hidden>
       <div class="diff-headings"><strong>On disk when opened</strong><strong>Proposed changes</strong></div>
       <div id="file-diff"></div>
+    </div>
+    </div>
+    {{if and .AI (not .ReadOnly) (eq .Page "files")}}{{template "chat" .}}{{end}}
     </div>
     <p id="file-yaml-syntax" class="directory" role="status" hidden></p>
     <p id="file-preview-status" class="directory" role="status"></p>
@@ -941,3 +979,29 @@
   </dialog>
 </body>
 </html>
+{{define "chat"}}
+<section class="inventory ai-card" id="ai-chat" aria-label="Ask AI" hidden>
+  <div class="files-actions"><strong id="ai-heading">Ask AI</strong><button type="button" id="ai-clear">Clear chat</button></div>
+  <div id="ai-thread" role="log"></div>
+  <form id="ai-question" method="post">
+    <textarea id="ai-prompt" aria-label="Question" rows="4" maxlength="12000" placeholder="{{if eq .Page "files"}}What does this setting do?{{else}}What would you like to check on your server?{{end}}" required></textarea>
+    <div class="files-actions">
+      {{if eq .Page "files"}}
+      <select id="ai-range" aria-label="File context"><option value="none">Question only</option><option value="selection">Selected text</option><option value="draft">Entire draft</option></select>
+      {{else}}
+      <label><input type="checkbox" id="ai-health"> Server health</label>
+      <label><input type="checkbox" id="ai-plugins"> Plugins and updates</label>
+      {{end}}
+      <button type="submit" class="primary">Preview request</button>
+    </div>
+    <p class="directory">Recent turns travel with follow-ups. Clear chat to start fresh. Check suggestions before using them.</p>
+  </form>
+  <div id="ai-preview" hidden>
+    <strong id="ai-review-title"></strong>
+    <p class="directory">Review the text below for secrets. Automatic redaction can miss sensitive values.</p>
+    <pre id="ai-outgoing" tabindex="0"></pre>
+    <div class="files-actions"><button id="ai-send" class="primary" type="button">Send to provider</button><button id="ai-back" type="button">Back</button></div>
+  </div>
+  <p id="ai-status" class="directory" role="status"></p>
+</section>
+{{end}}

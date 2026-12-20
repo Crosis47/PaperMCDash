@@ -48,6 +48,8 @@ type snapshot struct {
 }
 
 type dashboard struct {
+	assistant     *assistant
+	mcp           http.Handler
 	live          liveBus
 	branding      branding
 	oidc          *oidcAuth
@@ -153,6 +155,10 @@ func run() error {
 	}
 	app.credentials.live = &app.live
 	app.notifications = newNotifier(app, password != "")
+	if err := app.setupAssistants(password); err != nil {
+		return err
+	}
+	app.notifications.assistant = app.assistant != nil
 	gateway, err := newDiscordGateway(app)
 	if err != nil {
 		return err
@@ -171,6 +177,9 @@ func run() error {
 	}
 	app.worker.Go(func() { app.notifications.run(ctx) })
 	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
+	if app.assistant != nil && app.console != nil {
+		app.worker.Go(func() { app.assistant.monitor(ctx) })
+	}
 	app.worker.Go(func() { app.monitorUpdates(ctx) })
 	app.worker.Go(app.monitorPaper)
 	app.startScan()
@@ -345,7 +354,11 @@ func (app *dashboard) routes(password string) http.Handler {
 	for _, route := range []string{"GET /styles.css", "GET /console.js", "GET /files.js", "GET /yaml-editor.js", "GET /yaml-editor.js.LEGAL.txt", "GET /app.js", "GET /icon.png"} {
 		api.Handle(route, static)
 	}
-	app.branding.registerRoutes(api, app.oidc, app.notifications)
+	app.branding.registerRoutes(api, app.oidc, app.notifications, app.assistant != nil)
+	if app.assistant != nil {
+		api.Handle("GET /ai.js", static)
+		api.HandleFunc("/api/ai/", app.assistant.handle)
+	}
 	if app.oidc != nil {
 		app.registerAuthRoutes(api)
 	}
@@ -445,6 +458,10 @@ func (app *dashboard) routes(password string) http.Handler {
 				"; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'")
 		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if app.mcp != nil && r.URL.Path == "/mcp" {
+			app.mcp.ServeHTTP(w, r)
+			return
+		}
 		// The companion authenticates independently. This endpoint is write-only.
 		if app.console != nil && r.Method == "GET" && r.URL.Path == "/api/health/push" {
 			app.console.pushHealth(w, r)

@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Enable `PPU_AI_ENABLED=true` with dashboard sign-in to use **Ask AI**. Choose Codex Pooler, another provider preset or a custom endpoint. Review the question and any attached health or plugin details before sending.
+- Opt in to **Ask AI** in the file editor to discuss selected lines or an unsaved draft. Review suggested edits in the existing diff viewer and decide what to save.
+- Enable automatic investigations for sustained low TPS or high MSPT. View the latest report and evidence in **Ask AI**, and subscribe to completion alerts in Notifications. Automatic requests are limited to one per hour.
+- Set a separate `PPU_MCP_TOKEN` to connect desktop or hosted MCP clients over Streamable HTTP at `/mcp`. The two read-only tools provide aggregate health and plugin inventory with release candidates. MCP and dashboard AI are independently disabled by default.
+
 ## [0.2.0-beta.36] - 2026-12-20
 
 ### Added

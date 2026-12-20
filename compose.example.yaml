@@ -18,6 +18,10 @@ services:
       PPU_BRAND_NAME: "${PPU_BRAND_NAME:-PaperMCDash}"
       PPU_BRAND_ACCENT: "${PPU_BRAND_ACCENT:-}"
       PPU_PASSWORD: "${PPU_PASSWORD:-}"
+      # Independent opt-ins. Ask AI also requires dashboard authentication.
+      PPU_AI_ENABLED: "${PPU_AI_ENABLED:-false}"
+      PPU_AI_TRUSTED_ENDPOINT: "${PPU_AI_TRUSTED_ENDPOINT:-}"
+      PPU_MCP_TOKEN: "${PPU_MCP_TOKEN:-}"
       PPU_MARIADB_HOST: "${PPU_MARIADB_HOST:-}"
       PPU_MARIADB_PORT: "${PPU_MARIADB_PORT:-3306}"
       PPU_MARIADB_USERNAME: "${PPU_MARIADB_USERNAME:-}"

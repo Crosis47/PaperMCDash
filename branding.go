@@ -150,8 +150,9 @@ func (brand branding) displayName() string {
 	return brand.name
 }
 
-func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notifications *notifier) {
+func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notifications *notifier, ai bool) {
 	data := struct {
+		AI               bool
 		Name             string
 		CustomAccent     bool
 		CustomLogo       bool
@@ -165,7 +166,7 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		EditorNonce      string
 		Page             string
 	}{
-		Name: brand.displayName(), CustomAccent: brand.stylesheet != "", CustomLogo: len(brand.logo) > 0, OIDC: auth != nil,
+		AI: ai, Name: brand.displayName(), CustomAccent: brand.stylesheet != "", CustomLogo: len(brand.logo) > 0, OIDC: auth != nil,
 		SMTPEnabled:      notifications != nil && notifications.enabled("smtp"),
 		DiscordDMEnabled: notifications != nil && notifications.enabled("discord_dm"),
 		MariaEnabled:     notifications != nil && notifications.maria != nil,
@@ -185,7 +186,11 @@ func (brand branding) registerRoutes(mux *http.ServeMux, auth *oidcAuth, notific
 		"GET /errors":          "errors",
 		"GET /sources":         "sources",
 		"GET /console":         "console",
+		"GET /assistant":       "assistant",
 	} {
+		if name == "assistant" && !ai {
+			continue
+		}
 		pageData := data
 		if name == "database" && !data.MariaEnabled {
 			continue

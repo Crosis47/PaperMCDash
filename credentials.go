@@ -207,7 +207,7 @@ func (store *credentialStore) protector(ctx context.Context, create bool) (ciphe
 	file, err := os.Open(store.keyPath)
 	if errors.Is(err, os.ErrNotExist) && create {
 		var count int
-		if err := store.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM provider_credentials) + (SELECT count(*) FROM notification_settings) + (SELECT count(*) FROM discord_links)`).Scan(&count); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM provider_credentials) + (SELECT count(*) FROM notification_settings) + (SELECT count(*) FROM discord_links) + (SELECT count(*) FROM assistant_settings)`).Scan(&count); err != nil {
 			return nil, err
 		}
 		if count != 0 {

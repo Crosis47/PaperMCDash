@@ -39,6 +39,9 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 		provider TEXT PRIMARY KEY,
 		secret BLOB NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS assistant_settings (
+		scope TEXT PRIMARY KEY, config BLOB NOT NULL, last_attempt INTEGER NOT NULL DEFAULT 0, report BLOB
+	);
 	CREATE TABLE IF NOT EXISTS notification_settings (
 		scope TEXT NOT NULL, owner TEXT NOT NULL, channel TEXT NOT NULL, events TEXT NOT NULL,
 		config BLOB NOT NULL, last_result TEXT NOT NULL DEFAULT '',

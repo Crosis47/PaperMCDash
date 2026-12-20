@@ -1,0 +1,228 @@
+'use strict';
+
+(() => {
+  const templates = new Map([
+    ['Codex Pooler', ['responses', '', 'https://pooler.example.com/v1/responses']],
+    ['OpenAI', ['responses', 'https://api.openai.com/v1/responses']],
+    ['Anthropic', ['messages', 'https://api.anthropic.com/v1/messages']],
+    ['Google Gemini', ['chat', 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions']],
+    ['OpenRouter', ['chat', 'https://openrouter.ai/api/v1/chat/completions']],
+    ['Groq', ['chat', 'https://api.groq.com/openai/v1/chat/completions']],
+    ['DeepSeek', ['chat', 'https://api.deepseek.com/chat/completions']],
+    ['Mistral', ['chat', 'https://api.mistral.ai/v1/chat/completions']],
+    ['Ollama', ['chat', 'http://127.0.0.1:11434/v1/chat/completions']],
+    ['LM Studio', ['chat', 'http://127.0.0.1:1234/v1/chat/completions']],
+    ['Custom', ['chat', '', 'https://example.com/v1/chat/completions']],
+  ]);
+  const chat = $('ai-chat'), question = $('ai-question'), prompt = $('ai-prompt');
+  const status = $('ai-status'), thread = $('ai-thread'), preview = $('ai-preview');
+  const send = $('ai-send'), range = $('ai-range'), fileButton = $('file-ask');
+  const api = (path, body, method = 'POST', signal) => request('/api/ai/' + path, {
+    method, signal, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
+  });
+  let config, editor, applyDraft, pending, controller, history = [];
+  function back() {
+    controller?.abort();
+    controller = pending = undefined;
+    preview.hidden = true;
+    question.hidden = false;
+    question.querySelector('button').disabled = send.disabled = false;
+    $('ai-outgoing').textContent = status.textContent = '';
+  }
+  function clear() {
+    back();
+    thread.replaceChildren();
+    history = [];
+    prompt.value = '';
+    if (range) range.value = 'none';
+    else $('ai-health').checked = $('ai-plugins').checked = false;
+  }
+  $('ai-back').onclick = () => { back(); prompt.focus(); };
+  $('ai-clear').onclick = () => { clear(); prompt.focus(); };
+
+  function attachment() {
+    if (!range || range.value === 'none') return null;
+    const draft = editor.text();
+    const {from, to} = range.value === 'draft' ? {from:0, to:draft.length} : editor.selection();
+    if (from === to) throw new Error('Select some text in the editor first.');
+    if (to - from > 80000) throw new Error('Select a smaller section to share.');
+    return {draft, from, to, text:draft.slice(from, to)};
+  }
+
+  question.onsubmit = async event => {
+    event.preventDefault();
+    if (!prompt.value.trim()) return;
+    controller = new AbortController();
+    const {signal} = controller;
+    question.querySelector('button').disabled = true;
+    status.textContent = 'Preparing a local preview…';
+    try {
+      const file = attachment();
+      const questionText = prompt.value.trim();
+      let content = questionText;
+      if (file) content += '\n\nAttached ' + $('file-format').value + ' ' + range.value + '\n' + file.text;
+      const messages = await api('preview', {
+        revision:config.revision, messages:[...history, {role:'user', content}],
+        health:!!$('ai-health')?.checked, plugins:!!$('ai-plugins')?.checked,
+      }, 'POST', signal);
+      if (signal.aborted) return;
+      const reviewed = messages.at(-1).content;
+      pending = {
+        messages, file, redacted:reviewed.includes('[redacted]'),
+        questionText:reviewed.split('\n').slice(0, questionText.split('\n').length).join('\n'),
+      };
+      $('ai-outgoing').textContent = messages.map(m => (m.role === 'user' ? 'You' : 'Assistant') + '\n' + m.content).join('\n\n');
+      $('ai-review-title').textContent = 'Send to ' + config.model + ' at ' + config.endpoint + '?';
+      question.hidden = true;
+      preview.hidden = false;
+      status.textContent = '';
+      $('ai-outgoing').focus();
+    } catch (error) {
+      if (!signal.aborted) { back(); status.textContent = error.message; }
+    }
+  };
+
+  function offerDraft(file, answer, redacted) {
+    const blocks = [...answer.matchAll(/^\x60{3}[^\n\x60]*\r?\n([\s\S]*?)\r?\n\x60{3}[ \t]*\r?$/gm)];
+    if (blocks.length !== 1 || !blocks[0][1].trim()) return;
+    if (redacted || answer.includes('[redacted]')) {
+      status.textContent = 'Redacted content detected. Review suggestions manually to preserve private values.';
+      return;
+    }
+    const button = element('button', 'Apply to draft and review');
+    button.type = 'button';
+    button.onclick = () => {
+      let replacement = blocks[0][1].replace(/\r\n/g, '\n');
+      if (file.text.endsWith('\n') && !replacement.endsWith('\n')) replacement += '\n';
+      const updated = file.draft.slice(0, file.from) + replacement + file.draft.slice(file.to);
+      if (!applyDraft(file.draft, updated)) {
+        status.textContent = 'The draft has changed or is being saved. Ask again with the current text.';
+        return;
+      }
+      button.remove();
+      status.textContent = 'Draft updated. Review the diff before saving or return to the editor to undo.';
+    };
+    thread.append(button);
+  }
+
+  send.onclick = async () => {
+    const {signal} = controller;
+    const {messages, file, redacted, questionText} = pending;
+    send.disabled = true;
+    status.textContent = 'Waiting for the provider…';
+    try {
+      const {answer} = await api('ask', {revision:config.revision, messages}, 'POST', signal);
+      if (signal.aborted) return;
+      history = [...messages, {role:'assistant', content:answer}].slice(-12);
+      thread.querySelector('button')?.remove();
+      thread.append(element('strong', 'You'), element('pre', questionText), element('strong', config.model), element('pre', answer));
+      prompt.value = '';
+      back();
+      if (file) offerDraft(file, answer, redacted);
+      if (range) range.value = 'none';
+      thread.scrollTop = thread.scrollHeight;
+      prompt.focus();
+    } catch (error) {
+      if (!signal.aborted) { send.disabled = false; status.textContent = error.message; }
+    }
+  };
+
+  if (fileButton) {
+    window.fileAssistant = {
+      bind(instance, apply) {
+        editor = instance;
+        applyDraft = apply;
+        fileButton.hidden = !config?.editor;
+      },
+      close() {
+        clear();
+        editor = applyDraft = undefined;
+        chat.hidden = fileButton.hidden = true;
+        fileButton.setAttribute('aria-expanded','false');
+      },
+    };
+    fileButton.onclick = () => {
+      chat.hidden = !chat.hidden;
+      fileButton.setAttribute('aria-expanded', String(!chat.hidden));
+      if (!chat.hidden) {
+        const selection = editor.selection();
+        if (!history.length && selection.from !== selection.to) range.value = 'selection';
+        prompt.focus();
+      }
+    };
+    request('/api/ai/settings').then(({settings}) => {
+      config = settings;
+      $('ai-heading').textContent = 'Ask ' + config.model;
+      fileButton.hidden = !editor || !config.editor;
+    }).catch(() => { fileButton.hidden = true; });
+    return;
+  }
+
+  const form = $('ai-settings'), template = $('ai-template'), endpoint = $('ai-endpoint');
+  const format = $('ai-format'), key = $('ai-key'), model = $('ai-model'), monitor = $('ai-monitor');
+  const feedback = $('ai-settings-status');
+  for (const name of templates.keys()) template.add(new Option(name, name));
+  template.onchange = () => {
+    const [type, url, hint] = templates.get(template.value);
+    format.value = type;
+    endpoint.value = url;
+    endpoint.placeholder = hint || url;
+    key.value = model.value = '';
+    key.placeholder = 'Optional for local models';
+  };
+  function updateKey() {
+    key.value = '';
+    key.placeholder = 'Enter a key if required';
+  }
+  endpoint.oninput = format.onchange = updateKey;
+
+  async function load() {
+    const {settings, hasKey, healthAvailable} = await request('/api/ai/settings');
+    clear();
+    config = settings;
+    const ready = !!config.revision;
+    template.value = config.provider || 'Codex Pooler';
+    template.onchange();
+    if (ready) {
+      endpoint.value = config.endpoint;
+      format.value = config.format;
+      model.value = config.model;
+      if (hasKey) key.placeholder = 'Saved • leave blank to keep';
+    }
+    $('ai-editor').checked = config.editor;
+    monitor.checked = config.monitor;
+    monitor.disabled = !healthAvailable && !config.monitor;
+    if (!healthAvailable) $('ai-budget').textContent = 'Automatic checks need the Paper companion health feed.';
+    $('ai-provider').open = !ready;
+    $('ai-forget').hidden = !ready;
+    $('ai-destination').textContent = ready ? config.provider + ' · ' + config.model + ' · ' + new URL(config.endpoint).host :
+      'Choose a provider to start. Saving settings does not send a test request.';
+    $('ai-heading').textContent = 'Conversation';
+    chat.hidden = !ready;
+  }
+  async function save(remove) {
+    feedback.textContent = '';
+    try {
+      await api('settings', remove ? {revision:config.revision} : {
+        revision:config.revision, provider:template.value, format:format.value,
+        model:model.value.trim(), key:key.value.trim(), endpoint:endpoint.value.trim(),
+        editor:$('ai-editor').checked, monitor:monitor.checked,
+      }, remove ? 'DELETE' : 'PUT');
+      await load();
+      if (remove) $('ai-report').hidden = true;
+      feedback.textContent = remove ? 'Provider and report removed.' : 'Settings saved.';
+    } catch (error) { feedback.textContent = error.message; }
+  }
+  form.onsubmit = event => { event.preventDefault(); save(false); };
+  $('ai-forget').onclick = () => {
+    if (confirm('Remove the shared provider, saved key and investigation report?')) save(true);
+  };
+  load().catch(error => { $('ai-destination').textContent = error.message; });
+  livePage.watch('investigations', async () => {
+    const report = await request('/api/ai/report');
+    $('ai-report').hidden = !report.answer;
+    $('ai-report-title').textContent = 'Latest investigation · ' + date.format(new Date(report.time));
+    $('ai-findings').textContent = report.answer;
+    $('ai-evidence').textContent = report.evidence;
+  });
+})();

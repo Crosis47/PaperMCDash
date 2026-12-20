@@ -152,6 +152,10 @@ export function createEditor({ parent, text, nonce, editable, onChange, format }
   });
   return {
     text: () => view.state.doc.toString(),
+    selection: () => {
+      const { from, to } = view.state.selection.main;
+      return { from, to };
+    },
     find: () => openSearchPanel(view),
     setFormat: (name) => view.dispatch({ effects: language.reconfigure(modes[name]) }),
     replace: (text) => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }),

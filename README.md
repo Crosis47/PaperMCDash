@@ -129,6 +129,35 @@ Configure at least one group or subject. Group names and subject IDs are case-se
 
 Dashboard OIDC takes precedence over `PPU_PASSWORD` and `PPU_FILE_OIDC_*`. To migrate file admins, register the new callback and map the intended dashboard admins using `PPU_OIDC_ADMIN_GROUPS` or `PPU_OIDC_ADMIN_SUBJECTS`. PaperMCDash checks the ID token and group membership at sign-in. Your role stays active until you sign out or the dashboard restarts. The browser keeps a cookie for one year and PaperMCDash renews it during use. Clearing cookies requires a fresh sign-in. Authentik may use its existing SSO session on the next sign-in.
 
+## Ask AI and MCP
+
+Both integrations start disabled. You can run either one independently. Neither can run console commands, save files, queue updates, or restart Paper.
+
+### Dashboard and editor
+
+1. Enable dashboard OIDC or `PPU_PASSWORD`. Set `PPU_AI_ENABLED=true` and restart the dashboard without `-offline`. Use HTTPS for remote access. Only dashboard admins can see **Ask AI**.
+2. Under **Ask AI → Provider settings**, choose a preset or **Custom**. Enter the complete API endpoint, the model ID served by that endpoint, and an API key if required. **Codex Pooler** uses the Responses format by default. Enter your own Pooler URL ending in `/v1/responses`. Custom endpoints can use Responses, Chat Completions or Anthropic Messages. This version expects a non-streaming JSON response.
+3. For a private endpoint, a nonstandard port or HTTP, set `PPU_AI_TRUSTED_ENDPOINT` in the deployment to the **exact** URL entered in the dashboard. For example, an Ollama service on the same private Compose network could use `http://ollama:11434/v1/chat/completions`. Loopback in Docker points to the dashboard container. Use HTTP only on a trusted local network. Other endpoints must use public HTTPS on port 443. Redirects are rejected.
+4. Save the settings. To try a question without attaching server data, leave both context boxes clear in a new chat. Choose **Preview request**, check the destination and text, then **Send to provider**. Provider charges and retention policies may apply.
+
+Admins share the provider settings. The dashboard encrypts the settings and latest investigation in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears the settings and report. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
+
+Chats live in the current page. Up to six previous exchanges, including attached text, accompany follow-ups. **Clear chat** removes that context. The preview masks common credentials, but may miss unusual secrets. Review all text before sending. The provider also receives a fixed instruction to give advisory recommendations and treat attachments as untrusted data.
+
+Enable **Offer Ask AI in the file editor** separately. When editing a writable file, select the relevant lines and choose **Ask AI**. For example, ask “I'm setting up ExamplePlugin 1.2. Which options here would I change to enable per-world permissions?” You can share selected text, the entire current draft, or just your question. The assistant receives no other files. If it returns one fenced code block for an unchanged, unredacted attachment, **Apply to draft and review** opens the usual diff. Check the rest of the file, undo in the editor if needed, and use the normal **Save** button when ready.
+
+### Automatic investigations
+
+With a live companion, enable **Automatically investigate performance incidents** separately. Every five seconds the dashboard checks for fresh samples. Three consecutive observations below 18 TPS or at least 50 MSPT trigger an investigation. A sustained incident triggers once. Three healthy checks rearm the detector. A one-hour cooldown applies even if the provider fails or the dashboard restarts.
+
+Automatic requests contain aggregate health, version, player counts and scan counts. They exclude player identities, plugin names, logs and files. **Ask AI → Latest investigation** shows the evidence and result. Subscribe to **Notifications → Server activity → AI investigations** for a completion or failure notice. Notification destinations receive no report text.
+
+### External MCP clients
+
+Set `PPU_MCP_TOKEN` to a dedicated random secret of at least 32 characters, different from the dashboard password. Restart the dashboard and configure a desktop or hosted client that supports **Streamable HTTP** and a bearer token. Use the dashboard URL with `/mcp` appended, for example `https://dashboard.example.com/mcp`. Supply the secret in the client's secure token field so it sends `Authorization: Bearer <token>`. Keep it out of URLs. A hosted client needs a reachable HTTPS endpoint and a reverse proxy that forwards the authorization header.
+
+The two read-only tools are `server_health` for aggregate diagnostics and `plugin_inventory` for installed names, versions and release candidates. The client controls what goes to its model. No dashboard provider key is needed. Browser-origin requests and dashboard credentials are rejected. OAuth-only clients and stdio connections are unsupported. To revoke access, unset or rotate the token and restart the dashboard.
+
 ## Shared MariaDB monitoring
 
 Open **Database** in the sidebar to explore the last 15 minutes, hour, six hours or day. Hover over a chart or focus it and use the arrow keys to inspect readings. Gaps indicate unavailable samples. History starts when this version begins monitoring. The dashboard keeps 24 hours of aggregate readings in local SQLite, grouped by database host and port. No application tables are scanned.
@@ -782,6 +811,9 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 | | `PPU_RCON_ADDRESS` | RCON commands disabled |
 | | `PPU_RCON_PASSWORD` | Required when configuring RCON |
 | | `PPU_PASSWORD` | HTTP Basic authentication disabled |
+| | `PPU_AI_ENABLED` | Dashboard AI disabled |
+| | `PPU_AI_TRUSTED_ENDPOINT` | No private endpoint allowed |
+| | `PPU_MCP_TOKEN` | Read-only MCP endpoint disabled |
 
 ## Publishing a release
 
