@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.37] - 2026-12-20
+
 ### Added
 
 - Enable `PPU_AI_ENABLED=true` with dashboard sign-in to use **Ask AI**. Choose Codex Pooler, another provider preset or a custom endpoint. Review the question and any attached health or plugin details before sending.
@@ -390,7 +392,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.36...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.37...HEAD
+[0.2.0-beta.37]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.36...v0.2.0-beta.37
 [0.2.0-beta.36]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.35...v0.2.0-beta.36
 [0.2.0-beta.35]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.34...v0.2.0-beta.35
 [0.2.0-beta.34]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.33...v0.2.0-beta.34
