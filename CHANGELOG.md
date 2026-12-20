@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.41] - 2026-12-20
+
 ### Added
 
 - Queue up to four images per Ask AI question by pasting or choosing files. Enlarge thumbnails and remove individual images before sending.
@@ -426,7 +428,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.40...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.41...HEAD
+[0.2.0-beta.41]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.40...v0.2.0-beta.41
 [0.2.0-beta.40]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.39...v0.2.0-beta.40
 [0.2.0-beta.39]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.38...v0.2.0-beta.39
 [0.2.0-beta.38]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.37...v0.2.0-beta.38
