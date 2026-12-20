@@ -6,7 +6,10 @@ import (
 	"image/jpeg"
 )
 
-const maxImageEncoded = 4 << 20
+const (
+	maxChatImages   = 4
+	maxImageEncoded = 4 << 20
+)
 
 // The browser re-encodes the pasted bitmap as JPEG, stripping metadata.
 // Only accept inline image bytes, never a URL supplied by a chat client.
@@ -26,9 +29,28 @@ func validChatImage(data string) bool {
 	return err == nil
 }
 
-// Keep history text-only. Only the last user turn can carry an image.
-func providerMessages(format string, messages []aiMessage, screenshot string) any {
-	if screenshot == "" {
+func (q aiQuestion) chatImages() ([]string, bool) {
+	images := q.Images
+	if q.Image != "" {
+		if len(images) != 0 {
+			return nil, false
+		}
+		images = []string{q.Image}
+	}
+	if len(images) > maxChatImages {
+		return nil, false
+	}
+	for _, data := range images {
+		if !validChatImage(data) {
+			return nil, false
+		}
+	}
+	return images, true
+}
+
+// Keep history text-only. Images belong to the final user turn, in queue order.
+func providerMessages(format string, messages []aiMessage, images []string) any {
+	if len(images) == 0 {
 		return messages
 	}
 	turns := make([]any, len(messages))
@@ -37,18 +59,24 @@ func providerMessages(format string, messages []aiMessage, screenshot string) an
 	}
 	last := messages[len(messages)-1]
 	text := map[string]string{"type": "text", "text": last.Content}
-	image := map[string]any{"type": "image_url"}
-	switch format {
-	case "responses":
+	if format == "responses" {
 		text["type"] = "input_text"
-		image["type"] = "input_image"
-		image["image_url"] = "data:image/jpeg;base64," + screenshot
-	case "messages":
-		image["type"] = "image"
-		image["source"] = map[string]string{"type": "base64", "media_type": "image/jpeg", "data": screenshot}
-	default:
-		image["image_url"] = map[string]string{"url": "data:image/jpeg;base64," + screenshot}
 	}
-	turns[len(turns)-1] = map[string]any{"role": last.Role, "content": []any{text, image}}
+	content := []any{text}
+	for _, screenshot := range images {
+		image := map[string]any{"type": "image_url"}
+		switch format {
+		case "responses":
+			image["type"] = "input_image"
+			image["image_url"] = "data:image/jpeg;base64," + screenshot
+		case "messages":
+			image["type"] = "image"
+			image["source"] = map[string]string{"type": "base64", "media_type": "image/jpeg", "data": screenshot}
+		default:
+			image["image_url"] = map[string]string{"url": "data:image/jpeg;base64," + screenshot}
+		}
+		content = append(content, image)
+	}
+	turns[len(turns)-1] = map[string]any{"role": last.Role, "content": content}
 	return turns
 }

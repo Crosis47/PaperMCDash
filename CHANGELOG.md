@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Queue up to four images per Ask AI question by pasting or choosing files. Enlarge thumbnails and remove individual images before sending.
+- Choose a separate model and reasoning effort for automatic investigations and see those settings on each new report.
+
 ## [0.2.0-beta.40] - 2026-12-20
 
 ### Added

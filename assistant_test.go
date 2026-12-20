@@ -146,10 +146,19 @@ func TestAIConversation(t *testing.T) {
 		io.WriteString(w, `{"output":[{"content":[{"type":"output_text","text":"works"}]}]}`)
 	}))
 	defer provider.Close()
-	c := aiConfig{Provider: "Codex Pooler", Endpoint: provider.URL + "/v1/responses", Format: "responses", Model: "test", Key: "private-key-value"}
+	c := aiConfig{Provider: "Codex Pooler", Endpoint: provider.URL + "/v1/responses", Format: "responses", Model: "test", Key: "private-key-value", InvestigationModel: "auto", InvestigationEffort: "low"}
 	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", "")
 	call("PUT", "settings", c, 400)
 	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", c.Endpoint)
+	invalid := c
+	invalid.InvestigationModel = "bad\nmodel"
+	call("PUT", "settings", invalid, 400)
+	invalid = c
+	invalid.Format, invalid.InvestigationEffort = "messages", "minimal"
+	call("PUT", "settings", invalid, 400)
+	invalid = c
+	invalid.InvestigationEffort = "unknown"
+	call("PUT", "settings", invalid, 400)
 	discovery := c
 	discovery.Model = ""
 	if got := call("POST", "models", discovery, 200); strings.TrimSpace(string(got)) != `["a","z"]` {
@@ -166,7 +175,7 @@ func TestAIConversation(t *testing.T) {
 	}
 	routes = app.routes("test")
 	cfg := app.assistant.cfg
-	if cfg.Key != c.Key || cfg.Revision == "" {
+	if cfg.Key != c.Key || cfg.Revision == "" || cfg.InvestigationModel != "auto" || cfg.InvestigationEffort != "low" {
 		t.Fatal("settings did not survive reload")
 	}
 	q := aiQuestion{Revision: cfg.Revision, Plugins: true, Health: true, Messages: []aiMessage{{"user", "What is wrong?\npassword: private-secret\napi_key: private-other"}}}
@@ -216,16 +225,32 @@ func TestChatScreenshots(t *testing.T) {
 		return base64.StdEncoding.EncodeToString(buf.Bytes())
 	}
 	picture := encode(16)
+	second := encode(24)
+	for _, q := range []aiQuestion{{Image: picture}, {Images: []string{picture, second, picture, second}}} {
+		if _, ok := q.chatImages(); !ok {
+			t.Fatal("valid queue rejected")
+		}
+	}
+	for _, q := range []aiQuestion{
+		{Image: picture, Images: []string{second}},
+		{Images: []string{picture, "https://example.com/image.jpg"}},
+		{Images: []string{picture, second, picture, second, picture}},
+		{Images: []string{""}},
+	} {
+		if _, ok := q.chatImages(); ok {
+			t.Fatal("invalid queue accepted")
+		}
+	}
 	if !validChatImage(picture) || validChatImage(encode(2049)) || validChatImage(picture[:len(picture)-16]) || validChatImage(strings.Repeat("A", maxImageEncoded+1)) {
 		t.Fatal("incorrect image validation")
 	}
 	history := []aiMessage{{"user", "before"}, {"assistant", "answer"}, {"user", "explain this"}}
 	for format, marker := range map[string]string{"responses": `"type":"input_image"`, "messages": `"media_type":"image/jpeg"`, "chat": `"image_url":{"url":"data:image/jpeg;base64,`} {
-		raw, err := json.Marshal(providerMessages(format, history, picture))
-		if err != nil || !strings.Contains(string(raw), marker) || strings.Count(string(raw), picture) != 1 || !strings.Contains(string(raw), `"content":"before"`) {
+		raw, err := json.Marshal(providerMessages(format, history, []string{picture, second}))
+		if err != nil || strings.Count(string(raw), marker) != 2 || strings.Count(string(raw), picture) != 1 || strings.Count(string(raw), second) != 1 || strings.Index(string(raw), picture) >= strings.Index(string(raw), second) || !strings.Contains(string(raw), `"content":"before"`) {
 			t.Fatal("incorrect image format", format)
 		}
-		plain, _ := json.Marshal(providerMessages(format, history, ""))
+		plain, _ := json.Marshal(providerMessages(format, history, nil))
 		if strings.Contains(string(plain), picture) {
 			t.Fatal("image retained in history")
 		}
@@ -294,7 +319,7 @@ func TestAIProviderFormats(t *testing.T) {
 	for _, format := range []string{"messages", "chat", "redirect"} {
 		c := aiConfig{Endpoint: server.URL + "/" + format, Model: "test", Key: "test-key", Format: format}
 		t.Setenv("PPU_AI_TRUSTED_ENDPOINT", c.Endpoint)
-		answer, err := c.askWithOptions(t.Context(), []aiMessage{{"user", "hi"}}, "medium", "")
+		answer, err := c.askWithOptions(t.Context(), []aiMessage{{"user", "hi"}}, "medium", nil)
 		if format == "redirect" {
 			if err == nil || redirects.Load() != 0 {
 				t.Fatal("followed redirect")
@@ -317,8 +342,18 @@ func TestAIInvestigation(t *testing.T) {
 	app := aiFixture(t)
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		n := calls.Add(1)
 		data, _ := io.ReadAll(r.Body)
+		var sent map[string]any
+		if err := json.Unmarshal(data, &sent); err != nil {
+			t.Error(err)
+		}
+		if n == 1 && (sent["model"] != "test" || sent["reasoning_effort"] != nil) {
+			t.Error("unexpected investigation defaults")
+		}
+		if n == 2 && (sent["model"] != "auto" || sent["reasoning_effort"] != "high") {
+			t.Error("missing investigation overrides")
+		}
 		if bytes.Contains(data, []byte("ExamplePlugin")) || bytes.Contains(data, []byte("private")) {
 			t.Error("automatic disclosure")
 		}
@@ -349,6 +384,15 @@ func TestAIInvestigation(t *testing.T) {
 	a.investigate(t.Context(), a.cfg, now.Add(59*time.Minute), performanceIncident, app.healthEvidence(h))
 	if calls.Load() != 1 || a.latest.Answer != "Investigate tick load" {
 		t.Fatal("report or cooldown did not survive reload")
+	}
+	c = a.cfg
+	c.InvestigationModel, c.InvestigationEffort = "auto", "high"
+	if err := a.save(t.Context(), c, false); err != nil {
+		t.Fatal(err)
+	}
+	a.investigate(t.Context(), a.cfg, now.Add(time.Hour), memoryIncident, app.healthEvidence(h))
+	if calls.Load() != 2 || a.latest.Model != "auto" || a.latest.Effort != "high" || a.cfg.Model != "test" || a.reports[1].Model != "test" || a.reports[1].Effort != "" {
+		t.Fatal("investigation model or effort did not remain isolated")
 	}
 	var raw []byte
 	if err := app.db.QueryRow("SELECT report FROM assistant_settings").Scan(&raw); err != nil || bytes.Contains(raw, []byte("Investigate")) {

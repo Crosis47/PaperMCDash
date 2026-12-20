@@ -177,8 +177,14 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	generation := a.generation
 	a.mu.Unlock()
 	data, _ := json.Marshal(evidence)
-	report := aiReport{ID: rand.Text(), Incident: reason, Time: now.UTC(), Evidence: string(data)}
-	report.Answer, err = cfg.ask(generation, []aiMessage{{"user", "Paper server incident: " + reason + ". Distinguish observations from possible causes. Explain confidence, missing evidence, safe next checks and how to verify recovery. Do not assume the server is still affected.\n" + report.Evidence}})
+	// Only the monitor's copy uses the investigation override.
+	if cfg.InvestigationModel != "" {
+		cfg.Model = cfg.InvestigationModel
+	}
+	report := aiReport{ID: rand.Text(), Incident: reason, Time: now.UTC(), Evidence: string(data),
+		Model: cfg.Model, Effort: cfg.InvestigationEffort}
+	prompt := "Paper server incident: " + reason + ". Distinguish observations from possible causes. Explain confidence, missing evidence, safe next checks and how to verify recovery. Do not assume the server is still affected.\n" + report.Evidence
+	report.Answer, err = cfg.askWithOptions(generation, []aiMessage{{"user", prompt}}, report.Effort, nil)
 	notice := "An automatic investigation is ready in Investigations."
 	if err != nil {
 		report.Failed = true

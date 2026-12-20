@@ -29,6 +29,8 @@ type assistant struct {
 }
 
 type aiReport struct {
+	Model    string     `json:"model,omitempty"`
+	Effort   string     `json:"effort,omitempty"`
 	ID       string     `json:"id"`
 	Incident string     `json:"incident"`
 	Failed   bool       `json:"failed"`
@@ -129,6 +131,7 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 
 type aiQuestion struct {
 	Image    string      `json:"image,omitempty"`
+	Images   []string    `json:"images,omitempty"`
 	Model    string      `json:"model,omitempty"`
 	Effort   string      `json:"effort,omitempty"`
 	Revision string      `json:"revision"`
@@ -206,7 +209,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		limit := int64(192 << 10)
 		if route == "POST /api/ai/ask" {
-			limit += maxImageEncoded
+			limit += maxChatImages * maxImageEncoded
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 		decoder.DisallowUnknownFields()
@@ -273,7 +276,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 409, "Provider settings changed. Reload before sending.")
 			return
 		}
-		// Only override the per-request copy. Investigations use the saved default.
+		// Chat overrides apply only to this request.
 		if q.Model != "" {
 			if len(q.Model) > 200 || strings.TrimSpace(q.Model) != q.Model || strings.ContainsAny(q.Model, "\r\n") {
 				writeError(w, 400, "Invalid model ID.")
@@ -305,12 +308,13 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(generation, cancel)()
-		if q.Image != "" && !validChatImage(q.Image) {
-			writeError(w, 400, "Invalid or oversized screenshot. Paste a smaller image.")
+		images, valid := q.chatImages()
+		if !valid {
+			writeError(w, 400, "Attach up to four valid JPEG images of at most 3 MiB each.")
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
-		answer, err := cfg.askWithOptions(ctx, messages, q.Effort, q.Image)
+		answer, err := cfg.askWithOptions(ctx, messages, q.Effort, images)
 		if err != nil {
 			writeError(w, 502, err.Error())
 			return

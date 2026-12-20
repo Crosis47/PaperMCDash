@@ -542,7 +542,7 @@
           <label class="ai-wide">Full API endpoint<input type="url" id="ai-endpoint" required maxlength="2048" placeholder="https://pooler.example.com/v1/responses"></label>
           <label>API key<input id="ai-key" type="password" autocomplete="new-password" maxlength="4096"></label>
           <div class="ai-model-picker">
-            <label for="ai-model-list">Model</label>
+            <label for="ai-model-list">Default chat model</label>
             <select id="ai-model-list" required aria-describedby="ai-model-status"></select>
             <button type="button" id="ai-load-models">Load models</button>
           </div>
@@ -552,6 +552,12 @@
         <p class="directory">Shared by dashboard admins. Changing the provider, endpoint or format clears the saved key. Private endpoints must match PPU_AI_TRUSTED_ENDPOINT.</p>
         <label><input id="ai-editor" type="checkbox"> Offer Ask AI in the file editor</label>
         <strong>Automatic investigations</strong>
+        <div class="ai-fields">
+          <label>Investigation model<select id="ai-investigation-model"></select></label>
+          <label>Investigation reasoning effort<select id="ai-investigation-effort">{{template "effortOptions"}}</select></label>
+          <label class="ai-wide" id="ai-investigation-manual" hidden>Investigation model ID<input id="ai-investigation-id" maxlength="200" placeholder="Enter the model your provider serves"></label>
+        </div>
+        <p class="directory">Applies to all automatic checks using this provider. Load models above to refresh the list. Higher reasoning effort may increase cost and response time.</p>
         <label><input id="ai-monitor" type="checkbox"> Performance · three checks below 18 TPS or at least 50 MSPT</label>
         <label><input id="ai-memory" type="checkbox"> Memory · three checks at or above 90% heap usage</label>
         <label><input id="ai-log-incidents" type="checkbox"> Paper log · crashes, startup failures, watchdog timeouts or three errors from one plugin in a minute</label>
@@ -1050,25 +1056,26 @@
 </body>
 </html>
 {{define "askButton"}}<button id="page-ask" type="button" aria-haspopup="dialog" aria-controls="ai-dialog">Ask AI</button>{{end}}
+{{define "effortOptions"}}
+      <option value="">Provider default</option>
+      <option value="none">None</option><option value="minimal">Minimal</option>
+      <option value="low">Low</option><option value="medium">Medium</option>
+      <option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option>
+{{end}}
 {{define "chat"}}
 <section class="inventory ai-card" id="ai-chat" aria-label="Ask AI" hidden>
   <div class="files-actions"><strong>{{if eq .Page "assistant" "files"}}Ask AI{{else}}Answer settings{{end}}</strong><button type="button" id="ai-clear">Clear chat</button></div>
   <div class="ai-chat-options">
     <label>Model for this answer<select id="ai-chat-model"></select></label>
     <label>Reasoning effort<select id="ai-effort" title="Higher effort can take longer and cost more. Support varies by model.">
-      <option value="">Provider default</option>
-      <option value="none">None</option><option value="minimal">Minimal</option>
-      <option value="low">Low</option><option value="medium">Medium</option>
-      <option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option>
+      {{template "effortOptions"}}
     </select></label>
   </div>
   <p class="directory" id="ai-chat-model-status" role="status" hidden></p>
   <div id="ai-thread" role="log"></div>
   <div id="ai-image" hidden>
-    <canvas id="ai-image-canvas" aria-label="Pasted screenshot"></canvas>
-    <div class="files-actions"><button id="ai-remove-image" type="button">Remove image</button>
-      <span class="directory">Sent once. Secrets in images are not redacted.</span>
-    </div>
+    <div id="ai-images" role="group" aria-label="Attached images"></div>
+    <p class="directory"><span id="ai-image-count" role="status"></span> · Select a thumbnail to enlarge. Secrets in images are not redacted.</p>
   </div>
   <form id="ai-question" method="post">
     <textarea id="ai-prompt" aria-label="Question" rows="4" maxlength="12000" placeholder="{{if eq .Page "files"}}What does this setting do?{{else}}What would you like to check on your server?{{end}}" required></textarea>
@@ -1104,9 +1111,11 @@
       {{end}}
     </fieldset>
     <div class="files-actions">
+      <input id="ai-image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+      <button id="ai-add-images" type="button">Add images</button>
       <button type="submit" class="primary">Preview request</button>
     </div>
-    <p class="directory">Paste one screenshot into your question. Follow-ups include recent text only. Clear chat to start fresh.</p>
+    <p class="directory">Paste or choose up to 4 images per question. Follow-ups include recent text only. Clear chat to start fresh.</p>
   </form>
   <div id="ai-preview" hidden>
     <strong id="ai-review-title"></strong>

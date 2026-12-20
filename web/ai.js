@@ -21,41 +21,33 @@
     method, signal, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
   });
   let config, editor, applyDraft, pending, controller, history = [];
-  const imagePanel = $('ai-image'), canvas = $('ai-image-canvas'), removeImage = $('ai-remove-image');
-  let screenshot = '', pasteVersion = 0;
-  function discardImage() {
-    pasteVersion++;
-    screenshot = '';
-    canvas.width = canvas.height = 0;
-    imagePanel.hidden = true;
+  const imagePanel = $('ai-image'), thumbnails = $('ai-images'), pickerFiles = $('ai-image-files');
+  const addImages = $('ai-add-images'), submit = question.querySelector('[type=submit]');
+  const imageQueue = [], maxImages = 4;
+  let preparing = false;
+  const imageLabel = n => n + (n === 1 ? ' image' : ' images');
+  function updateImages() {
+    imagePanel.hidden = !imageQueue.length;
+    $('ai-image-count').textContent = imageQueue.length + ' of ' + maxImages + ' images';
+    addImages.disabled = !!controller || imageQueue.length >= maxImages;
+    submit.disabled = !!controller || imageQueue.some(item => !item.data);
+    imageQueue.forEach(({zoom, remove}, index) => {
+      zoom.setAttribute('aria-label', 'Preview image ' + (index + 1));
+      remove.title = 'Remove image ' + (index + 1);
+      remove.setAttribute('aria-label', remove.title);
+      remove.disabled = send.disabled;
+    });
   }
-  removeImage.onclick = () => {
-    back();
-    discardImage();
-    prompt.focus();
-  };
-  prompt.addEventListener('paste', async event => {
-    const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/'));
-    if (!files.length) return;
-    event.preventDefault();
-    if (controller) return;
-    if (files.length !== 1 || screenshot) {
-      status.textContent = 'Attach one image at a time. Remove the current image before replacing it.';
-      return;
-    }
-    const file = files[0];
-    if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 16 * 1024 * 1024) {
-      status.textContent = 'Paste a PNG, JPEG or WebP image up to 16 MiB.';
-      return;
-    }
-    const version = ++pasteVersion;
-    const submit = question.querySelector('button');
-    submit.disabled = true;
-    status.textContent = 'Preparing image locally…';
-    let bitmap;
+  function discardImages() {
+    imageQueue.length = 0;
+    thumbnails.replaceChildren();
+    updateImages();
+  }
+  async function encodeImage(item) {
+    const bitmap = await createImageBitmap(item.file);
+    const canvas = element('canvas');
     try {
-      bitmap = await createImageBitmap(file);
-      if (version !== pasteVersion) return;
+      if (!imageQueue.includes(item)) return;
       const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -63,27 +55,101 @@
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-      if (version !== pasteVersion) return;
-      if (!jpeg || jpeg.size > 3 * 1024 * 1024) throw new Error();
-      const encoded = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(jpeg);
-      });
-      if (version !== pasteVersion) return;
-      screenshot = encoded;
-      imagePanel.hidden = false;
-      status.textContent = '';
-    } catch {
-      if (version === pasteVersion) status.textContent = 'Could not attach the image. Try a smaller screenshot.';
     } finally {
-      bitmap?.close();
-      if (version === pasteVersion) submit.disabled = false;
+      bitmap.close();
     }
+    const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (!jpeg || jpeg.size > 3 * 1024 * 1024) throw new Error();
+    const encoded = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(jpeg);
+    });
+    if (!imageQueue.includes(item)) return;
+    item.file = null;
+    item.data = encoded;
+    item.zoom.replaceChildren(canvas);
+    item.zoom.disabled = false;
+  }
+  // Reserve slots immediately, then decode one bitmap at a time in paste order.
+  async function prepareImages() {
+    if (preparing) return;
+    preparing = true;
+    try {
+      let item;
+      while ((item = imageQueue.find(entry => !entry.data))) {
+        try {
+          await encodeImage(item);
+        } catch {
+          const index = imageQueue.indexOf(item);
+          if (index >= 0) {
+            imageQueue.splice(index, 1);
+            item.tile.remove();
+            status.textContent = 'Could not attach an image. Try a smaller PNG, JPEG or WebP.';
+          }
+        }
+        updateImages();
+      }
+    } finally { preparing = false; }
+  }
+  function queueImages(files) {
+    if (controller || !files.length) return;
+    status.textContent = '';
+    for (const file of files) {
+      if (imageQueue.length >= maxImages) {
+        status.textContent = 'Only four images fit in one question. Extra images were skipped.';
+        break;
+      }
+      if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 16 * 1024 * 1024) {
+        status.textContent = 'Skipped an unsupported image. Choose PNG, JPEG or WebP up to 16 MiB each.';
+        continue;
+      }
+      const tile = element('div', '', 'ai-thumbnail');
+      const zoom = element('button', 'Preparing…', 'ai-zoom'), remove = element('button', '×', 'ai-remove');
+      zoom.type = remove.type = 'button';
+      zoom.disabled = true;
+      zoom.setAttribute('aria-expanded', 'false');
+      zoom.onclick = () => zoom.setAttribute('aria-expanded', String(zoom.getAttribute('aria-expanded') !== 'true'));
+      const item = {tile, zoom, remove, file};
+      remove.onclick = () => {
+        if (send.disabled) return;
+        imageQueue.splice(imageQueue.indexOf(item), 1);
+        tile.remove();
+        back();
+        prompt.focus();
+      };
+      tile.append(zoom, remove);
+      thumbnails.append(tile);
+      imageQueue.push(item);
+    }
+    updateImages();
+    prepareImages();
+  }
+  addImages.onclick = () => pickerFiles.click();
+  pickerFiles.onchange = () => {
+    queueImages(pickerFiles.files);
+    pickerFiles.value = '';
+    prompt.focus();
+  };
+  prompt.addEventListener('paste', event => {
+    const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/'));
+    if (!files.length) return;
+    event.preventDefault();
+    queueImages(files);
   });
   const chatModel = $('ai-chat-model'), effort = $('ai-effort'), listStatus = $('ai-chat-model-status');
+  function configureEffort(select, format, value = '') {
+    for (const option of select.options) {
+      option.hidden = option.disabled = format === 'messages' && ['none','minimal'].includes(option.value);
+    }
+    select.value = value;
+  }
+  function reportSettings(report) {
+    if (!report.model) return '';
+    const level = Array.from(effort.options).find(option => option.value === (report.effort || ''));
+    return ' · ' + report.model + ' · Reasoning ' + (level?.text || report.effort);
+  }
   let catalog;
   function setupChat(settings) {
     config = settings;
@@ -91,12 +157,9 @@
     catalog = null;
     listStatus.hidden = true;
     chatModel.replaceChildren(new Option(config.model, config.model));
-    effort.value = '';
-    for (const option of effort.options) {
-      option.hidden = config.format === 'messages' && ['none','minimal'].includes(option.value);
-    }
+    configureEffort(effort, config.format);
   }
-  async function loadChatModels() {
+  async function loadChatModels(onCatalog) {
     if (catalog || !config?.revision) return;
     catalog = new AbortController();
     const {signal} = catalog;
@@ -109,6 +172,7 @@
       for (const id of ids) {
         if (id !== config.model) chatModel.add(new Option(id, id));
       }
+      onCatalog?.(ids);
       listStatus.hidden = true;
     } catch (error) {
       if (signal.aborted) return;
@@ -118,13 +182,13 @@
   }
   chatModel.onchange = () => { effort.value = ''; };
   function back() {
-    removeImage.disabled = false;
     chatModel.disabled = effort.disabled = false;
     controller?.abort();
     controller = pending = undefined;
     preview.hidden = true;
     question.hidden = false;
-    question.querySelector('button').disabled = send.disabled = false;
+    send.disabled = false;
+    updateImages();
     $('ai-outgoing').textContent = status.textContent = '';
   }
   const context = $('ai-context');
@@ -136,7 +200,7 @@
   }
   function clear() {
     back();
-    discardImage();
+    discardImages();
     thread.replaceChildren();
     history = [];
     prompt.value = '';
@@ -255,13 +319,13 @@
 
   question.onsubmit = async event => {
     event.preventDefault();
-    if (!prompt.value.trim()) return;
+    if (!prompt.value.trim() || submit.disabled) return;
     controller = new AbortController();
     const {signal} = controller;
     const selection = {model:chatModel.value, effort:effort.value};
     const label = selection.model + (selection.effort ? ' · ' + effort.selectedOptions[0].text + ' reasoning' : '');
     chatModel.disabled = effort.disabled = true;
-    question.querySelector('button').disabled = true;
+    updateImages();
     status.textContent = 'Preparing a local preview…';
     try {
       const file = attachment();
@@ -275,11 +339,11 @@
       if (signal.aborted) return;
       const reviewed = messages.at(-1).content;
       pending = {
-        messages, file, selection, label, image:screenshot, redacted:reviewed.includes('[redacted]'),
+        messages, file, selection, label, images:imageQueue.map(item => item.data), redacted:reviewed.includes('[redacted]'),
         questionText:reviewed.split('\n').slice(0, questionText.split('\n').length).join('\n'),
       };
       $('ai-outgoing').textContent = messages.map(m => (m.role === 'user' ? 'You' : 'Assistant') + '\n' + m.content).join('\n\n');
-      $('ai-review-title').textContent = (screenshot ? 'Send text and image to ' : 'Send to ') + label + ' at ' + config.endpoint + '?';
+      $('ai-review-title').textContent = (pending.images.length ? 'Send text and ' + imageLabel(pending.images.length) + ' to ' : 'Send to ') + label + ' at ' + config.endpoint + '?';
       question.hidden = true;
       preview.hidden = false;
       status.textContent = '';
@@ -314,18 +378,18 @@
 
   send.onclick = async () => {
     const {signal} = controller;
-    const {messages, file, redacted, questionText, selection, label, image} = pending;
-    removeImage.disabled = true;
+    const {messages, file, redacted, questionText, selection, label, images} = pending;
     send.disabled = true;
+    updateImages();
     status.textContent = 'Waiting for the provider…';
     try {
-      const {answer} = await api('ask', {revision:config.revision, ...selection, messages, image}, 'POST', signal);
+      const {answer} = await api('ask', {revision:config.revision, ...selection, messages, images}, 'POST', signal);
       if (signal.aborted) return;
       history = [...messages, {role:'assistant', content:answer}].slice(-12);
       thread.querySelector('button')?.remove();
       const reply = element('strong', label);
-      thread.append(element('strong', image ? 'You · 1 image sent' : 'You'), dashboardMarkdown.render(questionText), reply, dashboardMarkdown.render(answer));
-      discardImage();
+      thread.append(element('strong', images.length ? 'You · ' + imageLabel(images.length) + ' sent' : 'You'), dashboardMarkdown.render(questionText), reply, dashboardMarkdown.render(answer));
+      discardImages();
       prompt.value = '';
       back();
       if (file) offerDraft(file, answer, redacted);
@@ -333,7 +397,7 @@
       thread.scrollTop += reply.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
       prompt.focus();
     } catch (error) {
-      if (!signal.aborted) { send.disabled = removeImage.disabled = false; status.textContent = error.message; }
+      if (!signal.aborted) { send.disabled = false; updateImages(); status.textContent = error.message; }
     }
   };
 
@@ -426,7 +490,7 @@
       const item = selectedIncident;
       $('incident-title').textContent = item.incident;
       $('incident-time').textContent = stamp(item.time) + ' · ' + stateLabel(item) +
-        (item.resolved ? ' ' + stamp(item.resolved) : '');
+        (item.resolved ? ' ' + stamp(item.resolved) : '') + reportSettings(item);
       $('incident-findings').replaceChildren(dashboardMarkdown.render(item.answer));
       const evidence = JSON.parse(item.evidence), followup = item.followup && JSON.parse(item.followup);
       compare(evidence, followup || {});
@@ -514,6 +578,8 @@
   const format = $('ai-format'), key = $('ai-key'), model = $('ai-model'), monitor = $('ai-monitor');
   const feedback = $('ai-settings-status');
   const picker = $('ai-model-list'), refresh = $('ai-load-models'), modelStatus = $('ai-model-status');
+  const autoPicker = $('ai-investigation-model'), autoModel = $('ai-investigation-id'), autoEffort = $('ai-investigation-effort');
+  const investigationModel = () => autoModel.required ? autoModel.value.trim() : autoPicker.value;
   let discovery;
   function providerFields() {
     return {
@@ -521,27 +587,33 @@
       key:key.value.trim(), endpoint:endpoint.value.trim(),
     };
   }
-  function setModels(ids, current = '') {
-    picker.replaceChildren(new Option(ids.length ? 'Choose a model' : 'Load models first', ''));
-    if (current && !ids.includes(current)) picker.add(new Option(current, current));
-    for (const id of ids) picker.add(new Option(id, id));
+  function populate(select, input, ids, current, placeholder) {
+    select.replaceChildren(new Option(placeholder, ''));
+    if (current && !ids.includes(current)) select.add(new Option(current, current));
+    for (const id of ids) select.add(new Option(id, id));
     const manual = new Option('Enter ID manually…', 'manual');
-    picker.add(manual);
-    picker.value = current;
-    picker.onchange = () => {
-      const custom = manual.selected;
-      $('ai-manual').hidden = !custom;
-      model.required = custom;
-      if (custom) model.focus();
+    select.add(manual);
+    select.value = current;
+    input.required = false;
+    input.parentElement.hidden = true;
+    select.onchange = () => {
+      input.parentElement.hidden = !manual.selected;
+      input.required = manual.selected;
+      if (manual.selected) input.focus();
     };
-    picker.onchange();
   }
-  function resetModels(current = '') {
+  function setModels(ids, current, automatic) {
+    populate(picker, model, ids, current, ids.length ? 'Choose a model' : 'Load models first');
+    populate(autoPicker, autoModel, ids, automatic, 'Use default chat model');
+  }
+  function resetModels(current = '', automatic = '', reasoning = '') {
     discovery?.abort();
+    discovery = null;
     refresh.disabled = false;
     refresh.textContent = 'Load models';
-    modelStatus.textContent = model.value = '';
-    setModels([], current);
+    modelStatus.textContent = model.value = autoModel.value = '';
+    setModels([], current, automatic);
+    configureEffort(autoEffort, format.value, reasoning);
   }
   refresh.onclick = async () => {
     if (!endpoint.reportValidity() || !config) return;
@@ -553,7 +625,7 @@
     try {
       const ids = await api('models', providerFields(), 'POST', signal);
       if (signal.aborted) return;
-      setModels(ids, current);
+      setModels(ids, current, investigationModel());
       refresh.textContent = 'Refresh';
       modelStatus.textContent = current && !ids.includes(current)
         ? 'Your current model was not listed. It remains selected until you change it.'
@@ -570,7 +642,7 @@
       if (!signal.aborted) refresh.disabled = false;
     }
   };
-  key.oninput = () => resetModels(model.required ? model.value.trim() : picker.value);
+  key.oninput = () => resetModels(model.required ? model.value.trim() : picker.value, investigationModel(), autoEffort.value);
   for (const name of templates.keys()) template.add(new Option(name, name));
   template.onchange = () => {
     const [type, url, hint] = templates.get(template.value);
@@ -598,7 +670,7 @@
     if (ready) {
       endpoint.value = config.endpoint;
       format.value = config.format;
-      resetModels(config.model);
+      resetModels(config.model, config.investigationModel, config.investigationEffort);
       if (hasKey) key.placeholder = 'Saved • leave blank to keep';
     }
     $('ai-editor').checked = config.editor;
@@ -615,13 +687,24 @@
     $('ai-destination').textContent = ready ? config.provider + ' · ' + new URL(config.endpoint).host :
       'Choose a provider to start. Saving settings does not send a test request.';
     chat.hidden = !ready;
-    if (ready) loadChatModels();
+    if (ready) loadChatModels(ids => {
+      // Reuse the saved provider's discovery request without disturbing edits.
+      if (template.value !== config.provider || format.value !== config.format ||
+          endpoint.value !== config.endpoint || key.value || discovery) return;
+      for (const select of [picker, autoPicker]) {
+        const existing = new Set(Array.from(select.options, option => option.value));
+        for (const id of ids) {
+          if (!existing.has(id)) select.add(new Option(id, id), select.options.length - 1);
+        }
+      }
+    });
   }
   async function save(remove) {
     feedback.textContent = '';
     try {
       await api('settings', remove ? {revision:config.revision} : {
         ...providerFields(), model:model.required ? model.value.trim() : picker.value,
+        investigationModel:investigationModel(), investigationEffort:autoEffort.value,
         editor:$('ai-editor').checked, monitor:monitor.checked,
         memory:$('ai-memory').checked, logIncidents:$('ai-log-incidents').checked, database:$('ai-database').checked,
       }, remove ? 'DELETE' : 'PUT');
@@ -638,7 +721,7 @@
   livePage.watch('investigations', async () => {
     const report = await request('/api/ai/report');
     $('ai-report').hidden = !report.answer;
-    $('ai-report-title').textContent = 'Latest investigation · ' + date.format(new Date(report.time));
+    $('ai-report-title').textContent = 'Latest investigation · ' + date.format(new Date(report.time)) + reportSettings(report);
     $('ai-findings').replaceChildren(dashboardMarkdown.render(report.answer));
     $('ai-evidence').textContent = report.evidence;
   });

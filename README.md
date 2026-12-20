@@ -161,11 +161,15 @@ Use **Model for this answer** and **Reasoning effort** in any chat header to cha
 
 Model discovery filters out entries marked hidden, internal or unavailable through the API, plus known internal Codex IDs such as `codex-auto-review`. A previously saved or manually entered model stays available.
 
-In either Ask AI panel, paste one PNG, JPEG or WebP screenshot into the question box. Include a question and check the image before sending. **Secrets inside images are not redacted.** The browser converts the image to JPEG at up to 2048 pixels on the longest side. The input limit is 16 MiB and the converted image must fit in 3 MiB. Use a model that accepts images. The dashboard sends the image only with that question and keeps follow-ups text-only.
+In any Ask AI panel, paste images into the question box or choose **Add images** to select multiple files. Queue up to four PNG, JPEG or WebP images per question. Select a thumbnail to enlarge it or use its **×** button to remove just that image. Removing an image during review returns you to the draft. **Secrets inside images are not redacted.**
+
+Each input can be up to 16 MiB. The browser converts it to JPEG at up to 2048 pixels on the longest side, with a 3 MiB limit per converted image. Use a model that supports the number of images you select. Images are sent in order only after confirmation. Follow-ups include recent text only. If a reverse proxy enforces a request size limit, allow at least 17 MiB for `/api/ai/ask` to accommodate four base64-encoded images and the conversation.
 
 ### Automatic investigations
 
 Under **Ask AI → Provider settings**, select each automatic check separately. All start off. Upgrading preserves the existing performance setting and leaves new checks off.
+
+Under **Automatic investigations**, choose the **Investigation model** and **Investigation reasoning effort**, then save settings. These apply to every automatic trigger for the shared provider. **Use default chat model** follows the saved chat model. **Provider default** omits the effort parameter. These are the upgrade defaults. Use **Load models** to refresh both lists, or enter a model ID manually. Check that the chosen model supports the requested effort. Changing the model or reasoning level in an individual chat has no effect on automatic checks. New investigations record the requested model and effort with the report.
 
 | Check | Trigger |
 |---|---|
