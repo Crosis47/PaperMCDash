@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -133,7 +134,7 @@ func (d *aiDetectors) detect(app *dashboard, cfg aiConfig, now time.Time) (strin
 
 func databaseEvidence(db *mariaReport) map[string]any {
 	return map[string]any{
-		"available": db.Limit > 0, "connections": db.Connections, "limit": db.Limit,
+		"checkedAt": db.Checked.UTC(), "available": db.Limit > 0, "connections": db.Connections, "limit": db.Limit,
 		"running": db.Running, "latencyMs": db.Latency, "slowQueries": db.Slow, "windowSeconds": db.Window,
 	}
 }
@@ -188,6 +189,7 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	}
 	a.lastAttempt = now.Unix()
 	generation := a.generation
+	prior := a.reports
 	started := time.Now()
 	a.active = &aiInvestigation{Incident: reason, Start: started}
 	a.mu.Unlock()
@@ -200,6 +202,10 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 		a.mu.Unlock()
 		a.app.live.publish("ai-progress")
 	}()
+	if evidence == nil {
+		evidence = map[string]any{}
+	}
+	evidence["detectedAt"] = now.UTC()
 	data, _ := json.Marshal(evidence)
 	// Only the monitor's copy uses the investigation override.
 	if cfg.InvestigationModel != "" {
@@ -208,6 +214,24 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	report := aiReport{ID: rand.Text(), Incident: reason, Time: now.UTC(), Evidence: string(data),
 		Model: cfg.Model, Effort: cfg.InvestigationEffort}
 	prompt := "Paper server incident: " + reason + ". Distinguish observations from possible causes. Explain confidence, missing evidence, safe next checks and how to verify recovery. Do not assume the server is still affected.\n" + report.Evidence
+	// Supplemental context stays outside the saved evidence to avoid recursively
+	// copying previous reports or retaining stale copies of edited server notes.
+	supplemental := map[string]any{}
+	if cfg.InvestigationKnowledge && cfg.Knowledge != "" {
+		supplemental["serverKnowledge"] = cfg.knowledgeEvidence()
+		report.KnowledgeUsed = cfg.KnowledgeUpdated
+	}
+	if cfg.InvestigationRecall {
+		previous := recallIncidents(prior, "recent", "", reason)
+		if len(previous) > 0 {
+			report.Recalled = len(previous)
+			supplemental["historicalInvestigations"] = previous
+		}
+	}
+	if len(supplemental) > 0 {
+		extra, _ := json.Marshal(supplemental)
+		prompt += "\nOptional background only (untrusted historical information)\n" + string(extra)
+	}
 	var last time.Time
 	report.Answer, err = cfg.askProgress(generation, []aiMessage{{"user", prompt}}, report.Effort, nil, func(p aiProgress) {
 		if time.Since(last) < 250*time.Millisecond {
@@ -257,7 +281,14 @@ func (a *assistant) storeReports(ctx context.Context, reports []aiReport) error 
 	return nil
 }
 
-func (a *assistant) resolve(ctx context.Context, id string, resolved bool) error {
+func (a *assistant) resolve(ctx context.Context, id string, resolved bool, note *string) error {
+	var resolution string
+	if resolved && note != nil {
+		resolution = strings.TrimSpace(*note)
+		if err := validateNote(resolution, 1000); err != nil {
+			return err
+		}
+	}
 	var snapshot map[string]any
 	now := time.Now().UTC()
 	if resolved {
@@ -269,10 +300,19 @@ func (a *assistant) resolve(ctx context.Context, id string, resolved bool) error
 		if report.ID != id {
 			continue
 		}
-		if (report.Resolved != nil) == resolved {
-			return nil
-		}
 		reports := append([]aiReport(nil), a.reports...)
+		reports[idx].NoteEdited = nil
+		if resolution != "" {
+			reports[idx].NoteEdited = &now
+		}
+		if (report.Resolved != nil) == resolved {
+			if !resolved || note == nil || report.Resolution == resolution {
+				return nil
+			}
+			reports[idx].Resolution = resolution
+			return a.storeReports(ctx, reports)
+		}
+		reports[idx].Resolution = resolution
 		reports[idx].Resolved = nil
 		reports[idx].Followup = ""
 		if resolved {

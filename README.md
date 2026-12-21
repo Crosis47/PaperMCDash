@@ -145,7 +145,7 @@ After you send a question, the panel shows elapsed time and partial text as it a
 
 Watch automatic investigations on **Investigations** or **Ask AI**. Live previews are temporary and visible to dashboard admins. The completed report replaces the preview.
 
-Admins share the provider settings and investigation history. The dashboard encrypts both in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears the settings and investigation history. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
+Admins share the provider settings and investigation history. The dashboard encrypts both in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears settings, investigation history and all admins’ saved chats for this server and login configuration. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
 
 Open **Ask AI** from Dashboard, Logs or Errors without leaving the page. Under **Attach to this question**, choose a server health snapshot or plugin details. In Logs, select text before opening the panel or attach the last 50 lines of the current filtered page. In Errors, choose filtered summaries, expanded examples or the beginning of the selected crash report. Diagnostic excerpts are limited to 24,000 characters. Review player names, IP addresses and commands before sending.
 
@@ -157,7 +157,19 @@ Other screens offer optional attachments specific to the page.
 - **Network** can share bandwidth and filtered traffic rates without player names. **Database** can share current MariaDB health metrics.
 - **Notifications** can share channel status and selected event names. Addresses, player filters and sign-in details are excluded.
 
-Chats live in the current page. Up to six previous exchanges, including attached text, accompany follow-ups. **Clear chat** removes that context. The preview masks common credentials, but may miss unusual secrets. Review all text before sending. The provider also receives a fixed instruction to give advisory recommendations and treat attachments as untrusted data.
+**Codex Pooler live context (optional).** With the Codex Pooler preset, Responses format and streaming enabled, select **Use live Pooler context (WebSocket)** in a chat. The dashboard connects from the server to the same Pooler host, port and path prefix. A configured `/v1/responses` endpoint uses `/backend-api/codex/responses` for the native WebSocket. A configured native endpoint or its `/backend-api/codex/v1/responses` alias is used directly. The preview shows the destination. Allow WebSocket upgrades on that route. Existing private endpoint settings apply. Pooler can stay on the LAN.
+
+After the initial review, follow-ups send the new question and attachments with the prior response ID over the original socket. Pooler may retain earlier attachments in that live context. This reduces repeated transfers. Provider token charges still depend on the provider. **Compact context** asks Pooler to condense the active context and may incur a charge. The next turn includes Pooler’s encrypted result. Compaction can lose details and leaves your local transcript unchanged.
+
+Live state stays in dashboard memory and expires after ten idle minutes. Changing models, clearing or resuming a chat, leaving the page or changing provider settings ends continuity. Review recent text to reconnect. A failed provider request is never replayed automatically. Uncheck live context for HTTP. Other providers and automatic investigations continue using HTTP.
+
+New conversations are temporary. To keep a chat, expand **Saved chats** in any Ask AI panel, name it, choose 7, 30 or 90 days and select **Save chat**. You can do this before the first reply or after several exchanges. The dashboard saves completed questions and replies and automatically appends future exchanges. It excludes drafts, activity, screenshots and attached text. Replies can still quote sensitive information.
+
+Select a chat and choose **Resume** on any page to reopen it. Edit the name or retention and choose **Save changes**. **Save a copy** creates a separate conversation. **Stop saving** continues locally. **Clear chat** starts fresh and leaves the saved copy intact. **Delete chat** removes the saved copy and keeps the open transcript temporary.
+
+The dashboard encrypts names and transcripts in SQLite using the existing local key. OIDC admins have separate histories. Everyone using a shared admin login can read and change its chats. Each login can keep 50 chats per server, up to 100 exchanges and 1 MiB each. Chats expire after the selected period since the last save (30 days by default). Expired records are hidden immediately and cleaned up at startup and hourly. Opening a chat does not extend retention or contact the model.
+
+HTTP follow-ups and reconnection previews include up to six recent exchanges, trimmed to the request size limit. Attached text remains in the current page’s recent context until you clear or reopen the chat. Resuming restores questions and answers only. The preview masks common credentials, but may miss unusual secrets. Review all text before sending. The provider also receives a fixed instruction to give advisory recommendations and treat attachments as untrusted data.
 
 Enable **Offer Ask AI in the file editor** separately. When editing a writable file, select the relevant lines and choose **Ask AI**. For example, ask “I'm setting up ExamplePlugin 1.2. Which options here would I change to enable per-world permissions?” You can share selected text, the entire current draft, or just your question. The assistant receives no other files. If it returns one fenced code block for an unchanged, unredacted attachment, **Apply to draft and review** opens the usual diff. Check the rest of the file, undo in the editor if needed, and use the normal **Save** button when ready.
 
@@ -167,7 +179,7 @@ Model discovery filters out entries marked hidden, internal or unavailable throu
 
 In any Ask AI panel, paste images into the question box or choose **Add images** to select multiple files. Queue up to four PNG, JPEG or WebP images per question. Select a thumbnail to enlarge it or use its **×** button to remove just that image. Removing an image during review returns you to the draft. **Secrets inside images are not redacted.**
 
-Each input can be up to 16 MiB. The browser converts it to JPEG at up to 2048 pixels on the longest side, with a 3 MiB limit per converted image. Use a model that supports the number of images you select. Images are sent in order only after confirmation. Follow-ups include recent text only. If a reverse proxy enforces a request size limit, allow at least 17 MiB for `/api/ai/ask` to accommodate four base64-encoded images and the conversation.
+Each input can be up to 16 MiB. The browser converts it to JPEG at up to 2048 pixels on the longest side, with a 3 MiB limit per converted image. Use a model that supports the number of images you select. Images are sent in order only after confirmation. Screenshots are never resent automatically. If a reverse proxy enforces a request size limit, allow at least 17 MiB for `/api/ai/ask` to accommodate four base64-encoded images and the conversation.
 
 ### Investigating tick spikes
 
@@ -178,6 +190,18 @@ Select **Performance trend** for up to two minutes of recent health data. **Serv
 Update the companion JAR and restart Paper for per-interval peak timestamps, counts over budget, Java major version, initial heap, available processors and JVM garbage collection counters. Older companions still supply their existing tick windows. Collection counters show activity across sample intervals. They cannot establish the length or cause of a server pause. The dashboard does not collect JVM command-line arguments.
 
 For plugin leads, run `dashprofile 30` in the Paper console while the issue recurs. Choose **Latest main-thread profile** to include sampled plugin and method names in a reviewed question. Check that the profile and spike times overlap. This choice affects only that question. MCP performance tools exclude profile names.
+
+### Server knowledge and investigation history
+
+Under **Ask AI → Provider settings → Server knowledge**, record stable facts such as a backup schedule, hardware limits or a known plugin conflict. Save up to 4,000 characters. Clear the text and save to remove it. These notes are shared with dashboard admins and encrypted in SQLite with the provider settings. Keep credentials and personal details out of notes.
+
+In **Investigations**, add an optional resolution note of up to 1,000 characters when marking a report resolved. Describe what changed and how you checked recovery. **Save note** updates the note without replacing the resolution snapshot. Reopening clears both. Notes expire with their report in the 25-report history.
+
+In any Ask AI panel, including Files, select **Server knowledge** or choose **Previous investigations**. Related matches use local keyword matching against incident types, resolution notes and findings. You can also select recent reports or resolved reports. Preview shows up to three dated matches with selected measurements, admin notes and short excerpts of earlier AI findings. Failed requests are excluded. No embedding service is used.
+
+Automatic checks have separate switches for server knowledge and prior investigations. Both start off. Automatic recall uses up to three earlier successful reports of the same incident type. It includes dates, selected metrics and admin resolution notes. It excludes previous AI replies, raw evidence and profile samples. Notes you write can mention names or other sensitive details. Changing the provider, endpoint or API format in the dashboard resets both switches.
+
+Sharing a note or investigation can leave its contents in the current conversation or a provider response. Clearing a note does not remove earlier copies. Start a fresh chat to drop the previous context.
 
 ### Automatic investigations
 
@@ -196,9 +220,9 @@ Under **Automatic investigations**, choose the **Investigation model** and **Inv
 
 The dashboard checks every five seconds. Companion and database detectors count distinct samples and rearm after three healthy observations. The log detector follows new entries in the configured Paper log and skips existing lines on startup. All automatic checks share a one-hour cooldown, including failures and restarts. Triggers during cooldown are skipped. Provider charges may apply.
 
-Automatic requests include the incident type, aggregate health, version, player counts, scan counts and up to two minutes of recent performance readings. When available, these include tick peaks and timing, JVM and CPU metrics, GC counter changes and Plan entity and chunk counts. Database incidents include connection and query metrics. Requests exclude player identities, raw logs, SQL and files. Sampled plugin and method names are off by default. Subscribe to **Notifications → Server activity → AI investigations** for completion or failure notices without report text.
+Automatic requests include the incident type, aggregate health, version, player counts, scan counts and up to two minutes of recent performance readings. When available, these include tick peaks and timing, JVM and CPU metrics, GC counter changes and Plan entity and chunk counts. Database incidents include connection and query metrics. Requests exclude player identities, raw logs, SQL and files. Automatic profile sharing, server knowledge and historical recall are off by default. Subscribe to **Notifications → Server activity → AI investigations** for completion or failure notices without report text.
 
-**Investigations** keeps the newest 25 reports, including failed requests. Select a report to review its findings and evidence. Use **Ask AI** to attach the findings and evidence or just the evidence to a follow-up. Review the outgoing text before sending. **Mark resolved** records a local snapshot for side-by-side comparison. This is an admin assessment of recovery. Reopening clears the resolution snapshot. Neither action contacts the provider or changes Paper.
+**Investigations** keeps the newest 25 reports, including failed requests. Select a report to review its findings and evidence. Use **Ask AI** to attach the findings and evidence or just the evidence to a follow-up. Review the outgoing text before sending. **Mark resolved** records a local snapshot for side-by-side comparison. This is an admin assessment of recovery. Reopening clears the resolution snapshot and note. Neither action contacts the provider or changes Paper.
 
 ### External MCP clients
 

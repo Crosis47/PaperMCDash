@@ -523,8 +523,15 @@
         <div id="incident-findings"></div>
         <details><summary>Evidence at detection</summary><pre id="incident-evidence"></pre></details>
         <details id="incident-comparison" hidden><summary>Health when marked resolved</summary><pre id="incident-followup"></pre></details>
-        <div class="files-actions"><button type="button" id="incident-resolve">Mark resolved</button></div>
-        <p class="directory">Marking an investigation resolved saves a local health snapshot. Reopening removes that snapshot. To follow up, choose Ask AI and attach this investigation.</p>
+        <label class="ai-note">Resolution note (optional)
+          <textarea id="incident-resolution" rows="3" maxlength="1000" placeholder="What changed? How did you check recovery?"></textarea>
+        </label>
+        <div class="files-actions">
+          <button type="button" id="incident-resolve">Mark resolved</button>
+          <button type="button" id="incident-save-note" hidden>Save note</button>
+        </div>
+        <p class="directory" role="status" id="incident-note-status"></p>
+        <p class="directory">Notes are shared with admins and can be included in AI requests when recall is enabled. Keep credentials and personal details out. Marking resolved saves a health snapshot. Reopening removes the note and snapshot.</p>
       </article>
     </div>
   </main>
@@ -553,6 +560,10 @@
         <p class="directory">Shared by dashboard admins. Changing the provider, endpoint or format clears the saved key. Private endpoints must match PPU_AI_TRUSTED_ENDPOINT.</p>
         <label><input id="ai-no-stream" type="checkbox"> Use single JSON replies for providers without streaming support</label>
         <label><input id="ai-editor" type="checkbox"> Offer Ask AI in the file editor</label>
+        <label class="ai-note">Server knowledge
+          <textarea id="ai-knowledge" rows="4" maxlength="4000" placeholder="Server setup, scheduled tasks, known issues and operating constraints"></textarea>
+        </label>
+        <p class="directory">Shared with admins and encrypted locally. Leave out credentials and personal details. Attach notes to individual questions or enable automatic sharing below. Clear the text and save to remove it. <span id="ai-knowledge-time"></span></p>
         <strong>Automatic investigations</strong>
         <div class="ai-fields">
           <label>Investigation model<select id="ai-investigation-model"></select></label>
@@ -566,6 +577,9 @@
         <label><input id="ai-database" type="checkbox"> MariaDB · three checks unavailable or at least 90% of connections in use</label>
         <p class="directory" id="ai-availability"></p>
         <p class="directory">Selected triggers send the incident type, aggregate health, tick timings, JVM, CPU and GC metrics, Plan counts and scan counts. Database incidents add numeric database metrics. Raw logs and player names are excluded. All triggers share one request per hour, including failures. Provider fees may apply. <a href="/investigations">View the last 25 investigations</a>.</p>
+        <label><input id="ai-auto-knowledge" type="checkbox"> Include server knowledge in automatic investigations</label>
+        <label><input id="ai-auto-recall" type="checkbox"> Include previous investigations of the same incident type</label>
+        <p class="directory">Recall shares dated metrics and admin resolution notes from up to three previous incidents. It excludes previous AI replies, raw evidence and sampled names from earlier profiles.</p>
         <label><input id="ai-investigation-profile" type="checkbox" aria-describedby="ai-profile-help"> Include sampled plugin and method names in automatic investigations</label>
         <p class="directory" id="ai-profile-help">Shares the latest main-thread profile with your provider if it contains plugin samples from the last minute. Applies to all enabled triggers. This setting does not start a profiler or send the full plugin list.</p>
         <div class="files-actions"><button class="primary" type="submit">Save settings</button><button id="ai-forget" type="button">Remove provider</button></div>
@@ -576,7 +590,7 @@
     <details class="inventory ai-card" id="ai-report" hidden>
       <summary id="ai-report-title"></summary><div id="ai-findings"></div>
       <a class="page-link" href="/investigations">Review investigation history</a>
-      <details><summary>Evidence sent</summary><pre id="ai-evidence"></pre></details>
+      <details><summary>Evidence at detection</summary><pre id="ai-evidence"></pre></details>
     </details>
     {{template "chat" .}}
   </main>
@@ -1071,11 +1085,40 @@
 {{define "chat"}}
 <section class="inventory ai-card" id="ai-chat" aria-label="Ask AI" hidden>
   <div class="files-actions"><strong>{{if eq .Page "assistant" "files"}}Ask AI{{else}}Answer settings{{end}}</strong><button type="button" id="ai-clear">Clear chat</button></div>
+  <details id="ai-history">
+    <summary id="ai-history-label">Saved chats · Temporary chat</summary>
+    <fieldset id="ai-history-controls">
+      <div class="ai-chat-options">
+        <label>Saved chats<select id="ai-saved"><option value="">Choose a chat</option></select></label>
+        <div class="files-actions"><button id="ai-resume" type="button" disabled>Resume</button><button id="ai-refresh" type="button">Refresh</button></div>
+      </div>
+      <div class="ai-chat-options">
+        <label>Chat name<input id="ai-title" maxlength="80" placeholder="e.g. Tick spikes" autocomplete="off"></label>
+        <label>Keep after last save<select id="ai-days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+      </div>
+      <p class="directory">Save completed questions and replies here. Future replies save automatically. Screenshots and attachments are excluded. Answers may quote them. {{if .OIDC}}Only your account can reopen these chats.{{else}}Anyone using this shared admin login can reopen them.{{end}}</p>
+      <div class="files-actions">
+        <button type="button" id="ai-save-chat">Save chat</button>
+        <button type="button" id="ai-copy-chat" hidden>Save a copy</button>
+        <button type="button" id="ai-detach-chat" hidden>Stop saving</button>
+        <button type="button" id="ai-delete-chat" hidden>Delete chat</button>
+      </div>
+      <p class="directory" id="ai-saved-info"></p>
+    </fieldset>
+  </details>
+  <p id="ai-save-status" class="directory" role="status"></p>
   <div class="ai-chat-options">
     <label>Model for this answer<select id="ai-chat-model"></select></label>
     <label>Reasoning effort<select id="ai-effort" title="Higher effort can take longer and cost more. Support varies by model.">
       {{template "effortOptions"}}
     </select></label>
+  </div>
+  <div id="ai-pool" hidden>
+    <div class="files-actions">
+      <label><input type="checkbox" id="ai-native" autocomplete="off"> Use live Pooler context (WebSocket)</label>
+      <button type="button" id="ai-compact" hidden>Compact context</button>
+    </div>
+    <p class="directory" id="ai-continuity"></p>
   </div>
   <p class="directory" id="ai-chat-model-status" role="status" hidden></p>
   <div id="ai-thread" role="log"></div>
@@ -1119,13 +1162,23 @@
       {{end}}
       <label><input type="checkbox" id="ai-plugins"> Installed plugins and updates</label>
       {{end}}
+      <label><input type="checkbox" id="ai-attach-knowledge" autocomplete="off"> Server knowledge</label>
+      <label>Previous investigations
+        <select id="ai-recall" autocomplete="off" aria-describedby="ai-recall-help">
+          <option value="">None</option>
+          <option value="related">Related to my question</option>
+          <option value="recent">Most recent</option>
+          <option value="resolved">Resolved only</option>
+        </select>
+      </label>
+      <small id="ai-recall-help" class="directory" hidden>Review up to three dated reports, including AI excerpts and resolution notes. They may contain plugin names or other sensitive details.</small>
     </fieldset>
     <div class="files-actions">
       <input id="ai-image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
       <button id="ai-add-images" type="button">Add images</button>
       <button type="submit" class="primary">Preview request</button>
     </div>
-    <p class="directory">Paste or choose up to 4 images per question. Follow-ups include recent text only. Clear chat to start fresh.</p>
+    <p class="directory">Paste or choose up to 4 images per question. HTTP follow-ups include up to six recent exchanges. Clear chat starts a temporary chat.</p>
   </form>
   <div id="ai-preview" hidden>
     <strong id="ai-review-title"></strong>

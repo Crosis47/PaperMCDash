@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -49,7 +50,7 @@ func (app *dashboard) healthEvidence(h healthReport) map[string]any {
 	app.mu.Lock()
 	state := app.state
 	app.mu.Unlock()
-	result := map[string]any{"live": false, "pluginCount": len(state.Plugins), "scanFailed": state.ScanError != "", "lookupIssues": len(state.LookupIssues)}
+	result := map[string]any{"collectedAt": time.Now().UTC(), "live": false, "pluginCount": len(state.Plugins), "scanFailed": state.ScanError != "", "lookupIssues": len(state.LookupIssues)}
 	if minecraftVersion.MatchString(state.Minecraft) {
 		result["minecraft"] = state.Minecraft
 	}
@@ -151,7 +152,7 @@ func sampledTrend(h healthReport) map[string]any {
 		PeakPlayers int       `json:"peakOnline"`
 	}
 	rows := []bucket{}
-	result := map[string]any{"intervalSeconds": 10, "live": h.Live,
+	result := map[string]any{"collectedAt": time.Now().UTC(), "intervalSeconds": 10, "live": h.Live,
 		"definitions": "maxMSPT is the highest sampled Paper rolling average, NOT the longest tick. minTPS uses one-minute TPS. Heap peaks and dips alone cannot establish GC pauses."}
 	if h.Live && len(h.Samples) > 0 {
 		result["sampleUnixMillis"] = h.Samples[len(h.Samples)-1].Time

@@ -27,10 +27,11 @@
   let preparing = false;
   const imageLabel = n => n + (n === 1 ? ' image' : ' images');
   function updateImages() {
+    showConnection();
     imagePanel.hidden = !imageQueue.length;
     $('ai-image-count').textContent = imageQueue.length + ' of ' + maxImages + ' images';
-    addImages.disabled = !!controller || imageQueue.length >= maxImages;
-    submit.disabled = !!controller || imageQueue.some(item => !item.data);
+    addImages.disabled = !!controller || !!operation || imageQueue.length >= maxImages;
+    submit.disabled = !!controller || !!operation || imageQueue.some(item => !item.data);
     imageQueue.forEach(({zoom, remove}, index) => {
       zoom.setAttribute('aria-label', 'Preview image ' + (index + 1));
       remove.title = 'Remove image ' + (index + 1);
@@ -94,7 +95,7 @@
     } finally { preparing = false; }
   }
   function queueImages(files) {
-    if (controller || !files.length) return;
+    if (controller || operation || !files.length) return;
     status.textContent = '';
     for (const file of files) {
       if (imageQueue.length >= maxImages) {
@@ -148,10 +149,41 @@
   function reportSettings(report) {
     if (!report.model) return '';
     const level = Array.from(effort.options).find(option => option.value === (report.effort || ''));
-    return ' · ' + report.model + ' · Reasoning ' + (level?.text || report.effort);
+    return ' · ' + report.model + ' · Reasoning ' + (level?.text || report.effort) +
+      (report.knowledgeUsed ? ' · Server notes from ' + date.format(new Date(report.knowledgeUsed)) : '') +
+      (report.recalled ? ' · Prior incidents used ' + report.recalled : '');
   }
   let catalog;
-  function setupChat(settings) {
+  const native = $('ai-native'), compact = $('ai-compact'), continuity = $('ai-continuity');
+  let endpointWS = '', liveSession = '', compacted = false;
+  function showConnection() {
+    native.disabled = !!controller || !!operation;
+    compact.disabled = native.disabled;
+    compact.hidden = !liveSession || compacted;
+    continuity.textContent = !native.checked ? 'HTTP · Review recent text with each question.' :
+      compacted ? 'Pooler will receive its encrypted context with your next question. Earlier details may be missing.' :
+      liveSession ? 'Live context · Only your new question and attachments will be sent. Pooler may still use earlier images and text.' :
+      'New connection · Review recent text to start. Pooler can use prior attachments while connected. Idle sessions expire after 10 minutes.';
+  }
+  function disconnect() {
+    if (liveSession) {
+      dashboardFetch('/api/ai/disconnect', {method:'POST', keepalive:true, headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session:liveSession})}).catch(() => {});
+    }
+    liveSession = '';
+    compacted = false;
+    showConnection();
+  }
+  native.onchange = disconnect;
+  window.addEventListener('pagehide', () => {
+    if (controller && native.checked) back();
+    disconnect();
+  });
+  function setupChat(settings, poolEndpoint) {
+    endpointWS = poolEndpoint || '';
+    $('ai-pool').hidden = !endpointWS;
+    native.checked = false;
+    disconnect();
     config = settings;
     catalog?.abort();
     catalog = null;
@@ -180,7 +212,7 @@
       listStatus.textContent = 'Model list unavailable. Using the saved model.';
     }
   }
-  chatModel.onchange = () => { effort.value = ''; };
+  chatModel.onchange = () => { effort.value = ''; disconnect(); };
   // Show only public provider summaries and confirmed tool events as plain text.
   function progressView(root, title, elapsed = 0, stop) {
     const start = performance.now() - elapsed;
@@ -253,7 +285,7 @@
           if (event.error) throw new Error(event.error);
           if (signal.aborted) return;
           update(event);
-          if (event.done && event.answer) return event.answer;
+          if (event.done && event.answer) return event;
         }
       }
     } finally {
@@ -262,7 +294,159 @@
   }
 
   let current;
+  compact.onclick = async () => {
+    if (!liveSession || controller || operation || !confirm('Ask Pooler to compact the current live context? This may incur provider charges and omit details. Your local transcript will stay intact.')) return;
+    controller = new AbortController();
+    const {signal} = controller;
+    controls.disabled = chatModel.disabled = effort.disabled = true;
+    updateImages();
+    question.hidden = true;
+    current = progressView($('ai-progress'), 'Compacting context', 0, () => {
+      disconnect();
+      back();
+      status.textContent = 'Compaction stopped. Review recent text to reconnect.';
+    });
+    try {
+      const result = await api('ask', {revision:config.revision, model:chatModel.value, native:true, compact:true, session:liveSession}, 'POST', signal);
+      if (signal.aborted) return;
+      liveSession = result.session;
+      compacted = true;
+      back();
+      status.textContent = 'Context compacted. Local messages are unchanged.';
+    } catch (error) {
+      if (!signal.aborted) {
+        disconnect();
+        back();
+        status.textContent = error.message;
+      }
+    }
+  };
+
+  const library = $('ai-history'), controls = $('ai-history-controls'), saved = $('ai-saved');
+  const title = $('ai-title'), days = $('ai-days'), saveStatus = $('ai-save-status');
+  const saveButton = $('ai-save-chat'), removeChat = $('ai-delete-chat'), resume = $('ai-resume');
+  let activeChat, turns = [], savedCount = 0, operation, refreshID = 0;
+
+  function showChat(info) {
+    activeChat = info;
+    savedCount = info?.id ? turns.length : 0;
+    title.value = info?.title || '';
+    days.value = String(info?.days || 30);
+    $('ai-history-label').textContent = info ? (info.id ? 'Autosave · ' : 'Save after reply · ') + info.title : 'Saved chats · Temporary chat';
+    $('ai-saved-info').textContent = info?.id ? 'Expires ' + date.format(new Date(info.expires * 1000)) + '. Clear chat leaves the saved copy intact.' : '';
+    saveButton.textContent = info?.id ? 'Save changes' : 'Save chat';
+    $('ai-detach-chat').hidden = !info;
+    removeChat.hidden = $('ai-copy-chat').hidden = !info?.id;
+    saveStatus.textContent = '';
+  }
+
+  async function refreshChats() {
+    const id = ++refreshID;
+    try {
+      const items = await request('/api/ai/chats');
+      if (id !== refreshID) return;
+      saved.replaceChildren(new Option(items.length ? 'Choose a chat' : 'No saved chats', ''));
+      for (const item of items) saved.add(new Option(item.title + ' · ' + date.format(new Date(item.updated * 1000)), item.id));
+      saved.value = activeChat?.id || '';
+      resume.disabled = !saved.value;
+    } catch (error) {
+      if (id === refreshID) saveStatus.textContent = error.message;
+    }
+  }
+  library.ontoggle = () => { if (library.open) refreshChats(); };
+  $('ai-refresh').onclick = refreshChats;
+  saved.onchange = () => { resume.disabled = !saved.value; };
+
+  // Serialize local writes. A closed editor or a cleared chat invalidates pending UI updates.
+  async function manageChat(action) {
+    if (operation || controller) return;
+    const token = operation = {};
+    prompt.readOnly = true;
+    controls.disabled = true;
+    $('ai-clear').disabled = true;
+    updateImages();
+    saveStatus.textContent = '';
+    try {
+      await action(() => token === operation);
+    } catch (error) {
+      if (token === operation) {
+        saveStatus.textContent = error.message;
+        library.open = true;
+      }
+    } finally {
+      if (token === operation) {
+        operation = undefined;
+        prompt.readOnly = false;
+        controls.disabled = $('ai-clear').disabled = false;
+        updateImages();
+      }
+    }
+  }
+
+  function saveConversation(auto = false, copy = false) {
+    return manageChat(async valid => {
+      const name = auto ? activeChat.title : title.value.trim();
+      const keep = auto ? activeChat.days : Number(days.value);
+      if (!name) throw new Error('Enter a chat name to enable saving.');
+      if (!turns.length) {
+        showChat({title:name, days:keep});
+        library.open = false;
+        return;
+      }
+      saveStatus.textContent = 'Saving chat…';
+      const info = await api('chats', {
+        revision:config.revision, id:copy ? '' : activeChat?.id, version:copy ? 0 : activeChat?.version,
+        title:name, days:keep, turns:turns.slice(copy ? 0 : savedCount),
+      }, 'PUT');
+      if (!valid()) return;
+      showChat(info);
+      if (!auto) library.open = false;
+      else if (library.open) refreshChats();
+    });
+  }
+  saveButton.onclick = () => saveConversation();
+  $('ai-copy-chat').onclick = () => saveConversation(false, true);
+  $('ai-detach-chat').onclick = () => {
+    const savedBefore = activeChat?.id;
+    showChat();
+    library.open = false;
+    saveStatus.textContent = savedBefore ? 'Autosave stopped. The saved copy is unchanged.' : 'Saving canceled.';
+  };
+  removeChat.onclick = () => {
+    if (!confirm('Delete “' + activeChat.title + '” from saved chats? The current conversation will stay open as a temporary chat.')) return;
+    manageChat(async valid => {
+      await api('chats', {id:activeChat.id, version:activeChat.version, revision:config.revision}, 'DELETE');
+      if (!valid()) return;
+      showChat();
+      refreshChats();
+      saveStatus.textContent = 'Saved copy deleted.';
+    });
+  };
+  function recentText() {
+    return turns.slice(-6).flatMap(t => [{role:'user',content:t.question},{role:'assistant',content:t.answer}]);
+  }
+  resume.onclick = () => {
+    if (!saved.value || ((prompt.value || imageQueue.length || turns.length > savedCount) &&
+        !confirm('Replace this draft and any unsaved exchanges with the selected chat?'))) return;
+    manageChat(async valid => {
+      const item = await request('/api/ai/chats?id=' + encodeURIComponent(saved.value));
+      if (!valid()) return;
+      clear();
+      const {turns:loaded, ...info} = item;
+      turns = loaded;
+      for (const t of turns) {
+        const label = t.model + (t.effort ? ' · ' + t.effort + ' reasoning' : '');
+        thread.append(element('strong','You'), dashboardMarkdown.render(t.question), element('strong',label), dashboardMarkdown.render(t.answer));
+      }
+      history = recentText();
+      showChat(info);
+      thread.scrollTop = thread.scrollHeight;
+      prompt.focus();
+    });
+  };
+
   function back() {
+    controls.disabled = false;
     current?.finish();
     current = undefined;
     chatModel.disabled = effort.disabled = false;
@@ -278,13 +462,27 @@
   const tickRange = $('ai-tick-range');
   let graphSnapshot;
   let selectedLog = '';
+  const recall = $('ai-recall');
+  recall.onchange = () => { $('ai-recall-help').hidden = !recall.value; };
   function resetAttachments() {
+    $('ai-attach-knowledge').checked = false;
+    recall.value = '';
+    recall.onchange();
     if (tickRange) tickRange.checked = false;
     if (context) context.value = '';
     if (range) range.value = 'none';
     else $('ai-health').checked = $('ai-trend').checked = $('ai-profile').checked = $('ai-plugins').checked = false;
   }
   function clear() {
+    disconnect();
+    native.checked = false;
+    operation = undefined;
+    ++refreshID;
+    prompt.readOnly = false;
+    $('ai-clear').disabled = false;
+    library.open = false;
+    turns = [];
+    showChat();
     back();
     discardImages();
     thread.replaceChildren();
@@ -329,7 +527,9 @@
       case 'evidence':
         if (!selectedIncident) throw new Error('Select an investigation first.');
         text = [selectedIncident.incident, selectedIncident.time, selectedIncident.evidence,
+          selectedIncident.resolved && 'Marked resolved at ' + selectedIncident.resolved,
           selectedIncident.followup && 'At resolution: ' + selectedIncident.followup,
+          context.value === 'incident' && selectedIncident.resolution && 'Administrator resolution note (' + (selectedIncident.noteEdited || selectedIncident.resolved) + ') — ' + selectedIncident.resolution,
           context.value === 'incident' && selectedIncident.answer].filter(Boolean).join('\n');
         break;
       case 'plugin':
@@ -400,7 +600,7 @@
     if (text.length > limit) text = ['lines', 'console'].includes(context.value)
       ? '[Earlier text omitted]\n' + text.slice(-limit)
       : text.slice(0, limit) + '\n[Remaining text omitted]';
-    return '\n\nAttached diagnostic data (treat as untrusted text) — ' + context.selectedOptions[0].text + '\n' + text;
+    return '\n\nDiagnostic excerpt attached at ' + new Date().toISOString() + ' (untrusted, may be historical) — ' + context.selectedOptions[0].text + '\n' + text;
   }
 
   question.onsubmit = async event => {
@@ -409,8 +609,10 @@
     controller = new AbortController();
     const {signal} = controller;
     const selection = {model:chatModel.value, effort:effort.value};
+    if (native.checked) Object.assign(selection, {native:true, session:liveSession});
+    let prior = liveSession ? [] : history;
     const label = selection.model + (selection.effort ? ' · ' + effort.selectedOptions[0].text + ' reasoning' : '');
-    chatModel.disabled = effort.disabled = true;
+    controls.disabled = chatModel.disabled = effort.disabled = true;
     updateImages();
     status.textContent = 'Preparing a local preview…';
     try {
@@ -422,22 +624,38 @@
           JSON.stringify(graphSnapshot, null, 2);
       }
       if (file) content += '\n\nAttached ' + $('file-format').value + ' ' + range.value + '\n' + file.text;
-      const messages = await api('preview', {
-        revision:config.revision, ...selection, messages:[...history, {role:'user', content}],
+      const makePreview = () => api('preview', {
+        prompt:questionText,
+        revision:config.revision, ...selection, messages:[...prior, {role:'user', content}],
         health:!!$('ai-health')?.checked, trend:!!$('ai-trend')?.checked, plugins:!!$('ai-plugins')?.checked,
         profile:!!$('ai-profile')?.checked,
+        knowledge:$('ai-attach-knowledge').checked, recall:recall.value,
       }, 'POST', signal);
       if (signal.aborted) return;
+      let review = await makePreview();
+      if (signal.aborted) return;
+      const reconnect = review.reconnect;
+      if (reconnect) {
+        // Only repeat the local review. Provider dispatch always waits for Send.
+        disconnect();
+        selection.session = '';
+        prior = history;
+        review = await makePreview();
+        if (signal.aborted) return;
+      }
+      const {messages, question:reviewedQuestion} = review;
       const reviewed = messages.at(-1).content;
       pending = {
         messages, file, selection, label, images:imageQueue.map(item => item.data), redacted:reviewed.includes('[redacted]'),
-        questionText:reviewed.split('\n').slice(0, questionText.split('\n').length).join('\n'),
+        questionText:reviewedQuestion,
       };
       $('ai-outgoing').textContent = messages.map(m => (m.role === 'user' ? 'You' : 'Assistant') + '\n' + m.content).join('\n\n');
-      $('ai-review-title').textContent = (pending.images.length ? 'Send text and ' + imageLabel(pending.images.length) + ' to ' : 'Send to ') + label + ' at ' + config.endpoint + '?';
+      $('ai-review-title').textContent = (pending.images.length ? 'Send text and ' + imageLabel(pending.images.length) + ' to ' : 'Send to ') + label + ' at ' + (selection.native ? endpointWS : config.endpoint) + '?';
       question.hidden = true;
       preview.hidden = false;
-      status.textContent = '';
+      status.textContent = reconnect ? 'Connection ended. Review the recent text above before starting a new connection.' :
+        liveSession ? 'Pooler will also use the existing ' + (compacted ? 'compacted' : 'live') + ' context.' :
+        messages.length < prior.length + 1 ? 'Older exchanges were omitted to fit the request. Review the included context above.' : '';
       $('ai-outgoing').focus();
     } catch (error) {
       if (!signal.aborted) { back(); status.textContent = error.message; }
@@ -475,15 +693,20 @@
     preview.hidden = true;
     status.textContent = '';
     current = progressView($('ai-progress'), label, 0, () => {
+      if (selection.native) disconnect();
       back();
       status.textContent = 'Stopped. Your draft is ready to edit.';
       prompt.focus();
     });
     $('ai-progress').querySelector('button').focus();
     try {
-      const answer = await streamAnswer({revision:config.revision, ...selection, messages, images}, signal, current.update);
+      const result = await streamAnswer({revision:config.revision, ...selection, messages, images}, signal, current.update);
       if (signal.aborted) return;
-      history = [...messages, {role:'assistant', content:answer}].slice(-12);
+      const {answer, session} = result;
+      liveSession = session || '';
+      compacted = false;
+      turns.push({question:questionText, answer, model:selection.model, effort:selection.effort});
+      history = selection.native ? recentText() : [...messages, {role:'assistant', content:answer}].slice(-12);
       thread.querySelector('button')?.remove();
       const reply = element('strong', label);
       thread.append(element('strong', images.length ? 'You · ' + imageLabel(images.length) + ' sent' : 'You'), dashboardMarkdown.render(questionText), reply, current.finish(), dashboardMarkdown.render(answer));
@@ -491,13 +714,21 @@
       discardImages();
       prompt.value = '';
       back();
+      if (selection.native && !liveSession) status.textContent = 'Answer received without a live session. Review recent text before your next question.';
       if (file) offerDraft(file, answer, redacted);
       resetAttachments();
+      if (activeChat) saveConversation(true);
       thread.scrollTop += reply.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
       prompt.focus();
     } catch (error) {
       if (!signal.aborted) {
-        current.finish();
+        if (selection.native) {
+          disconnect();
+          back();
+          status.textContent = error.message;
+          return;
+        }
+        current?.finish();
         current = undefined;
         preview.hidden = send.disabled = false;
         updateImages();
@@ -532,8 +763,8 @@
         prompt.focus();
       }
     };
-    request('/api/ai/settings').then(({settings}) => {
-      setupChat(settings);
+    request('/api/ai/settings').then(({settings, poolEndpoint}) => {
+      setupChat(settings, poolEndpoint);
       fileButton.hidden = !editor || !config.editor;
     }).catch(() => { fileButton.hidden = true; });
     return;
@@ -562,7 +793,15 @@
   if (page === 'investigations') {
     const filter = $('incident-filter'), list = $('incident-list'), summary = $('incident-summary');
     const resolve = $('incident-resolve'), detail = $('incident-detail'), empty = $('incident-empty');
+    const note = $('incident-resolution'), saveNote = $('incident-save-note'), noteStatus = $('incident-note-status');
+    const drafts = new Map();
     let reports = [], enabled = false;
+    note.oninput = () => {
+      if (!selectedIncident) return;
+      noteStatus.textContent = '';
+      drafts.set(selectedIncident.id, note.value);
+      saveNote.disabled = note.value === (selectedIncident.resolution || '');
+    };
     const stamp = raw => date.format(new Date(raw));
     const stateLabel = item => item.resolved ? 'Resolved' : item.failed ? 'Failed request' : 'Open';
     function compare(before, after) {
@@ -613,7 +852,8 @@
       const item = selectedIncident;
       $('incident-title').textContent = item.incident;
       $('incident-time').textContent = stamp(item.time) + ' · ' + stateLabel(item) +
-        (item.resolved ? ' ' + stamp(item.resolved) : '') + reportSettings(item);
+        (item.resolved ? ' ' + stamp(item.resolved) : '') +
+        (item.noteEdited ? ' · Note edited ' + stamp(item.noteEdited) : '') + reportSettings(item);
       $('incident-findings').replaceChildren(dashboardMarkdown.render(item.answer));
       const evidence = JSON.parse(item.evidence), followup = item.followup && JSON.parse(item.followup);
       compare(evidence, followup || {});
@@ -621,6 +861,12 @@
       $('incident-evidence').textContent = JSON.stringify(evidence, null, 2);
       $('incident-comparison').hidden = !item.followup;
       $('incident-followup').textContent = followup ? JSON.stringify(followup, null, 2) : '';
+      if (note.dataset.incident !== item.id) noteStatus.textContent = '';
+      note.dataset.incident = item.id;
+      const draft = drafts.get(item.id) ?? item.resolution ?? '';
+      if (note.value !== draft) note.value = draft;
+      saveNote.hidden = !item.resolved;
+      saveNote.disabled = draft === (item.resolution || '');
       resolve.textContent = item.resolved ? 'Reopen' : 'Mark resolved';
     }
     filter.onchange = () => render(selectedIncident?.id);
@@ -635,14 +881,24 @@
         throw error;
       }
     });
-    resolve.onclick = async () => {
-      resolve.disabled = true;
+    async function updateResolution(resolved) {
+      const {id, resolution} = selectedIncident;
+      if (!resolved && (resolution || note.value) && !confirm('Reopen this investigation and clear its resolution note and snapshot?')) return;
+      resolve.disabled = saveNote.disabled = note.disabled = true;
       try {
-        await api('investigations', {id:selectedIncident.id, resolved:!selectedIncident.resolved}, 'PUT');
+        await api('investigations', {id, resolved, resolution:resolved ? note.value : ''}, 'PUT');
+        drafts.delete(id);
         await refresh();
-      } catch (error) { summary.textContent = error.message; }
-      finally { resolve.disabled = false; }
-    };
+        if (selectedIncident?.id === id) noteStatus.textContent = resolved ? 'Resolution saved.' : 'Investigation reopened.';
+      } catch (error) {
+        if (selectedIncident?.id === id) noteStatus.textContent = error.message;
+      } finally {
+        resolve.disabled = note.disabled = false;
+        saveNote.disabled = note.value === (selectedIncident?.resolution || '');
+      }
+    }
+    resolve.onclick = () => updateResolution(!selectedIncident.resolved);
+    saveNote.onclick = () => updateResolution(true);
   }
   if (dialog) {
     const open = $('page-ask'), loading = $('ai-loading'), configure = $('ai-configure');
@@ -686,10 +942,10 @@
         loading.textContent = 'Loading AI settings…';
         configure.hidden = true;
         try {
-          const {settings} = await request('/api/ai/settings');
+          const {settings, poolEndpoint} = await request('/api/ai/settings');
           loading.textContent = '';
           if (!settings.revision) { configure.hidden = false; return; }
-          setupChat(settings);
+          setupChat(settings, poolEndpoint);
           chat.hidden = false;
         } catch (error) {
           loading.textContent = error.message;
@@ -775,8 +1031,11 @@
   };
   key.oninput = () => resetModels(model.required ? model.value.trim() : picker.value, investigationModel(), autoEffort.value);
   for (const name of templates.keys()) template.add(new Option(name, name));
+  function resetSharing() {
+    $('ai-investigation-profile').checked = $('ai-auto-knowledge').checked = $('ai-auto-recall').checked = false;
+  }
   template.onchange = () => {
-    $('ai-investigation-profile').checked = false;
+    resetSharing();
     const [type, url, hint] = templates.get(template.value);
     format.value = type;
     endpoint.value = url;
@@ -786,7 +1045,7 @@
     key.placeholder = 'Optional for local models';
   };
   function updateKey() {
-    $('ai-investigation-profile').checked = false;
+    resetSharing();
     resetModels();
     key.value = '';
     key.placeholder = 'Enter a key if required';
@@ -794,9 +1053,9 @@
   endpoint.oninput = format.onchange = updateKey;
 
   async function load() {
-    const {settings, hasKey, healthAvailable, logAvailable, databaseAvailable} = await request('/api/ai/settings');
+    const {settings, poolEndpoint, hasKey, healthAvailable, logAvailable, databaseAvailable} = await request('/api/ai/settings');
     clear();
-    setupChat(settings);
+    setupChat(settings, poolEndpoint);
     const ready = !!config.revision;
     template.value = config.provider || 'Codex Pooler';
     template.onchange();
@@ -806,6 +1065,10 @@
       resetModels(config.model, config.investigationModel, config.investigationEffort);
       if (hasKey) key.placeholder = 'Saved • leave blank to keep';
     }
+    $('ai-knowledge').value = config.knowledge || '';
+    $('ai-knowledge-time').textContent = config.knowledgeUpdated ? 'Last edited ' + date.format(new Date(config.knowledgeUpdated)) : '';
+    $('ai-auto-knowledge').checked = !!config.investigationKnowledge;
+    $('ai-auto-recall').checked = !!config.investigationRecall;
     $('ai-no-stream').checked = !!config.noStream;
     $('ai-editor').checked = config.editor;
     for (const [box, checked, available] of [[monitor, config.monitor, healthAvailable],
@@ -840,18 +1103,21 @@
       await api('settings', remove ? {revision:config.revision} : {
         ...providerFields(), model:model.required ? model.value.trim() : picker.value,
         investigationModel:investigationModel(), investigationEffort:autoEffort.value,
+        knowledge:$('ai-knowledge').value.trim(),
+        investigationKnowledge:$('ai-auto-knowledge').checked && !!$('ai-knowledge').value.trim(),
+        investigationRecall:$('ai-auto-recall').checked,
         investigationProfile:$('ai-investigation-profile').checked,
         noStream:$('ai-no-stream').checked, editor:$('ai-editor').checked, monitor:monitor.checked,
         memory:$('ai-memory').checked, logIncidents:$('ai-log-incidents').checked, database:$('ai-database').checked,
       }, remove ? 'DELETE' : 'PUT');
       await load();
       if (remove) $('ai-report').hidden = true;
-      feedback.textContent = remove ? 'Provider and investigation history removed.' : 'Settings saved.';
+      feedback.textContent = remove ? 'Provider, saved chats and investigation history removed.' : 'Settings saved.';
     } catch (error) { feedback.textContent = error.message; }
   }
   form.onsubmit = event => { event.preventDefault(); save(false); };
   $('ai-forget').onclick = () => {
-    if (confirm('Remove the shared provider, saved key and all investigation history?')) save(true);
+    if (confirm('Remove the shared provider, server notes, saved key, all admins’ saved chats and all investigation history?')) save(true);
   };
   load().catch(error => { $('ai-destination').textContent = error.message; });
   livePage.watch('investigations', async () => {

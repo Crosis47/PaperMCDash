@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Keep shared server notes and record investigation resolutions. Attach dated history to a question or opt into same-incident recall for automatic investigations.
+- Use optional live Codex Pooler context for incremental follow-ups, manual compaction and reviewed reconnection. HTTP remains available for all providers.
+- Save encrypted Ask AI conversations across pages, with automatic saving, rename, copy, deletion and retention controls. Each OIDC admin has a separate history. New chats start temporary.
+
 ## [0.2.0-beta.42] - 2026-12-21
 
 ### Added

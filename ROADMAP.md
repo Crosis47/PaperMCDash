@@ -59,9 +59,9 @@ The dashboard downloads direct artifacts from supported providers or accepts man
 ### AI assistant and investigations
 
 1. **Stream responses and activity (implemented in v0.2.0-beta.42).** Every Ask AI panel shows partial answers, elapsed time and Stop. Provider summaries, reported tool activity and token usage appear when available. Automatic investigations have a live progress view.
-2. **Save conversations locally.** Offer encrypted, opt-in SQLite history with named chats, resume across pages, rename, delete and retention controls. Isolate OIDC users and explain that a shared admin login shares history. Keep screenshots out of saved history by default.
-3. **Reduce repeated context.** Support native Codex Pooler WebSocket follow-ups while the original connection is available. After a disconnect or model change, let the user review the context needed to resume. Test compaction and retain a portable fallback for HTTP providers.
-4. **Remember server context.** Add editable server knowledge and optional retrieval of previous investigations and resolutions. Timestamp diagnostic evidence so old readings stay distinct from current conditions.
+2. **Save conversations locally (implemented in v0.2.0-beta.43).** Optional encrypted SQLite history supports named chats, resume across pages, rename, copy, delete and retention controls. OIDC accounts have separate histories. Shared admin logins share history. Screenshots and attachments are excluded.
+3. **Reduce repeated context (implemented in v0.2.0-beta.43).** Opt-in native Codex Pooler WebSocket follow-ups reuse the original connection. Manual compaction and reviewed reconnection are available alongside HTTP.
+4. **Remember server context (implemented in v0.2.0-beta.43).** Editable server knowledge, resolution notes and dated investigation recall are available in Ask AI. Automatic checks have separate sharing controls.
 5. **Expand troubleshooting.** Offer separately enabled web research with citations and bounded diagnostic tools. Show what was checked and require approval before changing server state.
 
 ### Optional PostgreSQL storage

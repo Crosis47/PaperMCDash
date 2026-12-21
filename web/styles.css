@@ -804,10 +804,19 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-model-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .ai-model-picker label { grid-column: 1 / -1; }
 .ai-model-picker select { min-width: 0; }
+#ai-history { margin-top: 10px; font-size: 14px; }
+#ai-history-label { color: var(--muted); }
+#ai-history-controls { border: 0; min-width: 0; margin: 0; padding: 0; }
+#ai-history-controls .files-actions { margin: 0; align-self: end; }
+#ai-history-controls input { min-width: 0; width: 100%; font-size: 14px; }
+#ai-save-status:empty { display: none; }
 .ai-chat-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr)); gap: 10px; margin-top: 10px; }
 .ai-chat-options label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 13px; color: var(--muted); }
 .ai-chat-options select { width: 100%; min-width: 0; font-size: 14px; }
 #ai-model-status:empty { display: none; }
+.ai-card label.ai-note { display: grid; gap: 6px; margin-top: 8px; }
+.ai-note textarea { width: 100%; min-width: 0; resize: vertical; padding: 10px; font: inherit; line-height: 1.5; background: var(--input-bg); color: inherit; border: 1px solid var(--strong-border); border-radius: 8px; }
+#incident-note-status:empty { display: none; }
 #ai-prompt, #ai-outgoing { display: block; width: 100%; margin-top: 12px; padding: 12px; background: var(--input-bg); border: 1px solid var(--strong-border); border-radius: 8px; color: inherit; }
 #ai-prompt { font: inherit; resize: vertical; }
 #ai-prompt:focus-visible { outline: 2px solid var(--accent); }

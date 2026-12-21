@@ -1,0 +1,137 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAIHistoryProjection(t *testing.T) {
+	now := time.Now().UTC()
+	reports := []aiReport{
+		{Time: now, Incident: memoryIncident, Failed: true, Answer: "failure"},
+		{Time: now, Incident: pluginIncident, Answer: "Another plugin"},
+		{Time: now, Incident: performanceIncident, Resolved: &now, Resolution: "Moved backups", Answer: "Possible cause\npassword: hidden", Evidence: `{"sampleUnixMillis":123,"tps":12,"mainThreadProfile":{"name":"NeverShare"},"tickDiagnostics":{"windows":[{"seconds":60,"max":251}]}}`, Followup: `{"tps":20,"database":{"connections":5,"raw":"NeverShare"}}`},
+		{Time: now, Incident: memoryIncident, Answer: "heap"},
+		{Time: now, Incident: crashIncident, Answer: "crash"},
+	}
+	related := recallIncidents(reports, "related", "Have we seen tick spikes before?", "")
+	if len(related) != 1 || related[0].Incident != performanceIncident || related[0].Before["individualTickMaxMs60s"] != float64(251) || related[0].After["tps"] != float64(20) {
+		t.Fatalf("unexpected match: %+v", related)
+	}
+	raw, _ := json.Marshal(related)
+	if bytes.Contains(raw, []byte("NeverShare")) || bytes.Contains(raw, []byte("hidden")) || !bytes.Contains(raw, []byte("Possible cause")) {
+		t.Fatal(string(raw))
+	}
+	if got := recallIncidents(reports, "resolved", "", ""); len(got) != 1 || got[0].Resolution != "Moved backups" {
+		t.Fatal(got)
+	}
+	if got := recallIncidents(reports, "recent", "", ""); len(got) != 3 || got[0].Incident != pluginIncident {
+		t.Fatal(got)
+	}
+	if got := recallIncidents(reports, "related", "backups", ""); len(got) != 1 {
+		t.Fatal(got)
+	}
+	if got := recallIncidents(reports, "related", "unrelated", ""); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestAIServerMemory(t *testing.T) {
+	app := aiFixture(t)
+	ctx := t.Context()
+	a := app.assistant
+	prompts := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Input []aiMessage }
+		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Input) != 1 {
+			t.Error("invalid provider request")
+			w.WriteHeader(400)
+			return
+		}
+		prompts <- body.Input[0].Content
+		w.Write([]byte(`{"output":[{"content":[{"type":"output_text","text":"prior hypothesis"}]}]}`))
+	}))
+	defer server.Close()
+	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", server.URL)
+	cfg := aiConfig{Format: "responses", Model: "test", Endpoint: server.URL, Knowledge: "password: hidden", Monitor: true}
+	if err := a.save(ctx, cfg, false); err == nil {
+		t.Fatal("accepted sensitive notes")
+	}
+	cfg.Knowledge = "Scheduled backups on Sundays"
+	if err := a.save(ctx, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	cfg = a.cfg
+	if cfg.KnowledgeUpdated == nil || cfg.InvestigationKnowledge || cfg.InvestigationRecall {
+		t.Fatal("bad defaults")
+	}
+	now := time.Now().UTC()
+	a.investigate(ctx, cfg, now, performanceIncident, map[string]any{"tps": 12, "mainThreadProfile": "OldPlugin"})
+	first := <-prompts
+	if strings.Contains(first, "Sundays") || !strings.Contains(first, "detectedAt") {
+		t.Fatal(first)
+	}
+	note := "Moved backups to Monday"
+	if err := a.resolve(ctx, a.latest.ID, true, &note); err != nil {
+		t.Fatal(err)
+	}
+	saved := a.latest
+	note = "Moved backups to Tuesday"
+	if err := a.resolve(ctx, a.latest.ID, true, &note); err != nil || a.latest.Followup != saved.Followup || !a.latest.Resolved.Equal(*saved.Resolved) {
+		t.Fatal("note update replaced snapshot", err)
+	}
+	var settings, reports []byte
+	if err := app.db.QueryRow("SELECT config,report FROM assistant_settings").Scan(&settings, &reports); err != nil || bytes.Contains(settings, []byte("Sundays")) || bytes.Contains(reports, []byte("Tuesday")) {
+		t.Fatal("unencrypted notes", err)
+	}
+	if err := app.loadAssistant(); err != nil {
+		t.Fatal(err)
+	}
+	a = app.assistant
+	preview := func(knowledge bool, mode string) string {
+		t.Helper()
+		q := aiQuestion{Prompt: "tick spikes", Messages: []aiMessage{{"user", "tick spikes"}}, Knowledge: knowledge, Recall: mode}
+		messages, err := a.prepare(q, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return messages[0].Content
+	}
+	if got := preview(false, ""); got != "tick spikes" {
+		t.Fatal("implicit attachment", got)
+	}
+	if got := preview(true, "related"); !strings.Contains(got, "Sundays") || !strings.Contains(got, "Tuesday") || !strings.Contains(got, "prior hypothesis") || strings.Contains(got, "OldPlugin") {
+		t.Fatal(got)
+	}
+	cfg.InvestigationKnowledge = true
+	cfg.InvestigationRecall = true
+	if err := a.save(ctx, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	if !a.cfg.KnowledgeUpdated.Equal(*cfg.KnowledgeUpdated) {
+		t.Fatal("unrelated edit changed timestamp")
+	}
+	a.investigate(ctx, a.cfg, now.Add(time.Hour), performanceIncident, nil)
+	next := <-prompts
+	if !strings.Contains(next, "Sundays") || !strings.Contains(next, "Tuesday") || strings.Contains(next, "prior hypothesis") || strings.Contains(next, "OldPlugin") || a.latest.Recalled != 1 || a.latest.KnowledgeUsed == nil || strings.Contains(a.latest.Evidence, "Tuesday") {
+		t.Fatal(next)
+	}
+	if err := a.resolve(ctx, saved.ID, false, nil); err != nil || a.reports[1].Resolution != "" || a.reports[1].Resolved != nil {
+		t.Fatal("reopen", err)
+	}
+	cfg = a.cfg
+	cfg.Knowledge = ""
+	cfg.InvestigationKnowledge = false
+	if err := a.save(ctx, cfg, false); err != nil || a.cfg.KnowledgeUpdated != nil {
+		t.Fatal("clear", err)
+	}
+	a.investigate(ctx, a.cfg, now.Add(2*time.Hour), memoryIncident, nil)
+	if got := <-prompts; strings.Contains(got, "historicalInvestigations") || strings.Contains(got, "Sundays") {
+		t.Fatal(got)
+	}
+}

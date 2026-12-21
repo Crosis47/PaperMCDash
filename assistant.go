@@ -19,6 +19,7 @@ type assistant struct {
 	app         *dashboard
 	scope       string
 	slots       chan struct{}
+	pool        map[string]*poolSession
 	mu          sync.Mutex
 	cfg         aiConfig
 	active      *aiInvestigation
@@ -30,16 +31,20 @@ type assistant struct {
 }
 
 type aiReport struct {
-	Model    string     `json:"model,omitempty"`
-	Effort   string     `json:"effort,omitempty"`
-	ID       string     `json:"id"`
-	Incident string     `json:"incident"`
-	Failed   bool       `json:"failed"`
-	Resolved *time.Time `json:"resolved,omitempty"`
-	Followup string     `json:"followup,omitempty"`
-	Time     time.Time  `json:"time"`
-	Evidence string     `json:"evidence"`
-	Answer   string     `json:"answer"`
+	NoteEdited    *time.Time `json:"noteEdited,omitempty"`
+	Resolution    string     `json:"resolution,omitempty"`
+	KnowledgeUsed *time.Time `json:"knowledgeUsed,omitempty"`
+	Recalled      int        `json:"recalled,omitempty"`
+	Model         string     `json:"model,omitempty"`
+	Effort        string     `json:"effort,omitempty"`
+	ID            string     `json:"id"`
+	Incident      string     `json:"incident"`
+	Failed        bool       `json:"failed"`
+	Resolved      *time.Time `json:"resolved,omitempty"`
+	Followup      string     `json:"followup,omitempty"`
+	Time          time.Time  `json:"time"`
+	Evidence      string     `json:"evidence"`
+	Answer        string     `json:"answer"`
 }
 
 // Keep the latest report at the top level for readers through beta.39.
@@ -106,6 +111,20 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 		a.reports = nil
 		a.lastAttempt = 0
 	} else {
+		c.Knowledge = strings.TrimSpace(c.Knowledge)
+		if err := validateNote(c.Knowledge, 4000); err != nil {
+			return err
+		}
+		if c.InvestigationKnowledge && c.Knowledge == "" {
+			return errors.New("Add server knowledge before including it in automatic investigations.")
+		}
+		c.KnowledgeUpdated = a.cfg.KnowledgeUpdated
+		if c.Knowledge == "" {
+			c.KnowledgeUpdated = nil
+		} else if c.Knowledge != a.cfg.Knowledge {
+			now := time.Now().UTC()
+			c.KnowledgeUpdated = &now
+		}
 		if err := c.validate(); err != nil {
 			return err
 		}
@@ -133,16 +152,22 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 }
 
 type aiQuestion struct {
-	Image    string      `json:"image,omitempty"`
-	Images   []string    `json:"images,omitempty"`
-	Model    string      `json:"model,omitempty"`
-	Effort   string      `json:"effort,omitempty"`
-	Revision string      `json:"revision"`
-	Messages []aiMessage `json:"messages"`
-	Health   bool        `json:"health"`
-	Trend    bool        `json:"trend"`
-	Profile  bool        `json:"profile"`
-	Plugins  bool        `json:"plugins"`
+	Knowledge bool        `json:"knowledge,omitempty"`
+	Recall    string      `json:"recall,omitempty"`
+	Native    bool        `json:"native,omitempty"`
+	Session   string      `json:"session,omitempty"`
+	Compact   bool        `json:"compact,omitempty"`
+	Prompt    string      `json:"prompt,omitempty"`
+	Image     string      `json:"image,omitempty"`
+	Images    []string    `json:"images,omitempty"`
+	Model     string      `json:"model,omitempty"`
+	Effort    string      `json:"effort,omitempty"`
+	Revision  string      `json:"revision"`
+	Messages  []aiMessage `json:"messages"`
+	Health    bool        `json:"health"`
+	Trend     bool        `json:"trend"`
+	Profile   bool        `json:"profile"`
+	Plugins   bool        `json:"plugins"`
 }
 
 func profileEvidence(p *tickProfile) map[string]any {
@@ -166,6 +191,9 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 	}
 	if preview {
 		context := map[string]any{}
+		if err := a.previewMemory(q, context); err != nil {
+			return nil, err
+		}
 		if q.Health || q.Trend || q.Profile {
 			h := a.app.aiReadings()
 			if q.Profile {
@@ -188,6 +216,7 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 			context["plugins"] = a.app.aiPlugins()
 		}
 		if len(context) > 0 {
+			context["assembledAt"] = time.Now().UTC()
 			data, _ := json.MarshalIndent(context, "", "  ")
 			q.Messages[n-1].Content += "\n\nDashboard snapshot\n" + string(data)
 		}
@@ -203,6 +232,11 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 		}
 		q.Messages[i].Content = clean
 		total += len(clean)
+	}
+	// Keep complete exchanges together when a long saved conversation is resumed.
+	for preview && total > 96<<10 && len(q.Messages) > 1 {
+		total -= len(q.Messages[0].Content) + len(q.Messages[1].Content)
+		q.Messages = q.Messages[2:]
 	}
 	if total > 96<<10 {
 		return nil, errors.New("Too much context. Select fewer lines or clear the chat.")
@@ -223,10 +257,13 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	route := r.Method + " " + r.URL.Path
 	switch route {
+	case "GET /api/ai/chats", "PUT /api/ai/chats", "DELETE /api/ai/chats":
+		a.chats(w, r)
+		return
 	case "GET /api/ai/settings":
 		hasKey := cfg.Key != ""
 		cfg.Key = ""
-		writeJSON(w, 200, map[string]any{"settings": cfg, "hasKey": hasKey, "healthAvailable": a.app.console != nil,
+		writeJSON(w, 200, map[string]any{"settings": cfg, "hasKey": hasKey, "poolEndpoint": cfg.poolEndpoint(), "healthAvailable": a.app.console != nil,
 			"logAvailable": a.app.console != nil && a.app.console.logPath != "", "databaseAvailable": a.app.notifications.maria != nil})
 		return
 	case "GET /api/ai/investigations":
@@ -247,6 +284,9 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 	decode := func(dst any) bool {
 		content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		limit := int64(192 << 10)
+		if route == "POST /api/ai/preview" {
+			limit = 2 << 20
+		}
 		if route == "POST /api/ai/ask" {
 			limit += maxChatImages * maxImageEncoded
 		}
@@ -259,10 +299,20 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	switch route {
+	case "POST /api/ai/disconnect":
+		var input struct{ Session string }
+		if !decode(&input) {
+			return
+		}
+		if owner, ok := a.chatOwner(r); ok && input.Session != "" {
+			a.releasePool(owner, input.Session)
+		}
+		writeJSON(w, 200, true)
 	case "PUT /api/ai/investigations":
 		var input struct {
-			ID       string `json:"id"`
-			Resolved *bool  `json:"resolved"`
+			ID         string  `json:"id"`
+			Resolution *string `json:"resolution,omitempty"`
+			Resolved   *bool   `json:"resolved"`
 		}
 		if !decode(&input) {
 			return
@@ -271,7 +321,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Choose a report and status.")
 			return
 		}
-		if err := a.resolve(ctx, input.ID, *input.Resolved); err != nil {
+		if err := a.resolve(ctx, input.ID, *input.Resolved, input.Resolution); err != nil {
 			writeError(w, 409, err.Error())
 			return
 		}
@@ -328,12 +378,41 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		preview := r.URL.Path == "/api/ai/preview"
-		messages, err := a.prepare(q, preview)
+		var owner string
+		if q.Native || q.Session != "" || q.Compact {
+			var ok bool
+			owner, ok = a.chatOwner(r)
+			if !ok || !q.Native || cfg.poolEndpoint() == "" || (!preview && !q.Compact && r.Header.Get("Accept") != "application/x-ndjson") {
+				writeError(w, 400, "Choose a streaming Codex Pooler Responses endpoint for a live chat.")
+				return
+			}
+			if q.Compact && (preview || q.Session == "" || len(q.Messages) != 0 || len(q.Images) != 0 || q.Image != "") || !q.Compact && q.Session != "" && len(q.Messages) != 1 {
+				writeError(w, 400, "Invalid live chat request.")
+				return
+			}
+			if q.Session != "" && a.poolLookup(owner, q.Session, cfg, false) == nil {
+				if preview && q.Prompt != "" {
+					writeJSON(w, 200, map[string]bool{"reconnect": true})
+					return
+				}
+				writeError(w, 409, errPoolLost.Error())
+				return
+			}
+		}
+		var messages []aiMessage
+		var err error
+		if !q.Compact {
+			messages, err = a.prepare(q, preview)
+		}
 		if err != nil {
 			writeError(w, 400, err.Error())
 			return
 		}
 		if preview {
+			if q.Prompt != "" {
+				writeJSON(w, 200, map[string]any{"messages": messages, "question": redactAI(q.Prompt)})
+				return
+			}
 			writeJSON(w, 200, messages)
 			return
 		}
@@ -353,6 +432,15 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
+		if q.Compact {
+			session, err := a.poolTurn(ctx, generation, cfg, owner, q, nil, nil, nil)
+			if err != nil {
+				writeError(w, 502, err.Error())
+				return
+			}
+			writeJSON(w, 200, map[string]string{"session": session})
+			return
+		}
 		if r.Header.Get("Accept") == "application/x-ndjson" {
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			w.Header().Set("Cache-Control", "no-store")
@@ -366,12 +454,18 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			send(aiProgress{})
 			var latest aiProgress
-			_, err := cfg.askProgress(ctx, messages, q.Effort, images, func(p aiProgress) {
+			notify := func(p aiProgress) {
 				latest = p
 				if ctx.Err() == nil {
 					send(p)
 				}
-			})
+			}
+			var session string
+			if q.Native {
+				session, err = a.poolTurn(ctx, generation, cfg, owner, q, messages, images, notify)
+			} else {
+				_, err = cfg.askProgress(ctx, messages, q.Effort, images, notify)
+			}
 			if err != nil || ctx.Err() != nil {
 				message := "Request canceled."
 				if err != nil {
@@ -381,8 +475,9 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			} else {
 				send(struct {
 					aiProgress
-					Done bool `json:"done"`
-				}{latest, true})
+					Done    bool   `json:"done"`
+					Session string `json:"session,omitempty"`
+				}{latest, true, session})
 			}
 			return
 		}

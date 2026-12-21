@@ -175,6 +175,7 @@ func run() error {
 		app.live.publish("history")
 		app.notifications.attempt(ctx, attempt)
 	}
+	app.worker.Go(func() { app.expireChats(ctx) })
 	app.worker.Go(func() { app.notifications.run(ctx) })
 	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
 	if app.assistant != nil {

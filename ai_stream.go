@@ -142,6 +142,10 @@ func (c aiConfig) readAIResponse(body io.Reader, notify func(aiProgress)) (strin
 	} else if err := s.events(reader); err != nil {
 		return "", err
 	}
+	return s.finalAnswer()
+}
+
+func (s *aiStream) finalAnswer() (string, error) {
 	if !s.finished || s.answer.Len() > 64<<10 || s.summary.Len() > 64<<10 {
 		return "", errAIStream
 	}
@@ -150,8 +154,8 @@ func (c aiConfig) readAIResponse(body io.Reader, notify func(aiProgress)) (strin
 	if p.Answer == "" || len(p.Answer) > 64<<10 || len(p.Summary) > 64<<10 {
 		return "", errAIStream
 	}
-	if notify != nil {
-		notify(p)
+	if s.notify != nil {
+		s.notify(p)
 	}
 	return p.Answer, nil
 }
