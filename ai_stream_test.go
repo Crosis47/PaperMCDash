@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -124,5 +125,44 @@ func TestAIStopStream(t *testing.T) {
 	case <-stopped:
 	case <-time.After(2 * time.Second):
 		t.Error("Stop did not reach provider")
+	}
+}
+
+func TestAIQuietStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx, stop := context.WithTimeoutCause(parent, aiStreamLimit, errAIDuration)
+		defer stop()
+		w := httptest.NewRecorder()
+		send, closeWriter := aiStreamWriter(ctx, w, cancel)
+		defer closeWriter()
+		send(aiProgress{Answer: "start"})
+		time.Sleep(21*time.Minute + time.Second)
+		synctest.Wait()
+		if ctx.Err() != nil || strings.Count(w.Body.String(), "\n") != 85 {
+			t.Fatalf("quiet stream ended or lost keepalives: %v %q", ctx.Err(), w.Body.String())
+		}
+		send(aiProgress{Answer: "finish"})
+		time.Sleep(9 * time.Minute)
+		synctest.Wait()
+		if context.Cause(ctx) != errAIDuration {
+			t.Fatal(context.Cause(ctx))
+		}
+		size := w.Body.Len()
+		time.Sleep(time.Minute)
+		if w.Body.Len() != size {
+			t.Fatal("keepalive after timeout")
+		}
+	})
+}
+
+func TestAIHTTPInterruptedAnswer(t *testing.T) {
+	cfg := aiConfig{Format: "responses", Key: "secret"}
+	frames := "data: " + `{"type":"response.output_text.delta","delta":"Start "}` + "\n\ndata: " + `{"type":"response.output_text.delta","delta":"tail sec"}` + "\n\ndata: " + `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"error":{"message":"private"}}}` + "\n\n"
+	var last aiProgress
+	answer, err := cfg.readAIResponse(strings.NewReader(frames), func(p aiProgress) { last = p })
+	if answer != "" || err != errAIOutputLimit || last.Answer != "Start tail " {
+		t.Fatalf("answer %q, error %v, partial %+v", answer, err, last)
 	}
 }

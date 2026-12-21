@@ -181,14 +181,21 @@ func profileEvidence(p *tickProfile) map[string]any {
 	}
 }
 
-func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
+// Preview notices are local UI feedback and must never enter provider input.
+type aiPreview struct {
+	Notices  []string    `json:"notices,omitempty"`
+	Messages []aiMessage `json:"messages"`
+	Question string      `json:"question"`
+}
+
+func (a *assistant) prepare(q aiQuestion, preview *aiPreview) ([]aiMessage, error) {
 	n := len(q.Messages)
 	if n == 0 || n > 13 || n%2 == 0 {
 		return nil, errors.New("Start a new conversation.")
 	}
-	if preview {
+	if preview != nil {
 		context := map[string]any{}
-		if err := a.previewMemory(q, context); err != nil {
+		if err := a.previewMemory(q, context, preview); err != nil {
 			return nil, err
 		}
 		if q.Health || q.Trend || q.Profile {
@@ -196,9 +203,10 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 			if q.Profile {
 				p := h.Profile
 				if !h.Live || p == nil || p.Samples == 0 {
-					return nil, errors.New("No main-thread profile available. Run dashprofile in the Paper console, then preview again or uncheck the profile.")
+					preview.Notices = append(preview.Notices, "No main-thread profile was available. Run dashprofile in the Paper console to capture one.")
+				} else {
+					context["mainThreadProfile"] = profileEvidence(p)
 				}
-				context["mainThreadProfile"] = profileEvidence(p)
 			}
 			if q.Health {
 				context["server"] = a.app.healthEvidence(h)
@@ -224,14 +232,14 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 			return nil, errors.New("Invalid conversation.")
 		}
 		clean := redactAI(m.Content)
-		if !preview && clean != m.Content {
+		if preview == nil && clean != m.Content {
 			return nil, errors.New("Review redactions before sending.")
 		}
 		q.Messages[i].Content = clean
 		total += len(clean)
 	}
 	// Keep complete exchanges together when a long saved conversation is resumed.
-	for preview && total > 96<<10 && len(q.Messages) > 1 {
+	for preview != nil && total > 96<<10 && len(q.Messages) > 1 {
 		total -= len(q.Messages[0].Content) + len(q.Messages[1].Content)
 		q.Messages = q.Messages[2:]
 	}
@@ -239,6 +247,48 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 		return nil, errors.New("Too much context. Select fewer lines or clear the chat.")
 	}
 	return q.Messages, nil
+}
+
+const aiStreamLimit = 30 * time.Minute
+
+var errAIDuration = errors.New("The request exceeded the 30-minute time limit. Check the provider before retrying.")
+
+// Quiet reasoning can last many minutes. Blank NDJSON lines keep the browser
+// connection alive without changing the displayed answer or polling the model.
+func aiStreamWriter(ctx context.Context, w http.ResponseWriter, cancel context.CancelFunc) (func(any), func()) {
+	encoder := json.NewEncoder(w)
+	flush := http.NewResponseController(w)
+	var mu sync.Mutex
+	send := func(value any) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = flush.SetWriteDeadline(time.Now().Add(45 * time.Second))
+		var err error
+		if value == nil {
+			_, err = io.WriteString(w, "\n")
+		} else {
+			err = encoder.Encode(value)
+		}
+		if err != nil || flush.Flush() != nil {
+			cancel()
+		}
+	}
+	life, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-life.Done():
+				return
+			case <-ticker.C:
+				send(nil)
+			}
+		}
+	}()
+	return send, func() { stop(); <-done }
 }
 
 func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
@@ -397,9 +447,13 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var messages []aiMessage
+		var review *aiPreview
+		if preview {
+			review = &aiPreview{}
+		}
 		var err error
 		if !q.Compact {
-			messages, err = a.prepare(q, preview)
+			messages, err = a.prepare(q, review)
 		}
 		if err != nil {
 			writeError(w, 400, err.Error())
@@ -407,7 +461,9 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if preview {
 			if q.Prompt != "" {
-				writeJSON(w, 200, map[string]any{"messages": messages, "question": redactAI(q.Prompt)})
+				review.Messages = messages
+				review.Question = redactAI(q.Prompt)
+				writeJSON(w, 200, review)
 				return
 			}
 			writeJSON(w, 200, messages)
@@ -428,7 +484,9 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Attach up to four valid JPEG images of at most 3 MiB each.")
 			return
 		}
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
+		ctx, deadline := context.WithTimeoutCause(ctx, aiStreamLimit, errAIDuration)
+		defer deadline()
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(aiStreamLimit + 10*time.Second))
 		if q.Compact {
 			session, err := a.poolTurn(ctx, generation, cfg, owner, q, nil, nil, nil)
 			if err != nil {
@@ -442,13 +500,8 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Accel-Buffering", "no")
-			encoder := json.NewEncoder(w)
-			flush := http.NewResponseController(w)
-			send := func(value any) {
-				if encoder.Encode(value) != nil || flush.Flush() != nil {
-					cancel()
-				}
-			}
+			send, stop := aiStreamWriter(ctx, w, cancel)
+			defer stop()
 			send(aiProgress{})
 			var latest aiProgress
 			notify := func(p aiProgress) {
@@ -461,7 +514,10 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			if q.Native {
 				session, err = a.poolTurn(ctx, generation, cfg, owner, q, messages, images, notify)
 			} else {
-				_, err = cfg.askProgress(ctx, messages, q.Effort, images, notify)
+				_, err = cfg.askHTTP(ctx, messages, q.Effort, images, notify, 0)
+			}
+			if cause := context.Cause(ctx); cause == errAIDuration {
+				err = cause
 			}
 			if err != nil || ctx.Err() != nil {
 				message := "Request canceled."
@@ -478,7 +534,10 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		answer, err := cfg.askWithOptions(ctx, messages, q.Effort, images)
+		answer, err := cfg.askHTTP(ctx, messages, q.Effort, images, nil, 0)
+		if context.Cause(ctx) == errAIDuration {
+			err = errAIDuration
+		}
 		if err != nil {
 			writeError(w, 502, err.Error())
 			return

@@ -160,7 +160,7 @@ func (c aiConfig) knowledgeEvidence() map[string]any {
 	return map[string]any{"adminNotes": redactAI(c.Knowledge), "lastEditedAt": c.KnowledgeUpdated}
 }
 
-func (a *assistant) previewMemory(q aiQuestion, context map[string]any) error {
+func (a *assistant) previewMemory(q aiQuestion, context map[string]any, preview *aiPreview) error {
 	if !q.Knowledge && q.Recall == "" {
 		return nil
 	}
@@ -172,9 +172,10 @@ func (a *assistant) previewMemory(q aiQuestion, context map[string]any) error {
 	}
 	if q.Knowledge {
 		if cfg.Knowledge == "" {
-			return errors.New("Add server knowledge under Ask AI → Provider settings or uncheck Server knowledge.")
+			preview.Notices = append(preview.Notices, "Server knowledge was skipped because there are no saved notes.")
+		} else {
+			context["serverKnowledge"] = cfg.knowledgeEvidence()
 		}
-		context["serverKnowledge"] = cfg.knowledgeEvidence()
 	}
 	if q.Recall != "" {
 		switch q.Recall {
@@ -184,9 +185,10 @@ func (a *assistant) previewMemory(q aiQuestion, context map[string]any) error {
 		}
 		previous := recallIncidents(reports, q.Recall, q.Prompt, "")
 		if len(previous) == 0 {
-			return errors.New("No matching investigations. Change the previous investigations filter or choose None.")
+			preview.Notices = append(preview.Notices, "No previous investigations matched your selection.")
+		} else {
+			context["historicalInvestigations"] = previous
 		}
-		context["historicalInvestigations"] = previous
 	}
 	return nil
 }

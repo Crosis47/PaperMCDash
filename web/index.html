@@ -1163,7 +1163,7 @@
       {{end}}
       <label><input type="checkbox" id="ai-plugins"> Installed plugins and updates</label>
       {{end}}
-      <label><input type="checkbox" id="ai-attach-knowledge" autocomplete="off"> Server knowledge</label>
+      <label><input type="checkbox" id="ai-attach-knowledge" autocomplete="off"><span id="ai-knowledge-label">Server knowledge</span></label>
       <label>Previous investigations
         <select id="ai-recall" autocomplete="off" aria-describedby="ai-recall-help">
           <option value="">None</option>
@@ -1184,6 +1184,7 @@
   <div id="ai-preview" hidden>
     <strong id="ai-review-title"></strong>
     <p class="directory">Review the text below for secrets{{if eq .Page "logs" "errors" "console"}}, player names, IP addresses and commands{{end}}. Automatic redaction can miss sensitive values.</p>
+    <p id="ai-preview-notices" class="directory" role="status" hidden></p>
     <pre id="ai-outgoing" tabindex="0"></pre>
     <div class="files-actions"><button id="ai-send" class="primary" type="button">Send to provider</button><button id="ai-back" type="button">Back</button></div>
   </div>

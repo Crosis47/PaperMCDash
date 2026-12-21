@@ -31,11 +31,13 @@ type aiReply struct {
 	}
 	Output  []struct{ Content, Summary []aiBlock }
 	Content []aiBlock
+	Details struct{ Reason string } `json:"incomplete_details"`
 	Status  string
 	Stop    string `json:"stop_reason"`
 	Usage   aiUsage
 }
 
+var errAIOutputLimit = errors.New("The provider reached the output token limit (4,096 requested). Ask for a shorter answer or lower the reasoning effort.")
 var errAIStream = errors.New("Incomplete provider response. Try a smaller request or check the API format.")
 
 type aiStream struct {
@@ -78,7 +80,10 @@ func (s *aiStream) snapshot(final bool) aiProgress {
 }
 
 func (s *aiStream) complete(reply aiReply) error {
-	if reply.Status == "failed" || reply.Status == "incomplete" || reply.Stop == "max_tokens" {
+	if reply.Details.Reason == "max_output_tokens" || reply.Stop == "max_tokens" || (len(reply.Choices) > 0 && reply.Choices[0].Finish == "length") {
+		return errAIOutputLimit
+	}
+	if reply.Status == "cancelled" || reply.Status == "canceled" || reply.Status == "failed" || reply.Status == "incomplete" {
 		return errAIStream
 	}
 	var parts, summaries []string
@@ -103,7 +108,7 @@ func (s *aiStream) complete(reply aiReply) error {
 			}
 		}
 	default:
-		if len(reply.Choices) > 0 && reply.Choices[0].Finish != "length" {
+		if len(reply.Choices) > 0 {
 			parts = append(parts, reply.Choices[0].Message.Content)
 		}
 	}
@@ -122,6 +127,7 @@ func (s *aiStream) complete(reply aiReply) error {
 
 func (c aiConfig) readAIResponse(body io.Reader, notify func(aiProgress)) (string, error) {
 	s := aiStream{cfg: c, notify: notify}
+	defer s.flushPartial()
 	reader := bufio.NewReader(io.LimitReader(body, 8<<20))
 	for {
 		b, err := reader.Peek(1)
@@ -136,13 +142,23 @@ func (c aiConfig) readAIResponse(body io.Reader, notify func(aiProgress)) (strin
 	if b, _ := reader.Peek(1); b[0] == '{' {
 		var reply aiReply
 		raw, err := io.ReadAll(io.LimitReader(reader, 2<<20))
-		if err != nil || json.Unmarshal(raw, &reply) != nil || s.complete(reply) != nil {
+		if err != nil || json.Unmarshal(raw, &reply) != nil {
 			return "", errAIStream
+		}
+		if err := s.complete(reply); err != nil {
+			return "", err
 		}
 	} else if err := s.events(reader); err != nil {
 		return "", err
 	}
 	return s.finalAnswer()
+}
+
+// On interruption show the last buffered deltas without releasing a possible key fragment.
+func (s *aiStream) flushPartial() {
+	if !s.finished && s.notify != nil && s.answer.Len() > 0 && s.answer.Len() <= 64<<10 && s.summary.Len() <= 64<<10 {
+		s.notify(s.snapshot(false))
+	}
 }
 
 func (s *aiStream) finalAnswer() (string, error) {
@@ -214,6 +230,9 @@ func (s *aiStream) events(r io.Reader) error {
 			s.last = time.Now()
 		}
 	}
+	if !s.finished && s.answer.Len() > 0 {
+		return errors.New("The provider stream ended before confirming completion. Check the provider and proxy before retrying.")
+	}
 	if scan.Err() != nil || !s.finished {
 		return errAIStream
 	}
@@ -246,7 +265,10 @@ func (s *aiStream) event(name string, data []byte) error {
 	switch s.cfg.Format {
 	case "responses":
 		switch name {
-		case "response.failed", "response.incomplete":
+		case "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
+			if e.Response.Details.Reason == "max_output_tokens" {
+				return errAIOutputLimit
+			}
 			return errAIStream
 		case "response.output_text.delta", "response.reasoning_summary_text.delta":
 			var text string
@@ -272,7 +294,7 @@ func (s *aiStream) event(name string, data []byte) error {
 			s.activity = "Running code"
 		case "response.code_interpreter_call.completed":
 			s.activity = "Code execution complete"
-		case "response.completed":
+		case "response.completed", "response.done":
 			return s.complete(e.Response)
 		}
 	case "messages":
@@ -288,8 +310,11 @@ func (s *aiStream) event(name string, data []byte) error {
 				Type, Text string
 				Stop       string `json:"stop_reason"`
 			}
-			if json.Unmarshal(e.Delta, &d) != nil || d.Stop == "max_tokens" || d.Stop == "refusal" {
+			if json.Unmarshal(e.Delta, &d) != nil || d.Stop == "refusal" {
 				return errAIStream
+			}
+			if d.Stop == "max_tokens" {
+				return errAIOutputLimit
 			}
 			if d.Type == "text_delta" {
 				s.answer.WriteString(d.Text)
@@ -307,6 +332,8 @@ func (s *aiStream) event(name string, data []byte) error {
 		if len(e.Choices) > 0 {
 			choice := e.Choices[0]
 			switch choice.Finish {
+			case "length":
+				return errAIOutputLimit
 			case "stop":
 				s.finished = true
 			case "":

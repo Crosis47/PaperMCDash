@@ -46,7 +46,7 @@ func TestAIIndividualTickEvidence(t *testing.T) {
 	}
 	preview := func(profile bool) string {
 		t.Helper()
-		msgs, err := app.assistant.prepare(aiQuestion{Health: true, Trend: true, Profile: profile, Messages: []aiMessage{{Role: "user", Content: "Why did ticks spike?"}}}, true)
+		msgs, err := app.assistant.prepare(aiQuestion{Health: true, Trend: true, Profile: profile, Messages: []aiMessage{{Role: "user", Content: "Why did ticks spike?"}}}, &aiPreview{})
 		if err != nil {
 			t.Fatal(err)
 		}

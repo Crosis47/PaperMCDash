@@ -223,11 +223,16 @@ func (c aiConfig) askWithOptions(ctx context.Context, messages []aiMessage, effo
 }
 
 func (c aiConfig) askProgress(ctx context.Context, messages []aiMessage, effort string, images []string, progress func(aiProgress)) (string, error) {
+	return c.askHTTP(ctx, messages, effort, images, progress, 90*time.Second)
+}
+
+func (c aiConfig) askHTTP(ctx context.Context, messages []aiMessage, effort string, images []string, progress func(aiProgress), timeout time.Duration) (string, error) {
 	client, err := c.client()
 	if err != nil {
 		return "", err
 	}
 	defer client.CloseIdleConnections()
+	client.Timeout = timeout
 	payload := map[string]any{"model": c.Model}
 	switch c.Format {
 	case "responses":

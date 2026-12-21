@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -59,6 +60,8 @@ func TestPoolContinuity(t *testing.T) {
 					t.Error("first turn")
 				}
 			case 2:
+				ws.Write(r.Context(), websocket.MessageText, []byte(`{"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Answer 2"}]}}`))
+				result = `{"type":"response.done","response":{"id":"resp_hidden_2","usage":{"total_tokens":42}}}`
 				if frame.Previous != "resp_hidden_1" || len(frame.Input) != 1 || !bytes.Contains(data, []byte("second prompt")) || bytes.Contains(data, []byte("first prompt")) {
 					t.Error("delta request")
 				}
@@ -84,7 +87,7 @@ func TestPoolContinuity(t *testing.T) {
 				if frame.Previous != "resp_hidden_4" || len(frame.Input) != 1 {
 					t.Error("next turn")
 				}
-				result = `{"type":"error","error":{"message":"opaque-secret"}}`
+				result = `{"type":"error","status":400,"error":{"code":"previous_response_not_found","message":"opaque-secret"}}`
 			case 6:
 				if frame.Previous != "" || len(frame.Input) != 3 {
 					t.Error("reviewed history restart")
@@ -130,10 +133,13 @@ func TestPoolContinuity(t *testing.T) {
 			t.Fatal(text)
 		}
 		if calls.Load() == 5 && path == "ask" {
-			if reply.Error == "" {
+			if reply.Error != errPoolLost.Error() {
 				t.Error("expected error")
 			}
 			return ""
+		}
+		if calls.Load() == 2 && path == "ask" && !strings.Contains(text, "Answer 2") {
+			t.Fatal(text)
 		}
 		if reply.Session == "" {
 			t.Fatal(text)
@@ -197,5 +203,87 @@ func TestPoolEndpoint(t *testing.T) {
 	c.Provider = "OpenAI"
 	if c.poolEndpoint() != "" {
 		t.Fatal("unexpected native mode")
+	}
+}
+func TestPoolEvents(t *testing.T) {
+	const done = `{"type":"response.done","response":{"status":"completed","usage":{"total_tokens":42}}}`
+	const delta = `{"type":"response.output_text.delta","delta":"Public"}`
+	const text = `{"type":"response.output_text.done","text":"Public"}`
+	for _, tc := range []struct {
+		name    string
+		events  []string
+		failure string
+	}{
+		{"text only", []string{text, done}, ""},
+		{"no duplicates", []string{delta, text, done}, ""},
+		{"reasoning only", []string{`{"type":"response.output_item.done","item":{"type":"reasoning","content":[{"type":"output_text","text":"private"}]}}`, done}, "without a text answer"},
+		{"failed", []string{delta, `{"type":"response.done","response":{"status":"failed","error":{"code":"rate_limit_exceeded","message":"private"}}}`}, "rate limiting"},
+		{"incomplete", []string{text, `{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}`}, "4,096"},
+		{"parameter", []string{`{"type":"error","error":{"param":"reasoning.summary","message":"private"}}`}, "reasoning.summary"},
+		{"unknown", []string{`{"type":"error","status":403,"error":{"code":"private","param":"private"}}`}, "403"},
+		{"too big", []string{`{"type":"response.output_text.done","text":"` + strings.Repeat("x", 65537) + `"}`}, "size limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			s := poolSession{ctx: t.Context(), events: make(chan []byte, len(tc.events))}
+			for _, e := range tc.events {
+				s.events <- []byte(e)
+			}
+			var last aiProgress
+			err := s.receive(ctx, aiConfig{Format: "responses"}, false, func(p aiProgress) { last = p })
+			if tc.failure == "" {
+				if err != nil || last.Answer != "Public" || last.Tokens != 42 {
+					t.Fatalf("%+v %v", last, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.failure) || strings.Contains(err.Error()+last.Answer+last.Summary, "private") {
+				t.Fatalf("%+v %v", last, err)
+			}
+		})
+	}
+}
+
+func TestPoolBeforeFirstReply(t *testing.T) {
+	for _, limit := range []bool{true, false} {
+		a := aiFixture(t).assistant
+		defer a.stop()
+		received := make(chan bool, 1)
+		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if limit {
+				w.Header().Set("x-codex-websocket-max-message-bytes", "10")
+			}
+			ws, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer ws.CloseNow()
+			_, _, err = ws.Read(r.Context())
+			received <- err == nil
+			if err == nil {
+				ws.Close(websocket.StatusInternalError, "private")
+			}
+		}))
+		defer h.Close()
+		cfg := aiConfig{Provider: "Codex Pooler", Format: "responses", Endpoint: h.URL + "/v1/responses", Model: "model"}
+		t.Setenv("PPU_AI_TRUSTED_ENDPOINT", cfg.Endpoint)
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		_, err := a.poolTurn(ctx, t.Context(), cfg, "admin", aiQuestion{}, []aiMessage{{"user", "question"}}, nil, nil)
+		cancel()
+		want := "before the first reply (WebSocket close code 1011)"
+		if limit {
+			want = "No prompt was sent"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "private") {
+			t.Fatalf("expected %s, got %v", want, err)
+		}
+		select {
+		case sent := <-received:
+			if sent == limit {
+				t.Fatal("unexpected dispatch")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("socket not closed")
+		}
 	}
 }

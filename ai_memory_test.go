@@ -10,6 +10,37 @@ import (
 	"time"
 )
 
+func TestAIOptionalEvidencePreview(t *testing.T) {
+	app := aiFixture(t)
+	a := app.assistant
+	a.cfg = aiConfig{Revision: "r", InvestigationKnowledge: true}
+	q := aiQuestion{Revision: "r", Prompt: "How is the server?", Knowledge: true, Profile: true, Health: true, Plugins: true, Trend: true, Recall: "recent"}
+	q.Messages = []aiMessage{{"user", q.Prompt}}
+	data, _ := json.Marshal(q)
+	r := httptest.NewRequest("POST", "/api/ai/preview", bytes.NewReader(data))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	a.handle(w, r)
+	var review aiPreview
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &review) != nil || len(review.Messages) != 1 || len(review.Notices) != 3 {
+		t.Fatal(w.Body.String())
+	}
+	text := review.Messages[0].Content
+	for _, want := range []string{q.Prompt, "performanceTrend", "ExamplePlugin", "pluginCount"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %s: %s", want, text)
+		}
+	}
+	for _, omit := range append(review.Notices, "serverKnowledge", "historicalInvestigations", "mainThreadProfile") {
+		if strings.Contains(text, omit) {
+			t.Fatalf("unexpected provider input %q", omit)
+		}
+	}
+	if _, err := a.prepare(aiQuestion{Messages: review.Messages}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAIHistoryProjection(t *testing.T) {
 	now := time.Now().UTC()
 	reports := []aiReport{
@@ -96,7 +127,7 @@ func TestAIServerMemory(t *testing.T) {
 	preview := func(knowledge bool, mode string) string {
 		t.Helper()
 		q := aiQuestion{Prompt: "tick spikes", Messages: []aiMessage{{"user", "tick spikes"}}, Knowledge: knowledge, Recall: mode}
-		messages, err := a.prepare(q, true)
+		messages, err := a.prepare(q, &aiPreview{})
 		if err != nil {
 			t.Fatal(err)
 		}

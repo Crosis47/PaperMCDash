@@ -185,6 +185,10 @@
     native.checked = false;
     disconnect();
     config = settings;
+    const notes = $('ai-attach-knowledge');
+    notes.disabled = !settings.knowledge?.trim();
+    if (notes.disabled) notes.checked = false;
+    $('ai-knowledge-label').textContent = notes.disabled ? 'Server knowledge (no saved notes)' : 'Server knowledge';
     catalog?.abort();
     catalog = null;
     listStatus.hidden = true;
@@ -293,6 +297,13 @@
     }
   }
 
+  const interrupted = element('details', '', 'ai-activity');
+  status.after(interrupted);
+  function clearInterrupted() {
+    interrupted.hidden = true;
+    interrupted.replaceChildren();
+  }
+  clearInterrupted();
   let current;
   compact.onclick = async () => {
     if (!liveSession || controller || operation || !confirm('Ask Pooler to compact the current live context? This may incur provider charges and omit details. Your local transcript will stay intact.')) return;
@@ -485,6 +496,7 @@
     showChat();
     back();
     discardImages();
+    clearInterrupted();
     thread.replaceChildren();
     history = [];
     prompt.value = '';
@@ -651,6 +663,9 @@
       };
       $('ai-outgoing').textContent = messages.map(m => (m.role === 'user' ? 'You' : 'Assistant') + '\n' + m.content).join('\n\n');
       $('ai-review-title').textContent = (pending.images.length ? 'Send text and ' + imageLabel(pending.images.length) + ' to ' : 'Send to ') + label + ' at ' + (selection.native ? endpointWS : config.endpoint) + '?';
+      const notices = $('ai-preview-notices');
+      notices.textContent = (review.notices || []).join(' ');
+      notices.hidden = !notices.textContent;
       question.hidden = true;
       preview.hidden = false;
       status.textContent = reconnect ? 'Connection ended. Review the recent text above before starting a new connection.' :
@@ -692,6 +707,7 @@
     updateImages();
     preview.hidden = true;
     status.textContent = '';
+    clearInterrupted();
     current = progressView($('ai-progress'), label, 0, () => {
       if (selection.native) disconnect();
       back();
@@ -722,6 +738,12 @@
       prompt.focus();
     } catch (error) {
       if (!signal.aborted) {
+        const partial = $('ai-progress').querySelector(':scope > .ai-partial');
+        if (partial?.textContent) {
+          interrupted.replaceChildren(element('summary', 'Incomplete reply · Not saved or sent with follow-ups'), partial);
+          interrupted.hidden = false;
+          interrupted.open = true;
+        }
         if (selection.native) {
           disconnect();
           back();

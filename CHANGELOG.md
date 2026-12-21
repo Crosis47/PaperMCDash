@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Allow interactive Ask AI requests to run for 30 minutes over HTTP or WebSocket, including silent reasoning time. Show interrupted text separately and identify provider output limits.
+- Accept live Pooler replies that finish with `response.done` or contain text only in earlier events. Check advertised message limits and explain connection failures and provider rejections without exposing private error details.
+- Keep Ask AI previews available when server notes, a profile or matching investigations are missing. Show which optional data was skipped before sending.
+
 ## [0.2.0-beta.44] - 2026-12-21
 
 ### Fixed

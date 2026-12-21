@@ -113,7 +113,7 @@ func TestSavedAIChats(t *testing.T) {
 func TestAIResumeContext(t *testing.T) {
 	a := &assistant{}
 	q := aiQuestion{Messages: []aiMessage{{"user", "old"}, {"assistant", strings.Repeat("a", 60000)}, {"user", "recent"}, {"assistant", strings.Repeat("b", 60000)}, {"user", "now"}}}
-	got, err := a.prepare(q, true)
+	got, err := a.prepare(q, &aiPreview{})
 	if err != nil || len(got) != 3 || got[0].Content != "recent" {
 		t.Fatal("did not trim oldest pair", err)
 	}
