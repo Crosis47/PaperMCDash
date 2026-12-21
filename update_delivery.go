@@ -45,6 +45,8 @@ type updateAttempt struct {
 	QueuedAt           *time.Time `json:"queuedAt,omitempty"`
 	VerifiedAt         *time.Time `json:"verifiedAt,omitempty"`
 	ObservedAt         *time.Time `json:"observedAt,omitempty"`
+	DismissedAt        *time.Time `json:"dismissedAt,omitempty"`
+	DismissedFrom      string     `json:"dismissedFrom,omitempty"`
 	LogBaseline        string     `json:"logBaseline,omitempty"`
 	LogArchives        []string   `json:"logArchivesAtQueue,omitempty"`
 	Startup            string     `json:"startup,omitempty"`

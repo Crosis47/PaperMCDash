@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Admins can dismiss stale plugin installs from pending updates and review them under **Dismissed attempts** without changing JARs or backups.
+
 ## [0.2.0-beta.47] - 2026-12-21
 
 ### Added

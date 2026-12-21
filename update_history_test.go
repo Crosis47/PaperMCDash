@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -35,6 +36,28 @@ func TestInstallHistory(t *testing.T) {
 	}
 	for i := 0; i < 20; i++ {
 		save(fmt.Sprintf("Test%d", i), "verified", &old)
+	}
+	d.authenticated = true
+	mux := http.NewServeMux()
+	app := &dashboard{delivery: d}
+	app.registerDeliveryRoutes(mux)
+	dismiss := func(id string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/update-history/"+id+"/dismiss", nil))
+		if w.Code != want {
+			t.Fatalf("dismiss %s: %d %s", id, w.Code, w.Body.String())
+		}
+	}
+	dismiss("VoidGen", 409)
+	dismiss("staged", 409)
+	dismiss("queued", 409)
+	dismiss("missing", 404)
+	for _, status := range []string{"installed-unconfirmed", "startup-failed", "installed-changed"} {
+		id := "old-" + status
+		save(id, status, nil)
+		dismiss(id, 200)
+		dismiss(id, 409)
 	}
 	// Opening an existing database initializes only the missing legacy clock.
 	if err := db.Close(); err != nil {
@@ -73,6 +96,15 @@ func TestInstallHistory(t *testing.T) {
 		Items []updateAttempt
 		More  bool
 	}
+	get("view=dismissed&search=old-", &page)
+	if len(page.Items) != 3 {
+		t.Fatal("dismissed attempts missing after reopen")
+	}
+	for _, a := range page.Items {
+		if a.Status != "dismissed" || a.DismissedAt == nil || a.VerifiedAt != nil || a.ID != "old-"+a.DismissedFrom {
+			t.Fatalf("incorrect dismissed record %+v", a)
+		}
+	}
 	get("view=archive", &page)
 	if len(page.Items) != 20 || !page.More || page.Items[0].ID != "VoidGen" {
 		t.Fatal("wrong archive page")
@@ -95,7 +127,7 @@ func TestInstallHistory(t *testing.T) {
 	}
 	var all []updateAttempt
 	get("", &all)
-	if len(all) != 27 {
+	if len(all) != 30 {
 		t.Fatal("history records lost")
 	}
 }

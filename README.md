@@ -840,6 +840,8 @@ Before Paper restarts, choose **Unstage** on a release or in **Install history**
 
 Install history marks successful installs and rollbacks as archived 14 days after the dashboard confirms that Paper enabled the plugin and completed startup. This measures time since confirmation, not continuous uptime. Older records without a confirmation timestamp start their 14 days when the database is first opened after upgrading. Pending, unconfirmed and failed attempts appear above the verified installs on **Install history**.
 
+If you replaced a JAR manually, choose **Dismiss** under **Install history → Pending and unconfirmed updates** to clear an unconfirmed, failed or externally changed install. This stops startup checks for that attempt and leaves installed files, queued files and backups untouched. Select **Dismissed attempts** in the history filter to review the original outcome and evidence. Dismissal does not verify the install.
+
 Open **Install history** to search all verified installs by plugin, JAR, version or provider. Choose **Archived only** to see older entries. Archiving keeps startup evidence and backups available under the same rollback checks.
 
 Direct staging covers Modrinth, free JARs mirrored by Spiget for SpigotMC, GitHub Releases, hosted Hangar JARs, BukkitDev, CurseForge, GitLab.com, Codeberg, GeyserMC, LuckPerms, Guizhan Resources, Blob Builds, and the supported Jenkins and Maven hosts when the release supplies a usable artifact. SpigotMC's published version must match the descriptor version from the mirror. When a provider supplies only a listing or hands off to an unsupported host, open the upstream release and use **Queue selected JAR for restart** in release review or plugin details.

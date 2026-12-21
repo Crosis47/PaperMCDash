@@ -224,6 +224,14 @@ func TestManualUpdateQueueAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel(rollback, http.StatusOK)
+	// A manual correction must survive dismissal. Rollback still requires
+	// the installed JAR to match the tracked replacement byte for byte.
+	app.worker.Wait()
+	writeFile(t, plugins, filename, original)
+	call("/api/update-history/"+attempt.ID+"/dismiss", "", nil, http.StatusOK)
+	assertBytes(filepath.Join(plugins, filename), original)
+	call(rollbackPath, "", nil, http.StatusConflict)
+	writeFile(t, plugins, filename, replacement)
 	assertMissing(attempt.Destination)
 	assertBytes(filepath.Join(delivery.backupsDir, attempt.ID+".jar"), original)
 	call(rollbackPath, "", nil, http.StatusOK)

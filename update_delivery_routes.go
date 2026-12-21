@@ -33,7 +33,8 @@ func (app *dashboard) registerDeliveryRoutes(mux *http.ServeMux) {
 		"POST /api/updates/{id}/stage":           app.stageUpdate,
 		"POST /api/plugins/{key}/stage":          app.stageManualUpdate,
 		"POST /api/update-history/{id}/queue":    d.queueUpdate,
-		"POST /api/update-history/{id}/unstage":  d.unstageUpdate,
+		"POST /api/update-history/{id}/unstage":  d.finishUpdate(false),
+		"POST /api/update-history/{id}/dismiss":  d.finishUpdate(true),
 		"POST /api/update-history/{id}/rollback": d.queueRollback,
 	} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -150,18 +151,22 @@ func (d *updateDelivery) listHistory(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("view") {
 	case "": // Preserve the full history API for existing clients.
 	case "pending":
-		clause = "AND status NOT IN ('unstaged', 'verified') ORDER BY created DESC"
+		clause = "AND status NOT IN ('unstaged', 'verified', 'dismissed') ORDER BY created DESC"
 	case "recent":
-		clause = "AND status <> 'unstaged' AND (status <> 'verified' OR coalesce(" + confirmationDate + " > julianday(?), 1)) ORDER BY created DESC"
+		clause = "AND status NOT IN ('unstaged', 'dismissed') AND (status <> 'verified' OR coalesce(" + confirmationDate + " > julianday(?), 1)) ORDER BY created DESC"
 		args = append(args, cutoff)
-	case "installs", "archive":
+	case "installs", "archive", "dismissed":
 		offset, err := strconv.Atoi(q.Get("offset"))
 		if q.Has("offset") && (err != nil || offset < 0) {
 			writeError(w, http.StatusBadRequest, "Invalid history offset")
 			return
 		}
 		clause = "AND status = 'verified'"
-		if q.Get("view") == "archive" {
+		sortDate := confirmationDate
+		if q.Get("view") == "dismissed" {
+			clause = "AND status = 'dismissed'"
+			sortDate = "julianday(json_extract(CAST(record AS TEXT), '$.dismissedAt'))"
+		} else if q.Get("view") == "archive" {
 			clause += " AND " + confirmationDate + " <= julianday(?)"
 			args = append(args, cutoff)
 		}
@@ -174,7 +179,7 @@ func (d *updateDelivery) listHistory(w http.ResponseWriter, r *http.Request) {
 		if q.Get("order") == "oldest" {
 			order = " ASC"
 		}
-		clause += " ORDER BY " + confirmationDate + order + ", created" + order + ", id LIMIT 21 OFFSET ?"
+		clause += " ORDER BY " + sortDate + order + ", created" + order + ", id LIMIT 21 OFFSET ?"
 		args = append(args, offset)
 	default:
 		writeError(w, http.StatusBadRequest, "Unknown history view")
@@ -185,30 +190,47 @@ func (d *updateDelivery) listHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Could not read update history")
 		return
 	}
-	if q.Get("view") == "installs" || q.Get("view") == "archive" {
+	if slices.Contains([]string{"installs", "archive", "dismissed"}, q.Get("view")) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": attempts[:min(20, len(attempts))], "more": len(attempts) > 20})
 		return
 	}
 	writeJSON(w, http.StatusOK, attempts)
 }
 
-func (d *updateDelivery) unstageUpdate(w http.ResponseWriter, r *http.Request) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	attempt, err := d.attempt(r.Context(), r.PathValue("id"))
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "Update attempt not found")
-		return
+func (d *updateDelivery) finishUpdate(dismiss bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		attempt, err := d.attempt(r.Context(), r.PathValue("id"))
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "Update attempt not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Could not read the update attempt")
+			return
+		}
+		if dismiss {
+			switch attempt.Status {
+			case "installed-unconfirmed", "startup-failed", "installed-changed":
+				now := time.Now().UTC()
+				attempt.DismissedAt = &now
+				attempt.DismissedFrom = attempt.Status
+				attempt.Status = "dismissed"
+				if err := d.save(r.Context(), attempt); err != nil {
+					writeError(w, http.StatusInternalServerError, "Could not dismiss the update attempt")
+					return
+				}
+			default:
+				writeError(w, http.StatusConflict, "Only unconfirmed, failed or externally changed installs can be dismissed")
+				return
+			}
+		} else if err := d.unstage(r.Context(), &attempt); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, attempt)
 	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Could not read the update attempt")
-		return
-	}
-	if err := d.unstage(r.Context(), &attempt); err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, attempt)
 }
 
 func (d *updateDelivery) queueUpdate(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +265,11 @@ func (d *updateDelivery) handleQueue(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	if rollback {
-		if attempt.Status != "verified" && attempt.Status != "startup-failed" && attempt.Status != "installed-unconfirmed" {
+		status := attempt.Status
+		if status == "dismissed" {
+			status = attempt.DismissedFrom
+		}
+		if status != "verified" && status != "startup-failed" && status != "installed-unconfirmed" {
 			writeError(w, http.StatusConflict, "Rollback requires the replacement JAR to be installed")
 			return
 		}

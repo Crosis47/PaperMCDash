@@ -755,6 +755,7 @@ function setupInstallHistory() {
     const current = ++sequence;
     const query = new URLSearchParams({ view: filter.value, search: search.value.trim(), order: order.value, offset: start });
     const empty = $('history-empty');
+    $('history-heading').textContent = filter.value === 'dismissed' ? 'Dismissed attempts' : 'Verified installs';
     $('install-pages').hidden = true;
 
     empty.hidden = !!$('history-results').childElementCount;
@@ -768,6 +769,7 @@ function setupInstallHistory() {
       $('history-results').replaceChildren(...items.map(item => renderUpdateAttempt(item, expanded.has(item.id))));
       empty.hidden = Boolean(items.length);
       empty.textContent = search.value.trim() ? 'No matching installs.' :
+        filter.value === 'dismissed' ? 'No dismissed attempts.' :
         filter.value === 'archive' ? 'No archived installs yet.' : 'No verified installs yet.';
       $('install-pages').hidden = !items.length && !start;
       $('install-prev').disabled = !start;
@@ -794,22 +796,24 @@ function renderUpdateAttempt(attempt, expanded) {
   article.tabIndex = -1;
   const rollback = Boolean(attempt.rollbackOf);
   article.append(element('h3', `${attempt.plugin} ${attempt.originalVersion} → ${attempt.replacementVersion}${rollback ? ' · Rollback' : ''}`));
+  const dismissed = attempt.status === 'dismissed';
+  const outcome = dismissed ? attempt.dismissedFrom : attempt.status;
   const status = {
     staged: 'Staged', publishing: 'Publishing to Paper', queued: 'Queued · Restart Paper to apply',
     'installed-unconfirmed': 'Installed · Startup unconfirmed', verified: 'Installed and enabled',
     'startup-failed': 'Installed · Paper reported a startup failure',
     'publication-interrupted': 'Queue file missing · Original JAR still installed',
     'installed-changed': 'Installed JAR missing or changed outside this attempt',
-  }[attempt.status];
-  const when = date.format(new Date(attempt.verifiedAt || attempt.queuedAt || attempt.created));
+  }[outcome];
+  const when = date.format(new Date(attempt.dismissedAt || attempt.verifiedAt || attempt.queuedAt || attempt.created));
   const label = attempt.observedAt ? 'Queued ' : '';
-  article.append(element('p', `${status} · ${label}${when}`, 'directory'));
+  article.append(element('p', `${dismissed ? 'Dismissed · ' : ''}${status} · ${label}${when}`, 'directory'));
   const details = element('details');
   details.dataset.attempt = attempt.id;
   details.open = expanded;
   const metadata = element('dl', '', 'metadata');
   metadataField(metadata, 'Artifact', attempt.artifact, true);
-  if (attempt.verifiedAt && attempt.queuedAt) metadataField(metadata, 'Queued', date.format(new Date(attempt.queuedAt)));
+  if ((dismissed || attempt.verifiedAt) && attempt.queuedAt) metadataField(metadata, 'Queued', date.format(new Date(attempt.queuedAt)));
   if (attempt.observedAt) metadataField(metadata, 'First observed as verified', date.format(new Date(attempt.observedAt)));
   metadataField(metadata, 'Release provider', attempt.release?.provider);
   if (attempt.release?.provider === 'Jenkins') metadataField(metadata, 'Jenkins build', attempt.release.version);
@@ -836,8 +840,29 @@ function renderUpdateAttempt(attempt, expanded) {
   if (['staged', 'publication-interrupted', 'queued'].includes(attempt.status)) {
     actions.append(unstageButton(attempt));
   }
-  if (['installed-unconfirmed', 'verified', 'startup-failed'].includes(attempt.status)) {
+  if (['installed-unconfirmed', 'verified', 'startup-failed'].includes(outcome)) {
     actions.append(deliveryButton(attempt, 'Queue previous JAR', true));
+  }
+  if (['installed-unconfirmed', 'startup-failed', 'installed-changed'].includes(attempt.status)) {
+    const button = element('button', 'Dismiss');
+    button.type = 'button';
+    const target = `${attempt.plugin} ${attempt.replacementVersion}${rollback ? ' rollback' : ''}`;
+    button.setAttribute('aria-label', `Dismiss ${target}`);
+    button.addEventListener('click', async () => {
+      if (!window.confirm(`Dismiss ${target} from pending updates? This stops startup checks for this attempt and keeps all JARs and backups. You can find the record under Dismissed attempts.`)) return;
+      button.disabled = true;
+      try {
+        await request(`/api/update-history/${attempt.id}/dismiss`, { method: 'POST' });
+        showMessage('history-feedback', `${target} dismissed.`);
+        await refreshPending();
+        if ($('history-view-filter').value === 'dismissed') $('history-view-filter').dispatchEvent(new Event('change'));
+      } catch (error) {
+        showMessage('history-feedback', error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    actions.append(button);
   }
   if (actions.childElementCount) article.append(actions);
   return article;
