@@ -564,6 +564,8 @@
           <textarea id="ai-knowledge" rows="4" maxlength="4000" placeholder="Server setup, scheduled tasks, known issues and operating constraints"></textarea>
         </label>
         <p class="directory">Shared with admins and encrypted locally. Leave out credentials and personal details. Attach notes to individual questions or enable automatic sharing below. Clear the text and save to remove it. <span id="ai-knowledge-time"></span></p>
+        <label><input id="ai-suggest-knowledge" type="checkbox" aria-describedby="ai-suggest-help"> Suggest server knowledge from chats and investigations</label>
+        <p class="directory" id="ai-suggest-help">Ask the model to flag lasting facts in new replies. Review and edit suggestions before adding them to shared notes. This makes no extra AI requests and does not attach existing notes.</p>
         <strong>Automatic investigations</strong>
         <div class="ai-fields">
           <label>Investigation model<select id="ai-investigation-model"></select></label>

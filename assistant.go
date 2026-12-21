@@ -31,6 +31,7 @@ type assistant struct {
 }
 
 type aiReport struct {
+	Suggestion    string     `json:"suggestion,omitempty"`
 	NoteEdited    *time.Time `json:"noteEdited,omitempty"`
 	Resolution    string     `json:"resolution,omitempty"`
 	KnowledgeUsed *time.Time `json:"knowledgeUsed,omitempty"`
@@ -98,6 +99,10 @@ func (a *assistant) seal(key cipher.AEAD, kind string, value any) []byte {
 func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.saveLocked(ctx, c, remove)
+}
+
+func (a *assistant) saveLocked(ctx context.Context, c aiConfig, remove bool) error {
 	if c.Revision != a.cfg.Revision {
 		return errors.New("Settings changed. Reload before saving.")
 	}
@@ -393,6 +398,35 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, ids)
+	case "PUT /api/ai/knowledge":
+		var input struct{ Revision, Knowledge string }
+		if !decode(&input) {
+			return
+		}
+		if !cfg.SuggestKnowledge || cfg.Revision == "" || cfg.Revision != input.Revision {
+			writeError(w, 409, "Settings changed. Reload before reviewing this suggestion.")
+			return
+		}
+		previous := cfg.Knowledge
+		cfg.Knowledge = strings.TrimSpace(input.Knowledge)
+		if cfg.Knowledge == "" || cfg.Knowledge == previous {
+			writeError(w, 400, "Review the suggested change before saving.")
+			return
+		}
+		a.mu.Lock()
+		if a.active != nil || len(a.slots) > 0 {
+			a.mu.Unlock()
+			writeError(w, 409, "An AI request is running. Wait for it to finish before saving server knowledge.")
+			return
+		}
+		err := a.saveLocked(ctx, cfg, false)
+		saved := a.cfg
+		a.mu.Unlock()
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"revision": saved.Revision, "knowledge": saved.Knowledge, "knowledgeUpdated": saved.KnowledgeUpdated})
 	case "PUT /api/ai/settings", "DELETE /api/ai/settings":
 		var input aiConfig
 		if !decode(&input) {
@@ -506,6 +540,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			var latest aiProgress
 			notify := func(p aiProgress) {
 				latest = p
+				p.Answer = cfg.visibleAnswer(p.Answer)
 				if ctx.Err() == nil {
 					send(p)
 				}
@@ -526,11 +561,14 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 				}
 				send(map[string]string{"error": message})
 			} else {
+				answer, suggestion := cfg.splitSuggestion(latest.Answer)
+				latest.Answer = answer
 				send(struct {
 					aiProgress
-					Done    bool   `json:"done"`
-					Session string `json:"session,omitempty"`
-				}{latest, true, session})
+					Suggestion string `json:"suggestion,omitempty"`
+					Done       bool   `json:"done"`
+					Session    string `json:"session,omitempty"`
+				}{latest, suggestion, true, session})
 			}
 			return
 		}
@@ -542,7 +580,8 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 502, err.Error())
 			return
 		}
-		writeJSON(w, 200, map[string]string{"answer": answer})
+		answer, suggestion := cfg.splitSuggestion(answer)
+		writeJSON(w, 200, map[string]string{"answer": answer, "suggestion": suggestion})
 	default:
 		http.NotFound(w, r)
 	}

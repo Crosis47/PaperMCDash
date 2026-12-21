@@ -43,7 +43,7 @@ func TestSavedAIChats(t *testing.T) {
 	if call("alice", "GET", "", nil, 200) != "[]" {
 		t.Fatal("history should start empty")
 	}
-	input := map[string]any{"revision": cfg.Revision, "title": "Sensitive name", "days": 7, "turns": []chatTurn{{Question: "Why lag?\npassword: hidden", Answer: "Sensitive reply", Model: "m"}}}
+	input := map[string]any{"revision": cfg.Revision, "title": "Sensitive name", "days": 7, "turns": []chatTurn{{Question: "Why lag?\npassword: hidden", Answer: "Sensitive reply", Suggestion: "Sensitive proposed fact", Model: "m"}}}
 	input["images"] = []string{"not allowed"}
 	call("alice", "PUT", "", input, 400)
 	delete(input, "images")
@@ -59,7 +59,7 @@ func TestSavedAIChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := call("alice", "GET", info.ID, nil, 200)
-	if !strings.Contains(got, "Sensitive reply") || strings.Contains(got, "hidden") || !strings.Contains(got, "[redacted]") {
+	if !strings.Contains(got, "Sensitive proposed fact") || !strings.Contains(got, "Sensitive reply") || strings.Contains(got, "hidden") || !strings.Contains(got, "[redacted]") {
 		t.Fatal(got)
 	}
 	if call("bob", "GET", "", nil, 200) != "[]" {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -179,5 +180,93 @@ func TestAIServerMemory(t *testing.T) {
 	a.investigate(ctx, a.cfg, now.Add(3*time.Hour), performanceIncident, nil)
 	if got := <-prompts; !strings.Contains(got, "Nightly backups") {
 		t.Fatal("new notes missing after reload", got)
+	}
+}
+
+func TestKnowledgeSuggestionReview(t *testing.T) {
+	app := aiFixture(t)
+	a := app.assistant
+	ctx := t.Context()
+	const fact = "Paper starts in Docker."
+	const answer = "Check the logs."
+	const raw = answer + "\nSERVER_NOTE: " + fact
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Instructions string
+			Input        []aiMessage
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil || !strings.Contains(body.Instructions, "SERVER_NOTE:") || len(body.Input) != 1 || strings.Contains(body.Input[0].Content+body.Instructions, "Sunday") {
+			t.Error("Unexpected provider context")
+		}
+		calls.Add(1)
+		json.NewEncoder(w).Encode(map[string]any{"output": []any{map[string]any{"content": []aiBlock{{Type: "output_text", Text: raw}}}}})
+	}))
+	defer server.Close()
+	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", server.URL)
+	cfg := aiConfig{Endpoint: server.URL, Format: "responses", Model: "m", Monitor: true, Knowledge: "Sunday backups", Key: "private-key"}
+	if cfg.instructions() != aiInstructions {
+		t.Fatal("opted in by default")
+	}
+	if got, note := cfg.splitSuggestion(raw); got != raw || note != "" {
+		t.Fatal("disabled extraction")
+	}
+	if err := a.save(ctx, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	put := func(rev, text string, want int) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"revision": rev, "knowledge": text})
+		req := httptest.NewRequest("PUT", "/api/ai/knowledge", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.handle(w, req)
+		if w.Code != want || strings.Contains(w.Body.String(), cfg.Key) {
+			t.Fatalf("review result %d: %s", w.Code, w.Body.String())
+		}
+	}
+	put(a.cfg.Revision, fact, 409)
+	cfg = a.cfg
+	cfg.SuggestKnowledge = true
+	if err := a.save(ctx, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	cfg = a.cfg
+	a.investigate(ctx, cfg, time.Now(), performanceIncident, nil)
+	if a.latest.Answer != answer || a.latest.Suggestion != fact || a.cfg.Knowledge != cfg.Knowledge || a.latest.KnowledgeUsed != nil {
+		t.Fatalf("unexpected report %+v", a.latest)
+	}
+	if got := recallIncidents(a.reports, "recent", "", ""); len(got) != 1 || strings.Contains(got[0].Findings, fact) {
+		t.Fatal("leaked suggestion")
+	}
+	put(cfg.Revision, "password: hidden", 400)
+	put(cfg.Revision, strings.Repeat("x", 4001), 400)
+	updated := cfg.Knowledge + "\nPaper runs in Docker on Linux."
+	put(cfg.Revision, updated, 200)
+	put(cfg.Revision, "stale", 409)
+	if err := app.loadAssistant(); err != nil {
+		t.Fatal(err)
+	}
+	saved := app.assistant.cfg
+	if saved.Knowledge != updated || saved.Key != cfg.Key || !saved.SuggestKnowledge || saved.InvestigationKnowledge || !saved.Monitor || app.assistant.latest.Suggestion != fact || calls.Load() != 1 {
+		t.Fatal("review changed unrelated settings or made another request")
+	}
+}
+
+func TestKnowledgeSuggestionParsing(t *testing.T) {
+	cfg := aiConfig{SuggestKnowledge: true}
+	for _, invalid := range []string{"password: hidden", "[redacted]", "none", strings.Repeat("a", 301)} {
+		if answer, note := cfg.splitSuggestion("Answer\nSERVER_NOTE: " + invalid); answer != "Answer" || note != "" {
+			t.Fatal("accepted unsafe suggestion")
+		}
+	}
+	for _, suffix := range []string{"\nSER", "\nSERVER_NOTE:", "\nSERVER_NOTE: Paper"} {
+		if cfg.visibleAnswer("Answer"+suffix) != "Answer" {
+			t.Fatal("exposed streaming marker")
+		}
+	}
+	normal := "Example\nSERVER_NOTE: text\nmore text"
+	if answer, note := cfg.splitSuggestion(normal); answer != normal || note != "" {
+		t.Fatal("mistook body text for a suggestion")
 	}
 }

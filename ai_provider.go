@@ -17,6 +17,7 @@ import (
 )
 
 type aiConfig struct {
+	SuggestKnowledge       bool       `json:"suggestKnowledge,omitempty"`
 	Knowledge              string     `json:"knowledge,omitempty"`
 	KnowledgeUpdated       *time.Time `json:"knowledgeUpdated,omitempty"`
 	InvestigationKnowledge bool       `json:"investigationKnowledge,omitempty"`
@@ -239,17 +240,17 @@ func (c aiConfig) askHTTP(ctx context.Context, messages []aiMessage, effort stri
 		if effort != "" {
 			payload["reasoning"] = map[string]string{"effort": effort}
 		}
-		payload["instructions"], payload["input"], payload["store"], payload["max_output_tokens"] = aiInstructions, providerMessages(c.Format, messages, images), false, 4096
+		payload["instructions"], payload["input"], payload["store"], payload["max_output_tokens"] = c.instructions(), providerMessages(c.Format, messages, images), false, 4096
 	case "messages":
 		if effort != "" {
 			payload["output_config"] = map[string]string{"effort": effort}
 		}
-		payload["system"], payload["messages"], payload["max_tokens"] = aiInstructions, providerMessages(c.Format, messages, images), 4096
+		payload["system"], payload["messages"], payload["max_tokens"] = c.instructions(), providerMessages(c.Format, messages, images), 4096
 	default:
 		if effort != "" {
 			payload["reasoning_effort"] = effort
 		}
-		payload["messages"] = providerMessages(c.Format, append([]aiMessage{{"system", aiInstructions}}, messages...), images)
+		payload["messages"] = providerMessages(c.Format, append([]aiMessage{{"system", c.instructions()}}, messages...), images)
 		if effort != "" {
 			payload["max_completion_tokens"] = 4096
 		} else {

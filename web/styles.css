@@ -844,6 +844,8 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-thumbnail .ai-remove { position: absolute; right: -4px; top: -4px; width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; background: var(--panel); color: inherit; font-size: 18px; line-height: 1; }
 #ai-image .directory { margin: 8px 0 0; }
 #ai-investigating { margin-bottom: 16px; }
+.ai-suggestion { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; overflow-wrap: anywhere; }
+.ai-suggestion > strong { display: block; margin-bottom: 6px; font-size: 14px; }
 #ai-progress { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .ai-activity { color: var(--muted); margin: 6px 0; font-size: 13px; }
 .ai-partial { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 28dvh; line-height: 1.55; font-size: 14px; }

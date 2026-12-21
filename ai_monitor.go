@@ -243,9 +243,13 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 			return
 		}
 		last = time.Now()
+		p.Answer = cfg.visibleAnswer(p.Answer)
 		a.active = &aiInvestigation{aiProgress: p, Incident: reason, Start: started}
 		a.app.live.publish("ai-progress")
 	})
+	if err == nil {
+		report.Answer, report.Suggestion = cfg.splitSuggestion(report.Answer)
+	}
 	notice := "An automatic investigation is ready in Investigations."
 	if err != nil {
 		report.Failed = true

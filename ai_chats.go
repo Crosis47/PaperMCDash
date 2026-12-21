@@ -22,10 +22,11 @@ const chatSize = 1 << 20
 
 // Keep this projection separate from provider requests, attachments and activity.
 type chatTurn struct {
-	Question string `json:"question"`
-	Answer   string `json:"answer"`
-	Model    string `json:"model"`
-	Effort   string `json:"effort,omitempty"`
+	Suggestion string `json:"suggestion,omitempty"`
+	Question   string `json:"question"`
+	Answer     string `json:"answer"`
+	Model      string `json:"model"`
+	Effort     string `json:"effort,omitempty"`
 }
 
 type chatInfo struct {
@@ -132,7 +133,7 @@ func (a *assistant) chats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for i, t := range input.Turns {
-			if strings.TrimSpace(t.Question) == "" || strings.TrimSpace(t.Answer) == "" || len(t.Question) > 48000 || len(t.Answer) > 64<<10 || len(t.Model) > 200 || !validEffort("chat", t.Effort) {
+			if validateNote(t.Suggestion, 300) != nil || strings.TrimSpace(t.Question) == "" || strings.TrimSpace(t.Answer) == "" || len(t.Question) > 48000 || len(t.Answer) > 64<<10 || len(t.Model) > 200 || !validEffort("chat", t.Effort) {
 				writeError(w, 400, "Invalid chat text or model.")
 				return
 			}

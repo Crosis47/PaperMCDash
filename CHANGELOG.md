@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Opt in to server knowledge suggestions from Ask AI replies and investigations. Review and edit proposed facts before saving shared notes.
+
 ## [0.2.0-beta.45] - 2026-12-21
 
 ### Fixed

@@ -172,7 +172,7 @@ func (a *assistant) dialPool(ctx, generation context.Context, cfg aiConfig, owne
 	return s, nil
 }
 
-func (s *poolSession) frame(q aiQuestion, messages []aiMessage, images []string) ([]byte, error) {
+func (s *poolSession) frame(cfg aiConfig, q aiQuestion, messages []aiMessage, images []string) ([]byte, error) {
 	var input []any
 	// Pre-turn compaction and its continuation share a turn identity,
 	// but the continuation enters a new context window without an anchor.
@@ -182,7 +182,7 @@ func (s *poolSession) frame(q aiQuestion, messages []aiMessage, images []string)
 	}
 	windowID := s.thread + ":" + strconv.Itoa(s.windowNumber)
 	meta := map[string]any{"session_id": s.thread, "thread_id": s.thread, "turn_id": turn, "root_turn_id": turn, "window_id": windowID, "context_window_id": s.window, "window_number": s.windowNumber, "request_kind": "turn"}
-	frame := map[string]any{"type": "response.create", "model": s.model, "store": false, "stream": true, "instructions": aiInstructions, "prompt_cache_key": s.thread}
+	frame := map[string]any{"type": "response.create", "model": s.model, "store": false, "stream": true, "instructions": cfg.instructions(), "prompt_cache_key": s.thread}
 	if s.previous != "" {
 		frame["previous_response_id"] = s.previous
 	}
@@ -241,7 +241,7 @@ func (a *assistant) poolTurn(ctx, generation context.Context, cfg aiConfig, owne
 			return "", err
 		}
 	}
-	frame, err := s.frame(q, messages, images)
+	frame, err := s.frame(cfg, q, messages, images)
 	if err != nil {
 		s.cancel()
 		return "", err

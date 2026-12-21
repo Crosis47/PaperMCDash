@@ -185,15 +185,18 @@
     native.checked = false;
     disconnect();
     config = settings;
-    const notes = $('ai-attach-knowledge');
-    notes.disabled = !settings.knowledge?.trim();
-    if (notes.disabled) notes.checked = false;
-    $('ai-knowledge-label').textContent = notes.disabled ? 'Server knowledge (no saved notes)' : 'Server knowledge';
+    updateKnowledgeControl(settings);
     catalog?.abort();
     catalog = null;
     listStatus.hidden = true;
     chatModel.replaceChildren(new Option(config.model, config.model));
     configureEffort(effort, config.format);
+  }
+  function updateKnowledgeControl(settings) {
+    const notes = $('ai-attach-knowledge');
+    notes.disabled = !settings.knowledge?.trim();
+    if (notes.disabled) notes.checked = false;
+    $('ai-knowledge-label').textContent = notes.disabled ? 'Server knowledge (no saved notes)' : 'Server knowledge';
   }
   async function loadChatModels(onCatalog) {
     if (catalog || !config?.revision) return;
@@ -448,6 +451,7 @@
       for (const t of turns) {
         const label = t.model + (t.effort ? ' · ' + t.effort + ' reasoning' : '');
         thread.append(element('strong','You'), dashboardMarkdown.render(t.question), element('strong',label), dashboardMarkdown.render(t.answer));
+        offerKnowledge(thread, t.suggestion);
       }
       history = recentText();
       showChat(info);
@@ -677,6 +681,95 @@
     }
   };
 
+  function offerKnowledge(root, suggestion) {
+    if (!suggestion || (config && !config.suggestKnowledge)) return;
+    const card = element('aside', '', 'ai-suggestion');
+    const review = element('button', 'Review suggestion'), dismiss = element('button', 'Dismiss');
+    const actions = element('div', '', 'files-actions'), message = element('div', '', 'directory');
+    review.type = dismiss.type = 'button';
+    message.setAttribute('role', 'status');
+    actions.append(review, dismiss);
+    card.append(element('strong', 'Suggested server knowledge'), element('div', suggestion), actions, message);
+    root.append(card);
+    dismiss.onclick = () => card.remove();
+    review.onclick = async () => {
+      if (controller || operation) {
+        message.textContent = 'Finish the current chat operation before reviewing notes.';
+        return;
+      }
+      const field = $('ai-knowledge');
+      if (field && field.value.trim() !== (config?.knowledge || '')) {
+        message.textContent = 'Save your edits to Server knowledge first or copy this suggestion into your draft.';
+        return;
+      }
+      review.disabled = true;
+      try {
+        const settings = config || (await request('/api/ai/settings')).settings;
+        if (!card.isConnected) return;
+        if (!settings.suggestKnowledge) throw new Error('Enable knowledge suggestions in Provider settings first.');
+        const existing = settings.knowledge || '';
+        const duplicate = existing.split('\n').some(line => line.trim().toLowerCase() === suggestion.toLowerCase());
+        const panel = element('dialog', '', 'ai-card');
+        panel.setAttribute('aria-label', 'Review server knowledge');
+        const label = element('label', 'Server knowledge after saving', 'ai-note');
+        const draft = element('textarea');
+        draft.rows = 9;
+        draft.value = duplicate ? existing : [existing, suggestion].filter(Boolean).join('\n');
+        label.append(draft);
+        const save = element('button', 'Save server knowledge', 'primary'), cancel = element('button', 'Cancel');
+        save.type = cancel.type = 'button';
+        const buttons = element('div', '', 'files-actions'), count = element('span', '', 'directory');
+        const error = element('p', '', 'directory');
+        error.setAttribute('role', 'alert');
+        buttons.append(save, cancel, count);
+        panel.append(element('strong', 'Review server knowledge'), element('p', suggestion, 'ai-suggestion'),
+          element('p', 'Verify this AI suggestion and remove private details. Saving updates shared admin notes and ends live AI sessions.' +
+            (settings.investigationKnowledge ? ' Automatic investigations will include the saved notes.' : ''), 'directory'),
+          label, buttons, error);
+        document.body.append(panel);
+        panel.onclose = () => panel.remove();
+        cancel.onclick = () => panel.close();
+        panel.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
+        draft.oninput = () => {
+          const value = draft.value.trim(), length = Array.from(value).length;
+          count.textContent = length + ' / 4,000';
+          save.disabled = !length || length > 4000 || value === existing;
+          error.textContent = length > 4000 ? 'Shorten the notes before saving.' :
+            duplicate && value === existing ? 'This fact is already in your notes.' : '';
+        };
+        draft.oninput();
+        save.onclick = async () => {
+          save.disabled = cancel.disabled = draft.readOnly = true;
+          try {
+            const saved = await api('knowledge', {revision:settings.revision, knowledge:draft.value.trim()}, 'PUT');
+            if (config) {
+              Object.assign(config, saved);
+              disconnect();
+              updateKnowledgeControl(config);
+            }
+            if (field) {
+              field.value = saved.knowledge;
+              $('ai-knowledge-time').textContent = 'Last edited ' + date.format(new Date(saved.knowledgeUpdated));
+            }
+            panel.close();
+            card.replaceChildren(element('strong', 'Server knowledge saved'));
+          } catch (failure) {
+            error.textContent = failure.message;
+            save.disabled = cancel.disabled = draft.readOnly = false;
+          }
+        };
+        panel.showModal();
+        draft.focus();
+        draft.setSelectionRange(duplicate ? 0 : draft.value.length - suggestion.length, draft.value.length);
+        draft.scrollTop = draft.scrollHeight;
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        review.disabled = false;
+      }
+    };
+  }
+
   function offerDraft(file, answer, redacted) {
     const blocks = [...answer.matchAll(/^\x60{3}[^\n\x60]*\r?\n([\s\S]*?)\r?\n\x60{3}[ \t]*\r?$/gm)];
     if (blocks.length !== 1 || !blocks[0][1].trim()) return;
@@ -684,7 +777,7 @@
       status.textContent = 'Redacted content detected. Review suggestions manually to preserve private values.';
       return;
     }
-    const button = element('button', 'Apply to draft and review');
+    const button = element('button', 'Apply to draft and review', 'ai-apply-draft');
     button.type = 'button';
     button.onclick = () => {
       let replacement = blocks[0][1].replace(/\r\n/g, '\n');
@@ -721,9 +814,9 @@
       const {answer, session} = result;
       liveSession = session || '';
       compacted = false;
-      turns.push({question:questionText, answer, model:selection.model, effort:selection.effort});
+      turns.push({question:questionText, answer, suggestion:result.suggestion, model:selection.model, effort:selection.effort});
       history = selection.native ? recentText() : [...messages, {role:'assistant', content:answer}].slice(-12);
-      thread.querySelector('button')?.remove();
+      thread.querySelector('.ai-apply-draft')?.remove();
       const reply = element('strong', label);
       thread.append(element('strong', images.length ? 'You · ' + imageLabel(images.length) + ' sent' : 'You'), dashboardMarkdown.render(questionText), reply, current.finish(), dashboardMarkdown.render(answer));
       current = undefined;
@@ -731,6 +824,7 @@
       prompt.value = '';
       back();
       if (selection.native && !liveSession) status.textContent = 'Answer received without a live session. Review recent text before your next question.';
+      offerKnowledge(thread, result.suggestion);
       if (file) offerDraft(file, answer, redacted);
       resetAttachments();
       if (activeChat) saveConversation(true);
@@ -877,6 +971,7 @@
         (item.resolved ? ' ' + stamp(item.resolved) : '') +
         (item.noteEdited ? ' · Note edited ' + stamp(item.noteEdited) : '') + reportSettings(item);
       $('incident-findings').replaceChildren(dashboardMarkdown.render(item.answer));
+      offerKnowledge($('incident-findings'), item.suggestion);
       const evidence = JSON.parse(item.evidence), followup = item.followup && JSON.parse(item.followup);
       compare(evidence, followup || {});
       $('incident-metrics').classList.toggle('unresolved', !followup);
@@ -1054,7 +1149,7 @@
   key.oninput = () => resetModels(model.required ? model.value.trim() : picker.value, investigationModel(), autoEffort.value);
   for (const name of templates.keys()) template.add(new Option(name, name));
   function resetSharing() {
-    $('ai-investigation-profile').checked = $('ai-auto-knowledge').checked = $('ai-auto-recall').checked = false;
+    $('ai-suggest-knowledge').checked = $('ai-investigation-profile').checked = $('ai-auto-knowledge').checked = $('ai-auto-recall').checked = false;
   }
   template.onchange = () => {
     resetSharing();
@@ -1089,6 +1184,7 @@
     }
     $('ai-knowledge').value = config.knowledge || '';
     $('ai-knowledge-time').textContent = config.knowledgeUpdated ? 'Last edited ' + date.format(new Date(config.knowledgeUpdated)) : '';
+    $('ai-suggest-knowledge').checked = !!config.suggestKnowledge;
     $('ai-auto-knowledge').checked = !!config.investigationKnowledge;
     $('ai-auto-recall').checked = !!config.investigationRecall;
     $('ai-no-stream').checked = !!config.noStream;
@@ -1126,6 +1222,7 @@
         ...providerFields(), model:model.required ? model.value.trim() : picker.value,
         investigationModel:investigationModel(), investigationEffort:autoEffort.value,
         knowledge:$('ai-knowledge').value.trim(),
+        suggestKnowledge:$('ai-suggest-knowledge').checked,
         investigationKnowledge:$('ai-auto-knowledge').checked,
         investigationRecall:$('ai-auto-recall').checked,
         investigationProfile:$('ai-investigation-profile').checked,
@@ -1150,6 +1247,7 @@
     $('ai-report').hidden = !report.answer;
     $('ai-report-title').textContent = 'Latest investigation · ' + date.format(new Date(report.time)) + reportSettings(report);
     $('ai-findings').replaceChildren(dashboardMarkdown.render(report.answer));
+    offerKnowledge($('ai-findings'), report.suggestion);
     $('ai-evidence').textContent = report.evidence;
   });
 })();
