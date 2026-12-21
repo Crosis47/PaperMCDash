@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Save the automatic investigation preference for server knowledge even when the notes are empty.
+
 ## [0.2.0-beta.43] - 2026-12-21
 
 ### Added

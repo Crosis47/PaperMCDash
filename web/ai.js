@@ -1104,7 +1104,7 @@
         ...providerFields(), model:model.required ? model.value.trim() : picker.value,
         investigationModel:investigationModel(), investigationEffort:autoEffort.value,
         knowledge:$('ai-knowledge').value.trim(),
-        investigationKnowledge:$('ai-auto-knowledge').checked && !!$('ai-knowledge').value.trim(),
+        investigationKnowledge:$('ai-auto-knowledge').checked,
         investigationRecall:$('ai-auto-recall').checked,
         investigationProfile:$('ai-investigation-profile').checked,
         noStream:$('ai-no-stream').checked, editor:$('ai-editor').checked, monitor:monitor.checked,
@@ -1113,6 +1113,9 @@
       await load();
       if (remove) $('ai-report').hidden = true;
       feedback.textContent = remove ? 'Provider, saved chats and investigation history removed.' : 'Settings saved.';
+      if (config.investigationKnowledge && !config.knowledge) {
+        feedback.textContent += ' Automatic sharing is on. Add server knowledge to include it in future investigations.';
+      }
     } catch (error) { feedback.textContent = error.message; }
   }
   form.onsubmit = event => { event.preventDefault(); save(false); };

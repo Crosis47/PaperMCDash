@@ -125,13 +125,28 @@ func TestAIServerMemory(t *testing.T) {
 		t.Fatal("reopen", err)
 	}
 	cfg = a.cfg
-	cfg.Knowledge = ""
-	cfg.InvestigationKnowledge = false
-	if err := a.save(ctx, cfg, false); err != nil || a.cfg.KnowledgeUpdated != nil {
-		t.Fatal("clear", err)
+	cfg.Knowledge = "   "
+	if err := a.save(ctx, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.loadAssistant(); err != nil {
+		t.Fatal(err)
+	}
+	a = app.assistant
+	if !a.cfg.InvestigationKnowledge || a.cfg.Knowledge != "" || a.cfg.KnowledgeUpdated != nil {
+		t.Fatal("clearing notes should preserve only the sharing preference")
 	}
 	a.investigate(ctx, a.cfg, now.Add(2*time.Hour), memoryIncident, nil)
-	if got := <-prompts; strings.Contains(got, "historicalInvestigations") || strings.Contains(got, "Sundays") {
+	if got := <-prompts; strings.Contains(got, "historicalInvestigations") || strings.Contains(got, "serverKnowledge") || strings.Contains(got, "Sundays") {
 		t.Fatal(got)
+	}
+	cfg = a.cfg
+	cfg.Knowledge = "Nightly backups"
+	if err := a.save(ctx, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	a.investigate(ctx, a.cfg, now.Add(3*time.Hour), performanceIncident, nil)
+	if got := <-prompts; !strings.Contains(got, "Nightly backups") {
+		t.Fatal("new notes missing after reload", got)
 	}
 }

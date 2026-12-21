@@ -115,9 +115,6 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 		if err := validateNote(c.Knowledge, 4000); err != nil {
 			return err
 		}
-		if c.InvestigationKnowledge && c.Knowledge == "" {
-			return errors.New("Add server knowledge before including it in automatic investigations.")
-		}
 		c.KnowledgeUpdated = a.cfg.KnowledgeUpdated
 		if c.Knowledge == "" {
 			c.KnowledgeUpdated = nil

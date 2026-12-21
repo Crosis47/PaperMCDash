@@ -577,7 +577,8 @@
         <label><input id="ai-database" type="checkbox"> MariaDB · three checks unavailable or at least 90% of connections in use</label>
         <p class="directory" id="ai-availability"></p>
         <p class="directory">Selected triggers send the incident type, aggregate health, tick timings, JVM, CPU and GC metrics, Plan counts and scan counts. Database incidents add numeric database metrics. Raw logs and player names are excluded. All triggers share one request per hour, including failures. Provider fees may apply. <a href="/investigations">View the last 25 investigations</a>.</p>
-        <label><input id="ai-auto-knowledge" type="checkbox"> Include server knowledge in automatic investigations</label>
+        <label><input id="ai-auto-knowledge" type="checkbox" aria-describedby="ai-auto-knowledge-help"> Include server knowledge in automatic investigations</label>
+        <p class="directory" id="ai-auto-knowledge-help">This stays enabled when notes are empty. Future investigations will include any notes you save while it’s checked.</p>
         <label><input id="ai-auto-recall" type="checkbox"> Include previous investigations of the same incident type</label>
         <p class="directory">Recall shares dated metrics and admin resolution notes from up to three previous incidents. It excludes previous AI replies, raw evidence and sampled names from earlier profiles.</p>
         <label><input id="ai-investigation-profile" type="checkbox" aria-describedby="ai-profile-help"> Include sampled plugin and method names in automatic investigations</label>
