@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.45] - 2026-12-21
+
 ### Fixed
 
 - Allow interactive Ask AI requests to run for 30 minutes over HTTP or WebSocket, including silent reasoning time. Show interrupted text separately and identify provider output limits.
@@ -460,7 +462,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.44...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.45...HEAD
+[0.2.0-beta.45]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.44...v0.2.0-beta.45
 [0.2.0-beta.44]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.43...v0.2.0-beta.44
 [0.2.0-beta.43]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.42...v0.2.0-beta.43
 [0.2.0-beta.42]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.41...v0.2.0-beta.42
