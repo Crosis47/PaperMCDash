@@ -1430,6 +1430,7 @@ function summarizeTickGraph(series, {start, end}) {
 }
 
 function setupHealth() {
+  if ($('spike-panel')) setupSpikeProfiler();
   setupHealthRange();
   const panel = $('server-health');
   const button = $('empty-restart');
@@ -3906,7 +3907,7 @@ function setupDashboardPanels() {
     showHealth(manual.get(health) ?? true);
     const overviewFits = health.hidden || $('health-metrics').hidden || bottom($('health-metrics')) <= height;
     if (!overviewFits && automatic(health) && !sections.some(panel => manual.get(panel)) &&
-        !$('tick-profile').open) showHealth(false);
+        !$('tick-profile').open && !$('spike-panel')?.open) showHealth(false);
     const flexible = health.hidden ? [] : sections.filter(panel => !panel.hidden && automatic(panel));
     for (const panel of flexible) expand(panel, true);
     const fitUpdates = automatic(updates);
@@ -3977,4 +3978,159 @@ if (['dashboard','plugins','sources'].includes(page)) {
     renderSidebar(await request('/api/inventory?view=sidebar'));
   });
   if (page === 'files') setupFileManager(refreshSidebar);
+}
+
+function setupSpikeProfiler() {
+  const panel = $('spike-panel'), range = $('spike-range'), plugin = $('spike-filter'), select = $('spike-tick');
+  const status = $('spike-status'), metrics = $('spike-metrics'), paths = $('spike-paths');
+  const graph = $('spike-flame'), hint = $('spike-hover');
+  let data, loading = false, shown;
+  const millis = n => n == null ? 'unavailable' : n.toFixed(1) + ' ms';
+  function flame(traces) {
+    const tree = {children:new Map(), hits:0};
+    for (const trace of traces) {
+      let node = tree;
+      node.hits += trace.hits;
+      for (const name of trace.path.frames) {
+        if (!node.children.has(name)) node.children.set(name, {name, children:new Map(), hits:0});
+        node = node.children.get(name);
+        node.hits += trace.hits;
+      }
+    }
+    graph.replaceChildren();
+    hint.textContent = tree.hits ? 'Main thread · Width shows sample count. Select a frame to zoom.' : 'No main-thread stack samples for this tick.';
+    if (!tree.hits) return;
+    const svg = (tag, attributes) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [key,value] of Object.entries(attributes)) el.setAttribute(key, value);
+      return el;
+    };
+    function draw(root) {
+      const chart = svg('svg',{width:'100%',role:'group','aria-label':'Main thread flame graph'});
+      let levels = 0;
+      function row(node, x, width, depth) {
+        levels = Math.max(levels, depth + 1);
+        const y = depth * 22;
+        const label = node.name + ' · ' + node.hits + '/' + tree.hits + ' samples';
+        const group = svg('g',{tabindex:0,role:'button','aria-label':label});
+        const rect = svg('rect',{x,y,width:Math.max(0.2,width-1),height:21,rx:3,fill:['#9bd8b4','#81c9dc','#ebc083','#e9987f'][depth%4]});
+        const text = svg('text',{x:x+4,y:y+15,fill:'#10232a','font-size':13});
+        const short = node.name.split('.').slice(-2).join('.'), max = Math.floor((width-8)/8);
+        text.textContent = max < 3 ? '' : short.length > max ? short.slice(0,max-1)+'…' : short;
+        group.append(rect,text);
+        group.onfocus = group.onpointerenter = () => { hint.textContent = label; };
+        group.onclick = () => draw(root === node ? tree : node);
+        group.onkeydown = event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); group.onclick(); }
+        };
+        chart.append(group);
+        children(node,x,width,depth+1);
+      }
+      function children(node,x,width,depth) {
+        for (const child of node.children.values()) {
+          const w = width * child.hits / node.hits;
+          row(child,x,w,depth);
+          x += w;
+        }
+      }
+      if (root === tree) children(tree,0,960,0);
+      else row(root,0,960,0);
+      chart.setAttribute('viewBox','0 0 960 '+levels*22);
+      graph.replaceChildren(chart);
+      if (root !== tree) {
+        const reset = element('button','Reset flame graph');
+        reset.type = 'button';
+        reset.onclick = () => draw(tree);
+        graph.prepend(reset);
+        hint.textContent = root.name + ' · '+root.hits+' samples';
+      }
+    }
+    draw(tree);
+  }
+  function render() {
+    const tick = data?.spikes.find(t => t.time === Number(select.value));
+    if ($('spike-ask')) $('spike-ask').disabled = !tick;
+    const key = select.value + '/' + (tick?.spark?.background?.end || 0);
+    if (shown === key) return;
+    shown = key;
+    paths.replaceChildren();
+    graph.replaceChildren();
+    hint.textContent = '';
+    metrics.textContent = '';
+    if (!tick) return;
+    metrics.textContent = 'Tick '+tick.number+' · '+millis(tick.ms)+' elapsed · '+millis(tick.cpuMs)+' main CPU · '+
+      (tick.jfr ? millis(tick.gcMs)+' recorded GC pause overlap' : 'JFR unavailable');
+    for (const key of ['before','after']) {
+      const n = tick[key];
+      if (n) metrics.append(element('div', n.count+' ticks '+key+' · '+millis(n.avgMs)+' average · '+millis(n.maxMs)+' peak · '+n.overBudget+' over budget','directory'));
+    }
+    if (tick.spark) {
+      const sp = tick.spark, window = sp.background;
+      const row = element('div', 'Spark · 10s at '+new Date(sp.observed).toLocaleTimeString()+
+        ' · '+(sp.tps10s?.toFixed(2) ?? '—')+' TPS · '+millis(sp.meanMs10s)+' average · '+millis(sp.maxMs10s)+' peak','directory');
+      metrics.append(row);
+      if (window?.methods?.length) {
+        const box = element('details');
+        box.append(element('summary', 'Spark background profile · '+window.engine+' · '+
+          new Date(window.start).toLocaleTimeString()+' – '+new Date(window.end).toLocaleTimeString()),
+          element('p', 'Estimated server-thread self sample share across the whole window. These percentages cannot identify the cause of an individual tick.'+
+            (window.partial ? ' Only part of the call tree was read.' : ''), 'directory'));
+        for (const item of window.methods) box.append(element('div',item.percent.toFixed(2)+'% · '+item.method));
+        paths.append(box);
+      }
+    }
+    const traces = tick.traces || [];
+    flame(traces.filter(t => t.path.event === 'wall'));
+    for (const t of traces) {
+      const p = t.path, box = element('details');
+      const title = [p.thread,p.plugin,p.event === 'wall' ? p.state : p.event === 'LockOwnerSample' ? 'Lock owner · '+p.state : p.event,p.frames.at(-1),
+        t.overlapMs ? millis(t.overlapMs)+' overlap' : t.hits+' samples'].filter(Boolean).join(' · ');
+      box.append(element('summary', title), element('p', millis(t.offsetMs)+' to '+millis(t.lastMs)+' from tick start'+
+        (p.owner ? ' · lock owner thread '+p.owner : '')+(t.sampledCpuMs ? ' · estimated CPU '+millis(t.sampledCpuMs) : ''),'directory'),
+        element('pre',p.frames.join('\n  → ')));
+      paths.append(box);
+    }
+    paths.append(element('p','Paths are sampled and capped. Worker activity can coincide with a slow tick without causing it. Waits and pauses may overlap.','directory'));
+  }
+  function filter() {
+    const old = select.value;
+    const ticks = data.spikes.filter(t => data.updated-t.time <= +range.value*1000 &&
+      (!plugin.value || t.traces?.some(v => v.path.plugin === plugin.value))).sort((a,b) => b.ms-a.ms);
+    select.replaceChildren(...ticks.map(t => new Option('#'+t.number+' · '+millis(t.ms)+' · '+new Date(t.time).toLocaleTimeString(),t.time)));
+    if (ticks.some(t => String(t.time) === old)) select.value = old;
+    status.textContent = ticks.length ? ticks.length+' retained ticks · longest first · '+(data.jfr ? 'JFR active' : 'Wall samples only') : 'No matching slow ticks in this range.';
+    render();
+  }
+  async function refresh() {
+    if (loading || !panel.open || document.hidden) return;
+    loading = true;
+    try {
+      const next = await request('/api/health/spikes');
+      if (next && next.updated === data?.updated) return;
+      data = next;
+      $('spike-controls').hidden = !data?.spikes?.length;
+      $('spike-count').textContent = data ? ' · '+data.spikes.length+' retained' : '';
+      if (!data) {
+        status.textContent = 'Enable spike-profiler in plugins/PaperMCDash/config.yml and run dashreload with an updated companion.';
+        return;
+      }
+      if (!data.spikes.length) {
+        status.textContent = 'Recording · Waiting for a tick over 50 ms.';
+        return;
+      }
+      const old = plugin.value, names = new Set();
+      for (const t of data.spikes) for (const trace of t.traces || []) if (trace.path.plugin) names.add(trace.path.plugin);
+      plugin.replaceChildren(new Option('All plugins',''), ...[...names].sort().map(name => new Option(name,name)));
+      if (names.has(old)) plugin.value = old;
+      filter();
+    } catch (error) {
+      status.textContent = error.message;
+      $('spike-controls').hidden = true;
+      data = undefined;
+    } finally { loading = false; }
+  }
+  panel.ontoggle = refresh;
+  select.onchange = render;
+  plugin.onchange = range.onchange = filter;
+  setInterval(refresh,5000);
 }

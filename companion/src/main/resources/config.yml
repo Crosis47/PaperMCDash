@@ -12,6 +12,10 @@ plugin-sockets: false
 # Set false for console-only profiling with dashprofile.
 auto-profile: true
 
+# Continuously sample individual ticks and JVM events. Adds overhead.
+# Stores recent slow-tick stacks and plugin/method labels locally in spikes.json.
+spike-profiler: false
+
 # Read aggregate server performance history via Plan when available.
 plan-history: true
 

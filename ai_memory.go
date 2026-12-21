@@ -79,7 +79,7 @@ func memoryTerms(text string) map[string]bool {
 
 func incidentKeywords(incident string) string {
 	switch incident {
-	case performanceIncident:
+	case performanceIncident, spikeIncident:
 		return "lag lagging performance ticks tick spikes spike latency tps mspt stutter"
 	case memoryIncident:
 		return "heap memory ram gc garbage collection allocation"

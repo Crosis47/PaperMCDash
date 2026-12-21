@@ -24,13 +24,16 @@ class CompanionConfigTest {
         assertEquals(defaults(), Files.readString(file));
         assertEquals(1, first.settings().version());
         assertFalse(first.settings().pluginSockets());
+        assertFalse(first.settings().spikeProfiler());
         assertTrue(first.settings().playerTraffic());
         assertEquals("127.0.0.1",first.settings().endpoint().getHost());
-        var edited = defaults().replace("plugin-sockets: false","plugin-sockets: true # custom");
+        var edited = defaults().replace("plugin-sockets: false","plugin-sockets: true # custom")
+                .replace("spike-profiler: false","spike-profiler: true");
         Files.writeString(file,edited);
         var again = CompanionConfig.load(file,defaults());
         assertNull(again.backup());
         assertTrue(again.settings().pluginSockets());
+        assertTrue(again.settings().spikeProfiler());
         assertEquals(edited, Files.readString(file));
     }
 

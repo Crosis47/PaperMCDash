@@ -154,6 +154,8 @@ func (a *assistant) saveLocked(ctx context.Context, c aiConfig, remove bool) err
 }
 
 type aiQuestion struct {
+	Spikes    bool        `json:"spikes,omitempty"`
+	SpikeTime int64       `json:"spikeTime,omitempty"`
 	Knowledge bool        `json:"knowledge,omitempty"`
 	Recall    string      `json:"recall,omitempty"`
 	Native    bool        `json:"native,omitempty"`
@@ -202,6 +204,20 @@ func (a *assistant) prepare(q aiQuestion, preview *aiPreview) ([]aiMessage, erro
 		context := map[string]any{}
 		if err := a.previewMemory(q, context, preview); err != nil {
 			return nil, err
+		}
+		if q.Spikes {
+			archive, _ := a.app.console.spikeArchive(time.Now())
+			var selected []spikeTick
+			for _, s := range archive.Spikes {
+				if q.SpikeTime == 0 || q.SpikeTime == s.Time {
+					selected = append(selected, s)
+				}
+			}
+			if len(selected) > 0 {
+				context["slowTickProfiles"] = spikeEvidence(selected, true)
+			} else {
+				preview.Notices = append(preview.Notices, "No matching slow tick profiles. Enable spike-profiler in the companion and wait for a tick over 50 ms.")
+			}
 		}
 		if q.Health || q.Trend || q.Profile {
 			h := a.app.aiReadings()
@@ -351,6 +367,14 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	switch route {
+	case "GET /api/ai/simulation", "POST /api/ai/simulation":
+		var input struct {
+			Revision string `json:"revision"`
+		}
+		if r.Method == "POST" && !decode(&input) {
+			return
+		}
+		a.simulateIncident(w, r, cfg, generation, input.Revision)
 	case "POST /api/ai/disconnect":
 		var input struct{ Session string }
 		if !decode(&input) {

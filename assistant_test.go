@@ -45,7 +45,7 @@ func TestAIOptIn(t *testing.T) {
 		t.Fatal("Features must start disabled")
 	}
 	routes := app.routes("")
-	for _, path := range []string{"/", "/logs", "/errors", "/files", "/assistant", "/investigations", "/api/ai/settings", "/api/ai/investigations", "/api/ai/progress", "/ai.js", "/mcp"} {
+	for _, path := range []string{"/", "/logs", "/errors", "/files", "/assistant", "/investigations", "/api/ai/settings", "/api/ai/investigations", "/api/ai/simulation", "/api/ai/progress", "/ai.js", "/mcp"} {
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if strings.Contains(w.Body.String(), "Ask AI") || path != "/" && path != "/logs" && path != "/errors" && path != "/files" && w.Code != 404 {
@@ -59,7 +59,7 @@ func TestAIOptIn(t *testing.T) {
 	app = aiFixture(t)
 	app.oidc = &oidcAuth{config: oidcConfig{sessionCookie: "test"}, sessions: map[string]oidcSession{"viewer": {role: oidcViewer, renewedAt: time.Now()}}}
 	routes = app.routes("")
-	for _, path := range []string{"/", "/logs", "/errors", "/assistant", "/investigations", "/api/ai/settings", "/api/ai/investigations", "/api/ai/report", "/api/ai/progress", "/ai.js"} {
+	for _, path := range []string{"/", "/logs", "/errors", "/assistant", "/investigations", "/api/ai/settings", "/api/ai/investigations", "/api/ai/simulation", "/api/ai/report", "/api/ai/progress", "/ai.js"} {
 		r := httptest.NewRequest("GET", path, nil)
 		r.AddCookie(&http.Cookie{Name: "test", Value: "viewer"})
 		w := httptest.NewRecorder()

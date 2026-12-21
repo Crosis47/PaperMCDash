@@ -183,6 +183,28 @@ Each input can be up to 16 MiB. The browser converts it to JPEG at up to 2048 pi
 
 ### Investigating tick spikes
 
+**Capture spikes without starting a manual profile**
+
+1. Update the dashboard and replace the PaperMCDash companion JAR, then restart Paper. The companion adds missing settings and backs up the previous configuration when migrating.
+2. In `plugins/PaperMCDash/config.yml` set `spike-profiler: true` and run `dashreload`. The recorder is off by default. It works independently of the eight-second `auto-profile` capture. Continuous sampling has a CPU and memory cost, so check the impact on your server.
+3. Open **Dashboard → Server health → Slow tick profiler**. Select a time range, plugin or individual tick. Flame graph width represents retained main-thread sample counts. Select a frame to zoom. Expand a path below the graph for the stack from caller to leaf, time offsets, thread state and lock owner when available.
+4. Use **Ask AI about this tick** to preview one capture. You can also choose **Slow tick profiles** in Ask AI to attach up to three of the longest retained ticks. Each includes up to 40 neighboring ticks summarized on either side, measured main-thread CPU when supported, GC pause overlap and a bounded selection of sampled paths. The preview identifies missing or expired captures.
+5. For unattended use, enable **Ask AI → Provider settings → Automatic investigations → Tick spikes**. Also enable **Include slow tick call paths in automatic investigations** to share plugin and method labels, sampled paths and thread IDs with the configured provider. Save settings. The first switch alone sends timing data and ordinary health context. The second applies to all triggers and includes up to three of the longest retained slow ticks in the past minute. The shared one-hour cooldown still applies.
+
+The companion samples the main thread at roughly 10 ms intervals during ticks. JVM Flight Recorder (JFR) adds concurrent worker execution samples and records GC pauses, monitor contention, parking, sleeps and selected file/socket waits. The recorder can also sample an identified lock owner. No Spark command or uploaded profile is needed. Without JFR, main-thread sampling remains available. Tick numbers match the companion chart and are local to this run.
+
+**Bundled Spark integration**
+
+When `spike-profiler` is enabled, the companion reads [Spark](https://docs.papermc.io/paper/profiling/) locally if available. The public Spark API supplies 10-second TPS and average and peak MSPT near capture time. With a compatible background execution sampler, expand **Spark background profile** for up to five server-thread methods ranked by approximate self sample share. These are aggregates over the displayed portion of Spark’s one-minute window. Use the per-tick stack and waits to determine which activity actually coincided with the spike. A method can appear in the same window without running during the slow tick.
+
+The call tree uses a best-effort read-only adapter to Paper’s bundled Spark internals. Versions, sampler engines and thread grouping can differ. If Spark is disabled, incompatible or occupied by a manual profile, the companion continues collecting tick data. It never starts, stops or exports Spark profiles. Some engines publish after a window rotates. The companion checks again for up to two minutes, without resending earlier AI requests. Spark method names follow the slow tick call-path sharing choice. Timing-only automatic investigations omit them.
+
+The companion retains up to 24 ticks over 50 ms for ten minutes, favoring both recent and long ticks. It waits about three seconds for delayed events, then publishes a bounded `plugins/PaperMCDash/spikes.json` snapshot. The dashboard needs read access to this file even with live telemetry. The snapshot includes class and method names, plugin labels and numeric thread IDs. It excludes thread names, raw file paths, socket addresses and arguments. Treat the file and the JVM's local JFR repository as sensitive. Turning off the recorder with `dashreload` stops collection and clears the snapshot. Previously saved investigation evidence remains in encrypted history.
+
+Sampling can miss short operations. The recorder keeps up to 48 frames per path and up to eight main-thread paths, four wait paths and four worker paths per tick. AI attachments further limit path counts and depth. CPU attributed to a sampled path is an estimate. A busy worker alone does not establish that it delayed Paper. Look for matching lock owners, measured waits, GC pauses and recurring main-thread frames. A missing event cannot rule out a cause. Compare elapsed time with main CPU and nearby ticks before making changes.
+
+**Additional graph and health context**
+
 On **Dashboard**, zoom the tick chart if needed, then open **Ask AI**. Select **Tick graph at chat open** to share a summary of that exact range, including the observed tick count, gaps, percentiles, counts over 50 ms, the longest run over budget and up to 12 longest ticks with their end times. This snapshot stays fixed while you type. Reopen the chat before starting a new preview to capture a different range.
 
 Select **Performance trend** for up to two minutes of recent health data. **Server health snapshot** and **Performance trend** both include the companion’s individual 5, 10 and 60 second tick statistics when available. The trend’s `maxMSPT` and snapshot’s `recentMaxMSPT` are maxima of sampled rolling averages. Use the individual tick maxima to assess spikes. Warm-up, missing batches and buffering can make the visible chart cover a different period from the live readings.
@@ -209,6 +231,8 @@ Sharing a note or investigation can leave its contents in the current conversati
 
 ### Automatic investigations
 
+To test sustained lag, open **Investigations → Simulate incident**. The dashboard runs three synthetic samples through the performance detector locally, even when monitoring is off. Review the prompt, provider, investigation model and reasoning effort. **Run test investigation** sends one potentially billable request using the automatic investigation timeout of 90 seconds. The test includes a synthetic sleep and example stack. It excludes live data, notes, prior reports and real profile samples. Closing the dialog cancels a pending request and clears the temporary result. The provider may bill work already started. Tests never change gameplay, consume the hourly cooldown, send alerts, save reports or suggest server knowledge.
+
 To share profiler results automatically, go to **Ask AI → Provider settings → Automatic investigations**, check **Include sampled plugin and method names in automatic investigations** and save. This applies to all enabled triggers for the shared provider. It sends up to five sampled plugins, their top methods, hit counts and capture times when the companion has a nonempty profile ending within the last minute of live readings. It does not start profiling or send the installed plugin list. Names remain in saved investigation evidence even after you turn sharing off. Changing the provider, endpoint or API format in the dashboard clears this checkbox.
 
 Under **Ask AI → Provider settings**, select each automatic check separately. All start off. Upgrading preserves the existing performance setting and leaves new checks off.
@@ -217,12 +241,13 @@ Under **Automatic investigations**, choose the **Investigation model** and **Inv
 
 | Check | Trigger |
 |---|---|
+| Tick spikes | A new tick of at least 150 ms or three ticks of at least 75 ms in one minute, with a new qualifying tick in the last 20 seconds |
 | Performance | Three consecutive fresh companion readings below 18 TPS or at least 50 MSPT |
 | Memory | Three consecutive fresh companion readings at or above 90% heap usage |
 | Paper log | New crash, startup failure, watchdog timeout or three recognized server-thread errors from one plugin within a minute |
 | MariaDB | Three consecutive fresh database checks unavailable or at least 90% of connections in use |
 
-The dashboard checks every five seconds. Companion and database detectors count distinct samples and rearm after three healthy observations. The log detector follows new entries in the configured Paper log and skips existing lines on startup. All automatic checks share a one-hour cooldown, including failures and restarts. Triggers during cooldown are skipped. Provider charges may apply.
+The dashboard checks every five seconds. Performance, memory and database detectors count distinct samples and rearm after three healthy observations. Tick spikes use newly recorded tick timestamps. The log detector follows new entries in the configured Paper log and skips existing lines on startup. All automatic checks share a one-hour cooldown, including failures and restarts. Triggers during cooldown are skipped. Provider charges may apply.
 
 Automatic requests include the incident type, aggregate health, version, player counts, scan counts and up to two minutes of recent performance readings. When available, these include tick peaks and timing, JVM and CPU metrics, GC counter changes and Plan entity and chunk counts. Database incidents include connection and query metrics. Requests exclude player identities, raw logs, SQL and files. Automatic profile sharing, server knowledge and historical recall are off by default. Subscribe to **Notifications → Server activity → AI investigations** for completion or failure notices without report text.
 

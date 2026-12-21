@@ -35,6 +35,25 @@ final class TickMetrics {
 
     long sequence() { return cursor; }
 
+    // Summarize the neighboring ticks without including the incident itself.
+    record Neighbors(int count, double avgMs, double maxMs, int overBudget) {}
+    Neighbors neighbors(long number, boolean before) {
+        long latest = cursor;
+        if (number <= 0 || number > latest || latest-number >= SIZE/2) return null;
+        long first = before ? Math.max(1, number-40) : number+1;
+        long last = before ? number-1 : Math.min(latest, number+40);
+        if (first > last) return null;
+        Summary result = new Summary();
+        int slow = 0;
+        for (long seq = first; seq <= last; seq++) {
+            double duration = durations[(int)(seq-1) & (SIZE-1)];
+            result.add(duration);
+            if (duration > 50) slow++;
+        }
+        if (cursor-number >= SIZE/2) return null;
+        return new Neighbors(result.count, result.sum/result.count, result.max, slow);
+    }
+
     private static final class Summary {
         int count;
         double sum, min = Double.MAX_VALUE, max;

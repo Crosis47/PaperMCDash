@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Enable `spike-profiler` in the updated Paper companion to retain slow tick call paths, CPU, lock contention, GC pause overlap and nearby tick timings. Explore a flame graph and ask AI about a selected tick.
+- Compare slow ticks with bundled Spark timing statistics and available background method samples without starting a manual profile.
+- Opt in to automatic investigations for isolated or repeated tick spikes, with separate permission to share call paths.
+- Simulate sustained lag from Investigations with a local detector check and an optional AI test, without changing gameplay or the automatic cooldown.
+
 ## [0.2.0-beta.46] - 2026-12-21
 
 ### Added

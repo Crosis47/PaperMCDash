@@ -781,6 +781,10 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-card .files-actions { margin: 10px 0 0; }
 .ai-card .files-actions:first-child { justify-content: space-between; margin-top: 0; }
 #assistant-view { max-width: 940px; }
+#simulation pre { max-height: 28dvh; overflow: auto; }
+#simulation h2 { margin: 0; }
+#simulation-details { padding: 8px 0; }
+#simulation-result:not(:empty) { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 .incident-layout { display: grid; grid-template-columns: minmax(250px, 30%) minmax(0, 1fr); gap: 18px; align-items: start; }
 #incident-filter { min-width: 0; flex: 1; }
 #incident-list { display: grid; gap: 8px; margin-top: 14px; max-height: 65dvh; overflow: auto; }
@@ -1217,3 +1221,14 @@ body { --pane-width: clamp(392px, 30vw, 570px); }
   #repo-rows td:first-child { flex-basis: 100%; }
   #repo-rows td:nth-child(3)::after { content: ' tracked'; }
 }
+
+#spike-panel { border-top: 1px solid var(--border); padding: 12px 16px; min-width: 0; font-size: 13px; }
+#spike-panel summary { cursor: pointer; color: var(--accent); font-weight: 650; overflow-wrap: anywhere; }
+#spike-panel select { max-width: 100%; min-width: 0; }
+#spike-flame { overflow: auto; max-height: 40dvh; }
+#spike-flame svg { display: block; min-width: 780px; }
+#spike-flame g { cursor: zoom-in; }
+#spike-flame g:is(:hover,:focus) rect { stroke: currentColor; stroke-width: 2; }
+#spike-hover, #spike-paths pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#spike-paths details { overflow-wrap: anywhere; background: var(--sidebar-bg); border-radius: 6px; margin: 5px 0; padding: 8px; }
+#spike-paths pre { max-height: 36dvh; overflow: auto; }

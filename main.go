@@ -428,6 +428,7 @@ func (app *dashboard) routes(password string) http.Handler {
 		api.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 			app.console.health(w, r, app.canSeePlayers(r, authenticated))
 		})
+		api.HandleFunc("GET /api/health/spikes", app.spikeHandler(authenticated))
 		api.HandleFunc("GET /api/health/live", app.healthStream(authenticated))
 		api.HandleFunc("GET /api/console/server", app.console.serverControl(authenticated))
 		api.HandleFunc("GET /api/console/bridge-setup", app.console.bridgeSetup(authenticated))

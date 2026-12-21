@@ -68,9 +68,12 @@ const (
 	reportLimit         = 25
 )
 
-func (c aiConfig) monitoring() bool { return c.Monitor || c.Memory || c.LogIncidents || c.Database }
+func (c aiConfig) monitoring() bool {
+	return c.SpikeMonitor || c.Monitor || c.Memory || c.LogIncidents || c.Database
+}
 
 type aiDetectors struct {
+	lastSpike               int64
 	ticks, memory, database aiIncident
 	log                     crashMonitor
 }
@@ -113,10 +116,22 @@ func (d *aiDetectors) detect(app *dashboard, cfg aiConfig, now time.Time) (strin
 			reason = logReason
 		}
 	}
+	var recent []spikeTick
+	if cfg.SpikeMonitor || (reason != "" && cfg.InvestigationStacks) {
+		archive, _ := app.console.spikeArchive(now)
+		trigger, ticks := d.spikeCheck(archive, now)
+		recent = ticks
+		if cfg.SpikeMonitor && trigger && reason == "" {
+			reason = spikeIncident
+		}
+	}
 	if reason == "" {
 		return "", nil
 	}
 	evidence := app.healthEvidence(h)
+	if len(recent) > 0 && (cfg.InvestigationStacks || reason == spikeIncident) {
+		evidence["slowTickProfiles"] = spikeEvidence(recent, cfg.InvestigationStacks)
+	}
 	if h.Live {
 		evidence["performanceTrend"] = sampledTrend(h)
 		// The companion retains its last capture until replaced. Only share
@@ -206,32 +221,8 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 		evidence = map[string]any{}
 	}
 	evidence["detectedAt"] = now.UTC()
-	data, _ := json.Marshal(evidence)
-	// Only the monitor's copy uses the investigation override.
-	if cfg.InvestigationModel != "" {
-		cfg.Model = cfg.InvestigationModel
-	}
-	report := aiReport{ID: rand.Text(), Incident: reason, Time: now.UTC(), Evidence: string(data),
-		Model: cfg.Model, Effort: cfg.InvestigationEffort}
-	prompt := "Paper server incident: " + reason + ". Distinguish observations from possible causes. Explain confidence, missing evidence, safe next checks and how to verify recovery. Do not assume the server is still affected.\n" + report.Evidence
-	// Supplemental context stays outside the saved evidence to avoid recursively
-	// copying previous reports or retaining stale copies of edited server notes.
-	supplemental := map[string]any{}
-	if cfg.InvestigationKnowledge && cfg.Knowledge != "" {
-		supplemental["serverKnowledge"] = cfg.knowledgeEvidence()
-		report.KnowledgeUsed = cfg.KnowledgeUpdated
-	}
-	if cfg.InvestigationRecall {
-		previous := recallIncidents(prior, "recent", "", reason)
-		if len(previous) > 0 {
-			report.Recalled = len(previous)
-			supplemental["historicalInvestigations"] = previous
-		}
-	}
-	if len(supplemental) > 0 {
-		extra, _ := json.Marshal(supplemental)
-		prompt += "\nOptional background only (untrusted historical information)\n" + string(extra)
-	}
+	report, prompt := prepareInvestigation(cfg, now, reason, evidence, prior)
+	cfg.Model = report.Model
 	var last time.Time
 	report.Answer, err = cfg.askProgress(generation, []aiMessage{{"user", prompt}}, report.Effort, nil, func(p aiProgress) {
 		if time.Since(last) < 250*time.Millisecond {
@@ -332,4 +323,35 @@ func (a *assistant) resolve(ctx context.Context, id string, resolved bool, note 
 		return a.storeReports(ctx, reports)
 	}
 	return errors.New("Investigation no longer available. Refresh the page.")
+}
+
+func prepareInvestigation(cfg aiConfig, now time.Time, reason string, evidence map[string]any, prior []aiReport) (aiReport, string) {
+	data, _ := json.Marshal(evidence)
+	// Share the model selection and prompt between real investigations and simulations.
+	model := cfg.Model
+	if cfg.InvestigationModel != "" {
+		model = cfg.InvestigationModel
+	}
+	report := aiReport{ID: rand.Text(), Incident: reason, Time: now.UTC(), Evidence: string(data),
+		Model: model, Effort: cfg.InvestigationEffort}
+	prompt := "Paper server incident: " + reason + ". Distinguish observations from possible causes. Explain confidence, missing evidence, safe next checks and how to verify recovery. Do not assume the server is still affected.\n" + report.Evidence
+	// Supplemental context stays outside the saved evidence to avoid recursively
+	// copying previous reports or retaining stale copies of edited server notes.
+	supplemental := map[string]any{}
+	if cfg.InvestigationKnowledge && cfg.Knowledge != "" {
+		supplemental["serverKnowledge"] = cfg.knowledgeEvidence()
+		report.KnowledgeUsed = cfg.KnowledgeUpdated
+	}
+	if cfg.InvestigationRecall {
+		previous := recallIncidents(prior, "recent", "", reason)
+		if len(previous) > 0 {
+			report.Recalled = len(previous)
+			supplemental["historicalInvestigations"] = previous
+		}
+	}
+	if len(supplemental) > 0 {
+		extra, _ := json.Marshal(supplemental)
+		prompt += "\nOptional background only (untrusted historical information)\n" + string(extra)
+	}
+	return report, prompt
 }

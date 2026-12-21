@@ -84,6 +84,24 @@
           </table>
         </div>
       </details>
+      {{if not .ReadOnly}}
+      <details id="spike-panel">
+        <summary>Slow tick profiler <span id="spike-count"></span></summary>
+        <p id="spike-status" class="directory" role="status"></p>
+        <div id="spike-controls" hidden>
+          <div class="files-actions">
+            <select id="spike-range" aria-label="Recorded time range"><option value="600">Last 10 min</option><option value="120">Last 2 min</option><option value="60">Last minute</option></select>
+            <select id="spike-filter" aria-label="Filter by plugin"></select>
+            <select id="spike-tick" aria-label="Select slow tick"></select>
+            {{if .AI}}<button type="button" id="spike-ask">Ask AI about this tick</button>{{end}}
+          </div>
+          <p id="spike-metrics"></p>
+          <div id="spike-flame"></div>
+          <p id="spike-hover" class="directory"></p>
+          <div id="spike-paths"></div>
+        </div>
+      </details>
+      {{end}}
       <details id="tick-profile" hidden>
         <summary id="profile-summary"></summary>
         <div id="profile-rows"></div>
@@ -505,9 +523,23 @@
   <main id="investigations-view" class="layout">
     <div class="page-heading">
       <div><h1>Investigations</h1><p class="directory" id="incident-summary" role="status">Loading investigations…</p></div>
-      <div class="update-actions"><a class="page-link" href="/assistant#ai-provider">Monitoring settings</a>{{template "askButton"}}</div>
+      <div class="update-actions"><button type="button" id="incident-simulate" aria-haspopup="dialog" aria-controls="simulation">Simulate incident</button><a class="page-link" href="/assistant#ai-provider">Monitoring settings</a>{{template "askButton"}}</div>
     </div>
     {{template "aiProgress"}}
+    <dialog id="simulation" class="ai-card" aria-labelledby="simulation-title">
+      <div class="files-actions"><h2 id="simulation-title">Simulate incident</h2><button type="button" id="simulation-close">Close</button></div>
+      <p class="directory" id="simulation-status" role="status"></p>
+      <section id="simulation-preview" hidden>
+        <strong>Test · Sustained low TPS and high MSPT</strong>
+        <p id="simulation-detector"></p>
+        <p class="directory" id="simulation-destination"></p>
+        <details id="simulation-details"><summary>Review synthetic prompt</summary><pre id="simulation-prompt"></pre></details>
+        <p class="directory">Only synthetic data is sent. This test leaves gameplay, alerts, investigation history and the hourly cooldown unchanged. Closing clears the result.</p>
+        <div class="files-actions"><button class="primary" type="button" id="simulation-run">Run test investigation</button><span class="directory" id="simulation-cost">One AI request. Provider fees may apply.</span></div>
+      </section>
+      <div id="simulation-progress" hidden></div>
+      <div id="simulation-result"></div>
+    </dialog>
     <div class="incident-layout">
       <section class="inventory ai-card" aria-label="Investigation history">
         <label>Show<select id="incident-filter"><option value="all">All investigations</option><option value="open">Open</option><option value="resolved">Resolved</option><option value="failed">Failed requests</option></select></label>
@@ -573,6 +605,8 @@
           <label class="ai-wide" id="ai-investigation-manual" hidden>Investigation model ID<input id="ai-investigation-id" maxlength="200" placeholder="Enter the model your provider serves"></label>
         </div>
         <p class="directory">Applies to all automatic checks using this provider. Load models above to refresh the list. Higher reasoning effort may increase cost and response time.</p>
+        <label><input id="ai-spike-monitor" type="checkbox"> Tick spikes · one tick at least 150 ms or three at least 75 ms in one minute</label>
+        <p class="directory">Requires spike-profiler in the companion. Detects isolated stalls even when average TPS stays healthy. Shares timing only unless you enable call paths below.</p>
         <label><input id="ai-monitor" type="checkbox"> Performance · three checks below 18 TPS or at least 50 MSPT</label>
         <label><input id="ai-memory" type="checkbox"> Memory · three checks at or above 90% heap usage</label>
         <label><input id="ai-log-incidents" type="checkbox"> Paper log · crashes, startup failures, watchdog timeouts or three errors from one plugin in a minute</label>
@@ -583,6 +617,8 @@
         <p class="directory" id="ai-auto-knowledge-help">This stays enabled when notes are empty. Future investigations will include any notes you save while it’s checked.</p>
         <label><input id="ai-auto-recall" type="checkbox"> Include previous investigations of the same incident type</label>
         <p class="directory">Recall shares dated metrics and admin resolution notes from up to three previous incidents. It excludes previous AI replies, raw evidence and sampled names from earlier profiles.</p>
+        <label><input id="ai-investigation-stacks" type="checkbox"> Include slow tick call paths in automatic investigations</label>
+        <p class="directory">Shares sampled main and worker methods, Spark background method summaries when available, plugin labels, CPU estimates, waits and lock owner IDs for up to three slow ticks from the last minute. Stored with the report.</p>
         <label><input id="ai-investigation-profile" type="checkbox" aria-describedby="ai-profile-help"> Include sampled plugin and method names in automatic investigations</label>
         <p class="directory" id="ai-profile-help">Shares the latest main-thread profile with your provider if it contains plugin samples from the last minute. Applies to all enabled triggers. This setting does not start a profiler or send the full plugin list.</p>
         <div class="files-actions"><button class="primary" type="submit">Save settings</button><button id="ai-forget" type="button">Remove provider</button></div>
@@ -1159,6 +1195,7 @@
       {{end}}
       <label><input type="checkbox" id="ai-health"> Server health snapshot</label>
       <label><input type="checkbox" id="ai-trend"> Performance trend (2 min) and tick peaks (1 min)</label>
+      <label><input type="checkbox" id="ai-spikes"><span id="ai-spike-label">Slow tick profiles · up to 3 worst ticks in 10 min, including plugin and method names</span></label>
       <label><input type="checkbox" id="ai-profile"> Latest main-thread profile (plugins and methods)</label>
       {{if eq .Page "dashboard"}}
       <label><input type="checkbox" id="ai-tick-range"><span id="ai-tick-label">Tick graph at chat open</span></label>

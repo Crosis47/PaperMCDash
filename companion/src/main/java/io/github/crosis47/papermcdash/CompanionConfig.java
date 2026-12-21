@@ -17,7 +17,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-record CompanionConfig(int version, boolean playerTraffic, boolean pluginSockets, boolean autoProfile,
+record CompanionConfig(int version, boolean playerTraffic, boolean pluginSockets, boolean autoProfile, boolean spikeProfiler,
                        boolean planHistory, boolean excludeLan, URI endpoint) {
     record Loaded(CompanionConfig settings, Path backup) {}
 
@@ -61,7 +61,7 @@ record CompanionConfig(int version, boolean playerTraffic, boolean pluginSockets
         }
         merged.put("config-version", current);
         var settings = new CompanionConfig(current, (boolean) merged.get("player-traffic"),
-                (boolean) merged.get("plugin-sockets"), (boolean) merged.get("auto-profile"),
+                (boolean) merged.get("plugin-sockets"), (boolean) merged.get("auto-profile"), Boolean.TRUE.equals(merged.get("spike-profiler")),
                 (boolean) merged.get("plan-history"), (boolean) merged.get("exclude-lan-ping"),
                 LiveConnection.endpoint((String) merged.get("live-url")));
         if (!fresh && merged.equals(existing)) return new Loaded(settings, null);

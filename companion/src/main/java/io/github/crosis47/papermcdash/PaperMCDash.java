@@ -2,6 +2,7 @@ package io.github.crosis47.papermcdash;
 
 import com.google.gson.Gson;
 import com.destroystokyo.paper.event.server.ServerTickEndEvent;
+import com.destroystokyo.paper.event.server.ServerTickStartEvent;
 import io.papermc.paper.ServerBuildInfo;
 import org.bukkit.Server;
 import org.bukkit.command.Command;
@@ -55,6 +56,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private long emptySince;
     private volatile boolean writeFailed;
     private TickProfiler profiler;
+    private volatile SpikeRecorder spikes;
     private volatile PlanHistory plan;
 
     private record Point(long time, int online, Double ping, double tps, double mspt, long heap, Bandwidth.Rate network, GcTotals gc) {}
@@ -120,6 +122,16 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
                 traffic.clear();
             }
         }
+        if (previous == null || previous.spikeProfiler() != settings.spikeProfiler()) {
+            var old = spikes;
+            spikes = null;
+            if (old != null) worker.execute(old::close);
+            if (settings.spikeProfiler()) {
+                var recorder = new SpikeRecorder(folder, getServer().getPluginManager().getPlugins(), getLogger());
+                worker.execute(recorder::start);
+                spikes = recorder;
+            }
+        }
         boolean usePlan = settings.planHistory() && getServer().getPluginManager().isPluginEnabled("Plan");
         if (usePlan && plan == null) plan = new PlanHistory(getLogger());
         if (!usePlan && plan != null) {
@@ -153,6 +165,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     public void onDisable() {
         traffic.values().forEach(PlayerTraffic::close);
         traffic.clear();
+        if (spikes != null) worker.execute(spikes::close);
         worker.execute(plugins::close);
         if (plan != null) plan.close();
         if (profiler != null) profiler.close();
@@ -241,9 +254,15 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
         updatePlayers(event.getPlayer());
     }
 
+    @EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+    public void onTickStart(ServerTickStartEvent event) {
+        if (spikes != null) spikes.begin(metrics.sequence() + 1);
+    }
+
     @EventHandler
     public void onTickEnd(ServerTickEndEvent event) {
         metrics.record(event.getTickDuration());
+        if (spikes != null) spikes.end(metrics.sequence(), event.getTickDuration());
     }
 
     static boolean local(InetAddress address) {
@@ -312,6 +331,8 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
             Runtime runtime = Runtime.getRuntime();
             if (historyDue) {
                 network = bandwidth.sample();
+                var recorder = spikes;
+                if (recorder != null) recorder.publish(wall, metrics);
                 traffic.values().forEach(meter -> meter.sample(now));
                 pluginSnapshot = plugins.sample(now, traffic.values());
             }

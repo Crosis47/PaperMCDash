@@ -269,8 +269,8 @@
     }};
   }
 
-  async function streamAnswer(body, signal, update) {
-    const response = await dashboardFetch('/api/ai/ask', {
+  async function streamAnswer(body, signal, update, path = '/api/ai/ask') {
+    const response = await dashboardFetch(path, {
       method:'POST', signal, headers:{'Content-Type':'application/json', Accept:'application/x-ndjson'},
       body:JSON.stringify(body),
     });
@@ -483,10 +483,14 @@
     $('ai-attach-knowledge').checked = false;
     recall.value = '';
     recall.onchange();
-    if (tickRange) tickRange.checked = false;
+    if (tickRange) {
+      tickRange.checked = false;
+      delete $('ai-spikes').dataset.time;
+      $('ai-spike-label').textContent = 'Slow tick profiles · up to 3 worst ticks in 10 min, including plugin and method names';
+    }
     if (context) context.value = '';
     if (range) range.value = 'none';
-    else $('ai-health').checked = $('ai-trend').checked = $('ai-profile').checked = $('ai-plugins').checked = false;
+    else $('ai-spikes').checked = $('ai-health').checked = $('ai-trend').checked = $('ai-profile').checked = $('ai-plugins').checked = false;
   }
   function clear() {
     disconnect();
@@ -612,7 +616,7 @@
         break;
     }
     if (!text.trim()) throw new Error('There are no matching entries to attach.');
-    const limit = 24000;
+    const limit = ['incident','evidence'].includes(context.value) ? 60000 : 24000;
     if (text.length > limit) text = ['lines', 'console'].includes(context.value)
       ? '[Earlier text omitted]\n' + text.slice(-limit)
       : text.slice(0, limit) + '\n[Remaining text omitted]';
@@ -644,7 +648,8 @@
         prompt:questionText,
         revision:config.revision, ...selection, messages:[...prior, {role:'user', content}],
         health:!!$('ai-health')?.checked, trend:!!$('ai-trend')?.checked, plugins:!!$('ai-plugins')?.checked,
-        profile:!!$('ai-profile')?.checked,
+        profile:!!$('ai-profile')?.checked, spikes:!!$('ai-spikes')?.checked,
+        spikeTime:Number($('ai-spikes')?.dataset.time || 0),
         knowledge:$('ai-attach-knowledge').checked, recall:recall.value,
       }, 'POST', signal);
       if (signal.aborted) return;
@@ -907,6 +912,67 @@
   }
   let selectedIncident;
   if (page === 'investigations') {
+    const simulation = $('simulation'), runTest = $('simulation-run'), closeTest = $('simulation-close');
+    const testStatus = $('simulation-status'), testResult = $('simulation-result');
+    let testRequest, testRevision, testProgress;
+    function resetTest() {
+      testRequest?.abort();
+      testProgress?.finish();
+      testRequest = testProgress = testRevision = undefined;
+      $('simulation-preview').hidden = true;
+      $('simulation-details').open = false;
+      testResult.replaceChildren();
+      closeTest.textContent = 'Close';
+      runTest.hidden = $('simulation-cost').hidden = false;
+    }
+    closeTest.onclick = () => simulation.close();
+    simulation.onclose = resetTest;
+    $('incident-simulate').onclick = async () => {
+      resetTest();
+      const {signal} = testRequest = new AbortController();
+      testStatus.textContent = 'Checking the performance detector locally…';
+      simulation.showModal();
+      try {
+        const data = await request('/api/ai/simulation', {signal});
+        if (signal.aborted) return;
+        testRevision = data.revision;
+        testStatus.textContent = 'Detector triggered · No AI request sent yet';
+        $('simulation-detector').textContent = 'Three samples five seconds apart reached 15.6 TPS and 78 MSPT.' +
+          (data.performanceEnabled ? '' : ' Automatic performance monitoring is off and will stay off.');
+        $('simulation-destination').textContent = [data.provider, data.host, data.model,
+          data.effort ? data.effort + ' reasoning' : 'Provider default reasoning'].filter(Boolean).join(' · ');
+        $('simulation-prompt').textContent = data.prompt;
+        $('simulation-preview').hidden = false;
+      } catch (error) {
+        if (!signal.aborted) testStatus.textContent = error.message;
+      }
+    };
+    runTest.onclick = async () => {
+      if (!testRevision) return;
+      const revision = testRevision, {signal} = testRequest;
+      testRevision = undefined;
+      runTest.hidden = $('simulation-cost').hidden = true;
+      $('simulation-details').open = false;
+      testStatus.textContent = 'Test investigation in progress';
+      closeTest.textContent = 'Stop and close';
+      closeTest.focus();
+      testProgress = progressView($('simulation-progress'), 'Simulation');
+      try {
+        const result = await streamAnswer({revision}, signal, testProgress.update, '/api/ai/simulation');
+        if (signal.aborted) return;
+        testStatus.textContent = 'Test complete · Temporary result';
+        testResult.append(testProgress.finish(), dashboardMarkdown.render(result.answer));
+      } catch (error) {
+        if (signal.aborted) return;
+        testProgress.finish();
+        testStatus.textContent = 'Simulation failed. ' + error.message;
+      } finally {
+        if (!signal.aborted) {
+          testProgress = undefined;
+          closeTest.textContent = 'Close';
+        }
+      }
+    };
     const filter = $('incident-filter'), list = $('incident-list'), summary = $('incident-summary');
     const resolve = $('incident-resolve'), detail = $('incident-detail'), empty = $('incident-empty');
     const note = $('incident-resolution'), saveNote = $('incident-save-note'), noteStatus = $('incident-note-status');
@@ -1035,6 +1101,17 @@
     open.onpointerdown = captureSelection;
     if ($('detail-ask')) $('detail-ask').onclick = openChat;
     open.onclick = openChat;
+    if ($('spike-ask')) $('spike-ask').onclick = async event => {
+      const selected = $('spike-tick').selectedOptions[0];
+      if (!selected) return;
+      await openChat(event);
+      if (!config || controller || !dialog.open) return;
+      $('ai-spikes').checked = true;
+      $('ai-spikes').dataset.time = selected.value;
+      $('ai-spike-label').textContent = selected.text + ' · plugin and method paths';
+      if (!prompt.value) prompt.value = 'What happened during this tick? Identify direct evidence, distinguish waiting from CPU work, and explain any uncertainty.';
+      prompt.focus();
+    };
     async function openChat(event) {
       if (!event.detail) captureSelection();
       if (tickRange && !controller) {
@@ -1149,7 +1226,7 @@
   key.oninput = () => resetModels(model.required ? model.value.trim() : picker.value, investigationModel(), autoEffort.value);
   for (const name of templates.keys()) template.add(new Option(name, name));
   function resetSharing() {
-    $('ai-suggest-knowledge').checked = $('ai-investigation-profile').checked = $('ai-auto-knowledge').checked = $('ai-auto-recall').checked = false;
+    $('ai-spike-monitor').checked = $('ai-investigation-stacks').checked = $('ai-suggest-knowledge').checked = $('ai-investigation-profile').checked = $('ai-auto-knowledge').checked = $('ai-auto-recall').checked = false;
   }
   template.onchange = () => {
     resetSharing();
@@ -1190,6 +1267,8 @@
     $('ai-no-stream').checked = !!config.noStream;
     $('ai-editor').checked = config.editor;
     for (const [box, checked, available] of [[monitor, config.monitor, healthAvailable],
+      [$('ai-spike-monitor'), config.spikeMonitor, healthAvailable],
+      [$('ai-investigation-stacks'), config.investigationStacks, healthAvailable],
       [$('ai-memory'), config.memory, healthAvailable], [$('ai-log-incidents'), config.logIncidents, logAvailable],
       [$('ai-database'), config.database, databaseAvailable],
       [$('ai-investigation-profile'), config.investigationProfile, healthAvailable]]) {
@@ -1226,6 +1305,7 @@
         investigationKnowledge:$('ai-auto-knowledge').checked,
         investigationRecall:$('ai-auto-recall').checked,
         investigationProfile:$('ai-investigation-profile').checked,
+        investigationStacks:$('ai-investigation-stacks').checked, spikeMonitor:$('ai-spike-monitor').checked,
         noStream:$('ai-no-stream').checked, editor:$('ai-editor').checked, monitor:monitor.checked,
         memory:$('ai-memory').checked, logIncidents:$('ai-log-incidents').checked, database:$('ai-database').checked,
       }, remove ? 'DELETE' : 'PUT');
