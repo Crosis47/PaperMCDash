@@ -507,6 +507,7 @@
       <div><h1>Investigations</h1><p class="directory" id="incident-summary" role="status">Loading investigations…</p></div>
       <div class="update-actions"><a class="page-link" href="/assistant#ai-provider">Monitoring settings</a>{{template "askButton"}}</div>
     </div>
+    {{template "aiProgress"}}
     <div class="incident-layout">
       <section class="inventory ai-card" aria-label="Investigation history">
         <label>Show<select id="incident-filter"><option value="all">All investigations</option><option value="open">Open</option><option value="resolved">Resolved</option><option value="failed">Failed requests</option></select></label>
@@ -550,6 +551,7 @@
         </div>
         <p class="directory" id="ai-model-status" role="status"></p>
         <p class="directory">Shared by dashboard admins. Changing the provider, endpoint or format clears the saved key. Private endpoints must match PPU_AI_TRUSTED_ENDPOINT.</p>
+        <label><input id="ai-no-stream" type="checkbox"> Use single JSON replies for providers without streaming support</label>
         <label><input id="ai-editor" type="checkbox"> Offer Ask AI in the file editor</label>
         <strong>Automatic investigations</strong>
         <div class="ai-fields">
@@ -563,11 +565,14 @@
         <label><input id="ai-log-incidents" type="checkbox"> Paper log · crashes, startup failures, watchdog timeouts or three errors from one plugin in a minute</label>
         <label><input id="ai-database" type="checkbox"> MariaDB · three checks unavailable or at least 90% of connections in use</label>
         <p class="directory" id="ai-availability"></p>
-        <p class="directory">Selected triggers send the incident type, aggregate health, recent performance and scan counts. Database incidents add numeric database metrics. No raw logs or names are sent. All triggers share one request per hour, including failures. Provider fees may apply. <a href="/investigations">View the last 25 investigations</a>.</p>
+        <p class="directory">Selected triggers send the incident type, aggregate health, tick timings, JVM, CPU and GC metrics, Plan counts and scan counts. Database incidents add numeric database metrics. Raw logs and player names are excluded. All triggers share one request per hour, including failures. Provider fees may apply. <a href="/investigations">View the last 25 investigations</a>.</p>
+        <label><input id="ai-investigation-profile" type="checkbox" aria-describedby="ai-profile-help"> Include sampled plugin and method names in automatic investigations</label>
+        <p class="directory" id="ai-profile-help">Shares the latest main-thread profile with your provider if it contains plugin samples from the last minute. Applies to all enabled triggers. This setting does not start a profiler or send the full plugin list.</p>
         <div class="files-actions"><button class="primary" type="submit">Save settings</button><button id="ai-forget" type="button">Remove provider</button></div>
       </form>
     </details>
     <p id="ai-settings-status" class="directory" role="status"></p>
+    {{template "aiProgress"}}
     <details class="inventory ai-card" id="ai-report" hidden>
       <summary id="ai-report-title"></summary><div id="ai-findings"></div>
       <a class="page-link" href="/investigations">Review investigation history</a>
@@ -1062,6 +1067,7 @@
       <option value="low">Low</option><option value="medium">Medium</option>
       <option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option>
 {{end}}
+{{define "aiProgress"}}<section class="inventory ai-card" id="ai-investigating" hidden></section>{{end}}
 {{define "chat"}}
 <section class="inventory ai-card" id="ai-chat" aria-label="Ask AI" hidden>
   <div class="files-actions"><strong>{{if eq .Page "assistant" "files"}}Ask AI{{else}}Answer settings{{end}}</strong><button type="button" id="ai-clear">Clear chat</button></div>
@@ -1106,7 +1112,11 @@
       <label>Notifications<select id="ai-context"><option value="">No notification settings</option><option value="notifications">Channel status and selected events only</option></select></label>
       {{end}}
       <label><input type="checkbox" id="ai-health"> Server health snapshot</label>
-      <label><input type="checkbox" id="ai-trend"> Recent performance (up to 2 min)</label>
+      <label><input type="checkbox" id="ai-trend"> Performance trend (2 min) and tick peaks (1 min)</label>
+      <label><input type="checkbox" id="ai-profile"> Latest main-thread profile (plugins and methods)</label>
+      {{if eq .Page "dashboard"}}
+      <label><input type="checkbox" id="ai-tick-range"><span id="ai-tick-label">Tick graph at chat open</span></label>
+      {{end}}
       <label><input type="checkbox" id="ai-plugins"> Installed plugins and updates</label>
       {{end}}
     </fieldset>
@@ -1123,6 +1133,7 @@
     <pre id="ai-outgoing" tabindex="0"></pre>
     <div class="files-actions"><button id="ai-send" class="primary" type="button">Send to provider</button><button id="ai-back" type="button">Back</button></div>
   </div>
+  <div id="ai-progress" hidden></div>
   <p id="ai-status" class="directory" role="status"></p>
 </section>
 {{end}}

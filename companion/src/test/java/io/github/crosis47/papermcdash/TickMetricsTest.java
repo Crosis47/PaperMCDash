@@ -16,6 +16,10 @@ class TickMetricsTest {
         var stats = snapshot(metrics);
         assertEquals(512, stats.ticks().size());
         assertEquals(new TickMetrics.Consistency(12, 12, 5, 3), stats.consistency());
+        assertEquals(1200, stats.intervals().stream().mapToInt(TickMetrics.Interval::count).sum());
+        assertEquals(5, stats.intervals().stream().mapToInt(TickMetrics.Interval::overBudget).sum());
+        assertEquals(85, stats.intervals().stream().mapToDouble(TickMetrics.Interval::maxMs).max().orElseThrow());
+        for (var interval : stats.intervals()) assertEquals(interval.start(), interval.peakEnd() / 10000 * 10000);
     }
 
     @Test void nearestRankAndExactBudget() {

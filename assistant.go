@@ -21,6 +21,7 @@ type assistant struct {
 	slots       chan struct{}
 	mu          sync.Mutex
 	cfg         aiConfig
+	active      *aiInvestigation
 	latest      aiReport
 	reports     []aiReport
 	lastAttempt int64
@@ -123,6 +124,8 @@ func (a *assistant) save(ctx context.Context, c aiConfig, remove bool) error {
 		}
 	}
 	a.stop()
+	a.active = nil
+	a.app.live.publish("ai-progress")
 	a.generation, a.stop = context.WithCancel(a.app.ctx)
 	a.cfg = c
 	a.app.live.publish("investigations")
@@ -138,7 +141,22 @@ type aiQuestion struct {
 	Messages []aiMessage `json:"messages"`
 	Health   bool        `json:"health"`
 	Trend    bool        `json:"trend"`
+	Profile  bool        `json:"profile"`
 	Plugins  bool        `json:"plugins"`
+}
+
+func profileEvidence(p *tickProfile) map[string]any {
+	// Redact labels individually before serialization, including unattended requests.
+	top := make([]profileEntry, len(p.Top))
+	for i, entry := range p.Top {
+		entry.Plugin = redactAI(entry.Plugin)
+		entry.Method = redactAI(entry.Method)
+		top[i] = entry
+	}
+	return map[string]any{
+		"startUnixMs": p.Start, "endUnixMs": p.End, "running": p.Running, "manual": p.Manual, "samples": p.Samples, "top": top,
+		"note": "Plugin and method hits are sampled stack frames, not CPU ownership. Check time overlap with the spikes before drawing conclusions.",
+	}
 }
 
 func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
@@ -148,11 +166,23 @@ func (a *assistant) prepare(q aiQuestion, preview bool) ([]aiMessage, error) {
 	}
 	if preview {
 		context := map[string]any{}
-		if q.Health {
-			context["server"] = a.app.aiHealth()
-		}
-		if q.Trend {
-			context["performanceTrend"] = a.app.aiTrend()
+		if q.Health || q.Trend || q.Profile {
+			h := a.app.aiReadings()
+			if q.Profile {
+				p := h.Profile
+				if !h.Live || p == nil || p.Samples == 0 {
+					return nil, errors.New("No main-thread profile available. Run dashprofile in the Paper console, then preview again or uncheck the profile.")
+				}
+				context["mainThreadProfile"] = profileEvidence(p)
+			}
+			if q.Health {
+				context["server"] = a.app.healthEvidence(h)
+			}
+			if q.Trend && q.Health {
+				context["performanceTrend"] = sampledTrend(h)
+			} else if q.Trend {
+				context["performanceTrend"] = healthTrend(h)
+			}
 		}
 		if q.Plugins {
 			context["plugins"] = a.app.aiPlugins()
@@ -188,6 +218,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	a.mu.Lock()
+	active := a.active
 	cfg, report, generation, reports := a.cfg, a.latest, a.generation, a.reports
 	a.mu.Unlock()
 	route := r.Method + " " + r.URL.Path
@@ -200,6 +231,14 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	case "GET /api/ai/investigations":
 		writeJSON(w, 200, map[string]any{"reports": reports, "enabled": cfg.monitoring()})
+		return
+	case "GET /api/ai/progress":
+		w.Header().Set("Cache-Control", "no-store")
+		var elapsed int64
+		if active != nil {
+			elapsed = time.Since(active.Start).Milliseconds()
+		}
+		writeJSON(w, 200, map[string]any{"active": active, "elapsed": elapsed})
 		return
 	case "GET /api/ai/report":
 		writeJSON(w, 200, report)
@@ -314,6 +353,39 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second))
+		if r.Header.Get("Accept") == "application/x-ndjson" {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Accel-Buffering", "no")
+			encoder := json.NewEncoder(w)
+			flush := http.NewResponseController(w)
+			send := func(value any) {
+				if encoder.Encode(value) != nil || flush.Flush() != nil {
+					cancel()
+				}
+			}
+			send(aiProgress{})
+			var latest aiProgress
+			_, err := cfg.askProgress(ctx, messages, q.Effort, images, func(p aiProgress) {
+				latest = p
+				if ctx.Err() == nil {
+					send(p)
+				}
+			})
+			if err != nil || ctx.Err() != nil {
+				message := "Request canceled."
+				if err != nil {
+					message = err.Error()
+				}
+				send(map[string]string{"error": message})
+			} else {
+				send(struct {
+					aiProgress
+					Done bool `json:"done"`
+				}{latest, true})
+			}
+			return
+		}
 		answer, err := cfg.askWithOptions(ctx, messages, q.Effort, images)
 		if err != nil {
 			writeError(w, 502, err.Error())

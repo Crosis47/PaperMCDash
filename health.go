@@ -16,7 +16,13 @@ type networkRate struct {
 	TxBps float64 `json:"txBps"`
 }
 
+type gcTotals struct {
+	Collections int64 `json:"collections"`
+	ElapsedMS   int64 `json:"elapsedMs"`
+}
+
 type healthPoint struct {
+	GC      *gcTotals    `json:"gc,omitempty"`
 	Network *networkRate `json:"network,omitempty"`
 	Time    int64        `json:"time"`
 	Online  int          `json:"online"`
@@ -202,6 +208,9 @@ func parseHealth(data []byte) (healthReport, error) {
 	}
 	var previous int64
 	for i, p := range report.Samples {
+		if p.GC != nil && (p.GC.Collections < 0 || p.GC.ElapsedMS < 0) {
+			report.Samples[i].GC = nil
+		}
 		if n := p.Network; n != nil && (n.RxBps < 0 || n.TxBps < 0) {
 			report.Samples[i].Network = nil
 		}

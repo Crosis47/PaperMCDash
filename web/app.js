@@ -1402,6 +1402,33 @@ function consistencyReadings(minute, stats, pressure) {
   });
 }
 
+// Use the same tick-end range as drawTicks, before any pixel/slot grouping.
+function summarizeTickGraph(series, {start, end}) {
+  const ticks = series.filter(t => t.time >= start && t.time <= end);
+  if (!ticks.length) return null;
+  let streak = 0, longestRun = 0, missing = 0;
+  for (const [i, tick] of ticks.entries()) {
+    if (i && tick.number !== ticks[i - 1].number + 1) {
+      missing += Math.max(0, tick.number - ticks[i - 1].number - 1);
+      streak = 0;
+    }
+    streak = tick.ms > 50 ? streak + 1 : 0;
+    longestRun = Math.max(streak, longestRun);
+  }
+  const sorted = ticks.slice().sort((a,b) => a.ms - b.ms);
+  const percentile = p => sorted[Math.ceil(sorted.length * p) - 1].ms;
+  const worst = sorted.slice(-12).reverse().map(t => ({endUnixMs:t.time, durationMs:t.ms}));
+  return {
+    startUnixMs:Math.round(start), endUnixMs:Math.round(end),
+    firstTickEnd:ticks[0].time, lastTickEnd:ticks.at(-1).time, observedTicks:ticks.length, missingBetween:missing,
+    meanMs:ticks.reduce((sum,t) => sum + t.ms, 0) / ticks.length,
+    medianMs:percentile(.5), p95Ms:percentile(.95), p99Ms:percentile(.99), maxTickMs:worst[0].durationMs,
+    over50ms:ticks.filter(t => t.ms > 50).length, longestRunOver50ms:longestRun,
+    atLeast100ms:ticks.filter(t => t.ms >= 100).length, atLeast200ms:ticks.filter(t => t.ms >= 200).length,
+    longestIndividualTicks:worst,
+  };
+}
+
 function setupHealth() {
   setupHealthRange();
   const panel = $('server-health');
@@ -1472,6 +1499,9 @@ function setupHealth() {
   const tickRange = chartRange('tick-range');
   tickRange.bind(graph, healthTime, 500);
   let frozenTicks, frozenHistory, tickScale;
+  if ($('ai-tick-range')) {
+    window.dashboardTickRange = () => playback && summarizeTickGraph(frozenTicks || ticks, tickRange.period(plotTime(playback)));
+  }
   tickRange.onChange(() => {
     frozenTicks = tickRange.fixed ? frozenTicks || ticks.slice() : undefined;
     if (latest) renderTicks(latest);

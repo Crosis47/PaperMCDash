@@ -136,10 +136,14 @@ Both integrations start disabled. You can run either one independently. Neither 
 ### Dashboard and editor
 
 1. Enable dashboard OIDC or `PPU_PASSWORD`. Set `PPU_AI_ENABLED=true` and restart the dashboard without `-offline`. Use HTTPS for remote access. Only dashboard admins can see **Ask AI**.
-2. Under **Ask AI → Provider settings**, choose a preset or **Custom**. Enter the complete API endpoint and an API key if required. **Codex Pooler** uses the Responses format by default. Enter your own Pooler URL ending in `/v1/responses`. Custom endpoints can use Responses, Chat Completions or Anthropic Messages. This version expects a non-streaming JSON response.
+2. Under **Ask AI → Provider settings**, choose a preset or **Custom**. Enter the complete API endpoint and an API key if required. **Codex Pooler** uses the Responses format by default. Enter your own Pooler URL ending in `/v1/responses`. Custom endpoints can use Responses, Chat Completions or Anthropic Messages. Streaming is on by default. Single JSON replies also work. If the endpoint rejects streaming requests, select **Use single JSON replies** and save. The dashboard will never automatically retry a rejected prompt.
 3. For a private endpoint, a nonstandard port or HTTP, set `PPU_AI_TRUSTED_ENDPOINT` in the deployment to the **exact** URL entered in the dashboard. For example, an Ollama service on the same private Compose network could use `http://ollama:11434/v1/chat/completions`. Loopback in Docker points to the dashboard container. Use HTTP only on a trusted local network. Other endpoints must use public HTTPS on port 443. Redirects are rejected.
 4. Choose **Load models** and select a model from the provider’s list. This requests the corresponding `/models` endpoint without sending a prompt or server data. If the provider does not list your model, choose **Enter ID manually**.
 5. Save the settings. To try a question without attaching server data, leave both context boxes clear in a new chat. Choose **Preview request**, check the destination and text, then **Send to provider**. Provider charges and retention policies may apply.
+
+After you send a question, the panel shows elapsed time and partial text as it arrives. **Stop** cancels the dashboard request and keeps the draft and attachments. The provider may still bill work already started. Only completed replies enter the conversation or offer a draft edit. Expand **Provider activity** to review any public reasoning summary or reported tool activity. Token counts appear when supplied. These readouts grant no tools or search access. If replies arrive all at once, check whether the provider or reverse proxy buffers streaming responses.
+
+Watch automatic investigations on **Investigations** or **Ask AI**. Live previews are temporary and visible to dashboard admins. The completed report replaces the preview.
 
 Admins share the provider settings and investigation history. The dashboard encrypts both in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears the settings and investigation history. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
 
@@ -165,7 +169,19 @@ In any Ask AI panel, paste images into the question box or choose **Add images**
 
 Each input can be up to 16 MiB. The browser converts it to JPEG at up to 2048 pixels on the longest side, with a 3 MiB limit per converted image. Use a model that supports the number of images you select. Images are sent in order only after confirmation. Follow-ups include recent text only. If a reverse proxy enforces a request size limit, allow at least 17 MiB for `/api/ai/ask` to accommodate four base64-encoded images and the conversation.
 
+### Investigating tick spikes
+
+On **Dashboard**, zoom the tick chart if needed, then open **Ask AI**. Select **Tick graph at chat open** to share a summary of that exact range, including the observed tick count, gaps, percentiles, counts over 50 ms, the longest run over budget and up to 12 longest ticks with their end times. This snapshot stays fixed while you type. Reopen the chat before starting a new preview to capture a different range.
+
+Select **Performance trend** for up to two minutes of recent health data. **Server health snapshot** and **Performance trend** both include the companion’s individual 5, 10 and 60 second tick statistics when available. The trend’s `maxMSPT` and snapshot’s `recentMaxMSPT` are maxima of sampled rolling averages. Use the individual tick maxima to assess spikes. Warm-up, missing batches and buffering can make the visible chart cover a different period from the live readings.
+
+Update the companion JAR and restart Paper for per-interval peak timestamps, counts over budget, Java major version, initial heap, available processors and JVM garbage collection counters. Older companions still supply their existing tick windows. Collection counters show activity across sample intervals. They cannot establish the length or cause of a server pause. The dashboard does not collect JVM command-line arguments.
+
+For plugin leads, run `dashprofile 30` in the Paper console while the issue recurs. Choose **Latest main-thread profile** to include sampled plugin and method names in a reviewed question. Check that the profile and spike times overlap. This choice affects only that question. MCP performance tools exclude profile names.
+
 ### Automatic investigations
+
+To share profiler results automatically, go to **Ask AI → Provider settings → Automatic investigations**, check **Include sampled plugin and method names in automatic investigations** and save. This applies to all enabled triggers for the shared provider. It sends up to five sampled plugins, their top methods, hit counts and capture times when the companion has a nonempty profile ending within the last minute of live readings. It does not start profiling or send the installed plugin list. Names remain in saved investigation evidence even after you turn sharing off. Changing the provider, endpoint or API format in the dashboard clears this checkbox.
 
 Under **Ask AI → Provider settings**, select each automatic check separately. All start off. Upgrading preserves the existing performance setting and leaves new checks off.
 
@@ -180,7 +196,7 @@ Under **Automatic investigations**, choose the **Investigation model** and **Inv
 
 The dashboard checks every five seconds. Companion and database detectors count distinct samples and rearm after three healthy observations. The log detector follows new entries in the configured Paper log and skips existing lines on startup. All automatic checks share a one-hour cooldown, including failures and restarts. Triggers during cooldown are skipped. Provider charges may apply.
 
-Automatic requests include the incident type, aggregate health, version, player counts, scan counts and up to two minutes of recent performance readings. Database incidents include connection and query metrics. Requests exclude player identities, plugin names, raw logs, SQL and files. Subscribe to **Notifications → Server activity → AI investigations** for completion or failure notices without report text.
+Automatic requests include the incident type, aggregate health, version, player counts, scan counts and up to two minutes of recent performance readings. When available, these include tick peaks and timing, JVM and CPU metrics, GC counter changes and Plan entity and chunk counts. Database incidents include connection and query metrics. Requests exclude player identities, raw logs, SQL and files. Sampled plugin and method names are off by default. Subscribe to **Notifications → Server activity → AI investigations** for completion or failure notices without report text.
 
 **Investigations** keeps the newest 25 reports, including failed requests. Select a report to review its findings and evidence. Use **Ask AI** to attach the findings and evidence or just the evidence to a follow-up. Review the outgoing text before sending. **Mark resolved** records a local snapshot for side-by-side comparison. This is an admin assessment of recovery. Reopening clears the resolution snapshot. Neither action contacts the provider or changes Paper.
 

@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Stream Ask AI replies with elapsed time, Stop, and provider activity, summaries and token counts when available. Follow automatic investigations live on Ask AI and Investigations.
+
+- Opt in to sharing recent sampled plugin and method names with automatic investigations under Ask AI → Provider settings.
+
+### Changed
+
+- Ask AI, automatic investigations and MCP distinguish individual tick peaks from rolling average MSPT. Dashboard chat can attach the selected graph range and a separate main-thread profile.
+- Update the Paper companion for ten-second breakdowns of individual tick peaks and overruns across the last minute, plus JVM collection counters and runtime metrics.
+
 ## [0.2.0-beta.41] - 2026-12-20
 
 ### Added

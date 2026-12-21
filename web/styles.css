@@ -834,6 +834,11 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-zoom[aria-expanded=true] canvas { height: auto; max-height: 60dvh; }
 .ai-thumbnail .ai-remove { position: absolute; right: -4px; top: -4px; width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; background: var(--panel); color: inherit; font-size: 18px; line-height: 1; }
 #ai-image .directory { margin: 8px 0 0; }
+#ai-investigating { margin-bottom: 16px; }
+#ai-progress { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.ai-activity { color: var(--muted); margin: 6px 0; font-size: 13px; }
+.ai-partial { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 28dvh; line-height: 1.55; font-size: 14px; }
+.ai-activity .ai-partial { max-height: 14dvh; margin: 6px 0; font-size: inherit; }
 #ai-thread, #ai-outgoing { max-height: 38dvh; overflow: auto; }
 #ai-thread:not(:empty), #ai-preview { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 #ai-thread > strong { color: var(--muted); font-size: 13px; }

@@ -57,7 +57,20 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
     private TickProfiler profiler;
     private volatile PlanHistory plan;
 
-    private record Point(long time, int online, Double ping, double tps, double mspt, long heap, Bandwidth.Rate network) {}
+    private record Point(long time, int online, Double ping, double tps, double mspt, long heap, Bandwidth.Rate network, GcTotals gc) {}
+    private record GcTotals(long collections, long elapsedMs) {}
+    private final List<java.lang.management.GarbageCollectorMXBean> collectors = ManagementFactory.getGarbageCollectorMXBeans();
+    private GcTotals gcTotals() {
+        if (collectors.isEmpty()) return null;
+        long count = 0, elapsed = 0;
+        for (var collector : collectors) {
+            long events = collector.getCollectionCount(), ms = collector.getCollectionTime();
+            if (events < 0 || ms < 0) return null;
+            count += events;
+            elapsed += ms;
+        }
+        return new GcTotals(count, elapsed);
+    }
     private record PlayerPing(String name, int ping, String pingSource, String excluded, PlayerTraffic.Usage traffic) {}
     private record Audience(List<PlayerPing> roster, long pingSum, int measured, boolean excludeLan) {}
     private record Snapshot(String minecraft, int capacity, double[] tps, double mspt, String script,
@@ -307,7 +320,7 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
                 return meter == null ? player : new PlayerPing(player.name, player.ping, player.pingSource, player.excluded, meter.usage());
             }).toList();
             var point = new Point(wall, roster.size(), players.measured == 0 ? null : (double)players.pingSum / players.measured,
-                    Math.min(20, state.tps[0]), state.mspt, runtime.totalMemory() - runtime.freeMemory(), network);
+                    Math.min(20, state.tps[0]), state.mspt, runtime.totalMemory() - runtime.freeMemory(), network, gcTotals());
             if (historyDue) {
                 lastHistory = wall;
                 history.addLast(point);

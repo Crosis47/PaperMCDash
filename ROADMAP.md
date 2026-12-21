@@ -56,6 +56,22 @@ The dashboard downloads direct artifacts from supported providers or accepts man
 
 ## Planned milestones
 
+### AI assistant and investigations
+
+1. **Stream responses and activity (implemented in v0.2.0-beta.42).** Every Ask AI panel shows partial answers, elapsed time and Stop. Provider summaries, reported tool activity and token usage appear when available. Automatic investigations have a live progress view.
+2. **Save conversations locally.** Offer encrypted, opt-in SQLite history with named chats, resume across pages, rename, delete and retention controls. Isolate OIDC users and explain that a shared admin login shares history. Keep screenshots out of saved history by default.
+3. **Reduce repeated context.** Support native Codex Pooler WebSocket follow-ups while the original connection is available. After a disconnect or model change, let the user review the context needed to resume. Test compaction and retain a portable fallback for HTTP providers.
+4. **Remember server context.** Add editable server knowledge and optional retrieval of previous investigations and resolutions. Timestamp diagnostic evidence so old readings stay distinct from current conditions.
+5. **Expand troubleshooting.** Offer separately enabled web research with citations and bounded diagnostic tools. Show what was checked and require approval before changing server state.
+
+### Optional PostgreSQL storage
+
+Keep SQLite as the default. The AI milestones above can ship independently of PostgreSQL.
+
+- Introduce a shared storage interface, then support an external PostgreSQL server or a bundled Compose service with a persistent volume, internal networking and no published database port by default. Keep MariaDB monitoring independent.
+- Add versioned schema upgrades, backup and restore, and a verified SQLite migration that preserves encrypted records and user ownership. Test rollback before offering migration.
+- Bundle pgvector with the optional service. Enable semantic search separately after verifying embedding provider support. Apply the same access, deletion and retention rules to embeddings as to their source records.
+
 ### Release policy and batch planning
 
 - Let admins pin a version and opt into prereleases or CI builds per plugin. Stable release selection remains the default.

@@ -7,6 +7,21 @@ const app = fs.readFileSync(require.resolve('../web/app.js'), 'utf8');
 const metrics = {number:new Intl.NumberFormat('en-US')};
 vm.runInNewContext(app.slice(app.indexOf('function tickSeverity('), app.indexOf('function setupHealth(')), metrics);
 
+test('Ask AI preserves the selected individual tick peak, boundaries and sequence gaps', () => {
+  const readings = [500, 20, 50, 70, 200, 101, 300].map((ms, i) => ({
+    number:i + (i >= 4 ? 2 : 1), time:i * 100, ms, slot:0,
+  }));
+  const summary = metrics.summarizeTickGraph(readings, {start:100, end:500});
+  assert.equal(summary.observedTicks, 5);
+  assert.equal(summary.over50ms, 3);
+  assert.equal(summary.maxTickMs, 200);
+  assert.equal(summary.longestIndividualTicks[0].endUnixMs, 400);
+  assert.equal(summary.longestRunOver50ms, 2);
+  assert.equal(summary.missingBetween, 1);
+  assert.equal(summary.medianMs, 70);
+  assert.equal(metrics.summarizeTickGraph(readings, {start:900,end:1000}), null);
+});
+
 test('isolated slight overruns stay healthy and use the actual sample count', () => {
   const readings = metrics.consistencyReadings({avg:12, max:56.8, count:1200},
     {p95:18, p99:27, overBudget:5, longestRun:1}, true);

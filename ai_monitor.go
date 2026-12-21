@@ -117,7 +117,13 @@ func (d *aiDetectors) detect(app *dashboard, cfg aiConfig, now time.Time) (strin
 	}
 	evidence := app.healthEvidence(h)
 	if h.Live {
-		evidence["performanceTrend"] = healthTrend(h)
+		evidence["performanceTrend"] = sampledTrend(h)
+		// The companion retains its last capture until replaced. Only share
+		// samples that overlap the incident's recent tick window.
+		if p := h.Profile; cfg.InvestigationProfile && p != nil && p.Samples > 0 &&
+			len(p.Top) > 0 && len(h.Samples) > 0 && p.End >= h.Samples[len(h.Samples)-1].Time-60000 {
+			evidence["mainThreadProfile"] = profileEvidence(p)
+		}
 	}
 	if reason == databaseIncident {
 		evidence["database"] = databaseEvidence(db)
@@ -161,6 +167,13 @@ func (a *assistant) monitor(ctx context.Context) {
 	}
 }
 
+// Published snapshots are immutable and never saved with report history.
+type aiInvestigation struct {
+	aiProgress
+	Incident string    `json:"incident"`
+	Start    time.Time `json:"-"`
+}
+
 func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time, reason string, evidence map[string]any) {
 	a.mu.Lock()
 	if !cfg.monitoring() || a.cfg.Revision != cfg.Revision || now.Unix()-a.lastAttempt < 3600 {
@@ -175,7 +188,18 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	}
 	a.lastAttempt = now.Unix()
 	generation := a.generation
+	started := time.Now()
+	a.active = &aiInvestigation{Incident: reason, Start: started}
 	a.mu.Unlock()
+	a.app.live.publish("ai-progress")
+	defer func() {
+		a.mu.Lock()
+		if a.active != nil && a.active.Start == started {
+			a.active = nil
+		}
+		a.mu.Unlock()
+		a.app.live.publish("ai-progress")
+	}()
 	data, _ := json.Marshal(evidence)
 	// Only the monitor's copy uses the investigation override.
 	if cfg.InvestigationModel != "" {
@@ -184,7 +208,20 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	report := aiReport{ID: rand.Text(), Incident: reason, Time: now.UTC(), Evidence: string(data),
 		Model: cfg.Model, Effort: cfg.InvestigationEffort}
 	prompt := "Paper server incident: " + reason + ". Distinguish observations from possible causes. Explain confidence, missing evidence, safe next checks and how to verify recovery. Do not assume the server is still affected.\n" + report.Evidence
-	report.Answer, err = cfg.askWithOptions(generation, []aiMessage{{"user", prompt}}, report.Effort, nil)
+	var last time.Time
+	report.Answer, err = cfg.askProgress(generation, []aiMessage{{"user", prompt}}, report.Effort, nil, func(p aiProgress) {
+		if time.Since(last) < 250*time.Millisecond {
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.active == nil || a.active.Start != started {
+			return
+		}
+		last = time.Now()
+		a.active = &aiInvestigation{aiProgress: p, Incident: reason, Start: started}
+		a.app.live.publish("ai-progress")
+	})
 	notice := "An automatic investigation is ready in Investigations."
 	if err != nil {
 		report.Failed = true

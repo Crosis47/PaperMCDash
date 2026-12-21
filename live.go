@@ -103,7 +103,7 @@ func (app *dashboard) planLive(r *http.Request, authenticated bool) (livePlan, b
 			return p, false
 		}
 		p.allowed = admin
-		p.topics = []string{"investigations"}
+		p.topics = []string{"investigations", "ai-progress"}
 	case "network", "dashboard":
 		p.health = app.console != nil
 		if page == "dashboard" {

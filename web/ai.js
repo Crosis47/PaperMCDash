@@ -181,7 +181,90 @@
     }
   }
   chatModel.onchange = () => { effort.value = ''; };
+  // Show only public provider summaries and confirmed tool events as plain text.
+  function progressView(root, title, elapsed = 0, stop) {
+    const start = performance.now() - elapsed;
+    const heading = element('div', '', 'files-actions');
+    const clock = element('strong'), text = element('div', '', 'ai-partial');
+    const details = element('details', '', 'ai-activity'), caption = element('summary');
+    const notes = element('div', '', 'ai-partial');
+    let state = {}, activities = [];
+    const seconds = () => Math.floor((performance.now() - start) / 1000);
+    function tick() {
+      const action = state.answer ? 'Receiving answer' : state.activity || (state.summary ? 'Receiving summary' : 'Waiting for provider');
+      clock.textContent = title + ' · ' + action + ' · ' + seconds() + 's';
+    }
+    function update(p) {
+      state = p;
+      if (p.activity && !activities.includes(p.activity)) activities.push(p.activity);
+      notes.textContent = [...activities, p.summary].filter(Boolean).join('\n');
+      caption.textContent = p.summary ? 'Provider summary and activity' : 'Provider activity';
+      details.hidden = !notes.textContent;
+      const follow = text.scrollHeight - text.clientHeight - text.scrollTop < 24;
+      text.textContent = p.answer || '';
+      if (follow) text.scrollTop = text.scrollHeight;
+      tick();
+    }
+    heading.append(clock);
+    if (stop) {
+      const button = element('button', 'Stop');
+      button.type = 'button';
+      button.onclick = stop;
+      heading.append(button);
+    }
+    details.append(caption, notes);
+    details.open = true;
+    root.replaceChildren(heading, details, text);
+    root.hidden = false;
+    update({});
+    const timer = setInterval(tick, 1000);
+    return {update, finish() {
+      clearInterval(timer);
+      root.hidden = true;
+      root.replaceChildren();
+      const label = 'Worked for ' + seconds() + 's' + (state.tokens ? ' · ' + state.tokens.toLocaleString() + ' tokens' : '');
+      if (details.hidden) return element('div', label, 'ai-activity');
+      details.open = false;
+      caption.textContent = label + ' · Provider activity';
+      return details;
+    }};
+  }
+
+  async function streamAnswer(body, signal, update) {
+    const response = await dashboardFetch('/api/ai/ask', {
+      method:'POST', signal, headers:{'Content-Type':'application/json', Accept:'application/x-ndjson'},
+      body:JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || 'Request failed (HTTP ' + response.status + ').');
+    }
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) throw new Error('The response ended before the answer was complete.');
+        const lines = (buffer + decoder.decode(value, {stream:true})).split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line) continue;
+          const event = JSON.parse(line);
+          if (event.error) throw new Error(event.error);
+          if (signal.aborted) return;
+          update(event);
+          if (event.done && event.answer) return event.answer;
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
+
+  let current;
   function back() {
+    current?.finish();
+    current = undefined;
     chatModel.disabled = effort.disabled = false;
     controller?.abort();
     controller = pending = undefined;
@@ -192,11 +275,14 @@
     $('ai-outgoing').textContent = status.textContent = '';
   }
   const context = $('ai-context');
+  const tickRange = $('ai-tick-range');
+  let graphSnapshot;
   let selectedLog = '';
   function resetAttachments() {
+    if (tickRange) tickRange.checked = false;
     if (context) context.value = '';
     if (range) range.value = 'none';
-    else $('ai-health').checked = $('ai-trend').checked = $('ai-plugins').checked = false;
+    else $('ai-health').checked = $('ai-trend').checked = $('ai-profile').checked = $('ai-plugins').checked = false;
   }
   function clear() {
     back();
@@ -331,10 +417,15 @@
       const file = attachment();
       const questionText = prompt.value.trim();
       let content = questionText + pageAttachment();
+      if (tickRange?.checked && graphSnapshot) {
+        content += '\n\nSelected tick graph at chat open (observed individual ticks only, may predate the live snapshot)\n' +
+          JSON.stringify(graphSnapshot, null, 2);
+      }
       if (file) content += '\n\nAttached ' + $('file-format').value + ' ' + range.value + '\n' + file.text;
       const messages = await api('preview', {
         revision:config.revision, ...selection, messages:[...history, {role:'user', content}],
         health:!!$('ai-health')?.checked, trend:!!$('ai-trend')?.checked, plugins:!!$('ai-plugins')?.checked,
+        profile:!!$('ai-profile')?.checked,
       }, 'POST', signal);
       if (signal.aborted) return;
       const reviewed = messages.at(-1).content;
@@ -381,14 +472,22 @@
     const {messages, file, redacted, questionText, selection, label, images} = pending;
     send.disabled = true;
     updateImages();
-    status.textContent = 'Waiting for the provider…';
+    preview.hidden = true;
+    status.textContent = '';
+    current = progressView($('ai-progress'), label, 0, () => {
+      back();
+      status.textContent = 'Stopped. Your draft is ready to edit.';
+      prompt.focus();
+    });
+    $('ai-progress').querySelector('button').focus();
     try {
-      const {answer} = await api('ask', {revision:config.revision, ...selection, messages, images}, 'POST', signal);
+      const answer = await streamAnswer({revision:config.revision, ...selection, messages, images}, signal, current.update);
       if (signal.aborted) return;
       history = [...messages, {role:'assistant', content:answer}].slice(-12);
       thread.querySelector('button')?.remove();
       const reply = element('strong', label);
-      thread.append(element('strong', images.length ? 'You · ' + imageLabel(images.length) + ' sent' : 'You'), dashboardMarkdown.render(questionText), reply, dashboardMarkdown.render(answer));
+      thread.append(element('strong', images.length ? 'You · ' + imageLabel(images.length) + ' sent' : 'You'), dashboardMarkdown.render(questionText), reply, current.finish(), dashboardMarkdown.render(answer));
+      current = undefined;
       discardImages();
       prompt.value = '';
       back();
@@ -397,7 +496,13 @@
       thread.scrollTop += reply.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
       prompt.focus();
     } catch (error) {
-      if (!signal.aborted) { send.disabled = false; updateImages(); status.textContent = error.message; }
+      if (!signal.aborted) {
+        current.finish();
+        current = undefined;
+        preview.hidden = send.disabled = false;
+        updateImages();
+        status.textContent = error.message;
+      }
     }
   };
 
@@ -435,6 +540,24 @@
   }
 
   const dialog = $('ai-dialog');
+  const investigating = $('ai-investigating');
+  if (investigating) {
+    let view;
+    livePage.watch('ai-progress', async () => {
+      const {active, elapsed} = await request('/api/ai/progress').catch(error => {
+        view?.finish();
+        view = undefined;
+        throw error;
+      });
+      if (!active) {
+        view?.finish();
+        view = undefined;
+        return;
+      }
+      view ||= progressView(investigating, 'Investigating · ' + active.incident, elapsed);
+      view.update(active);
+    }, 3000);
+  }
   let selectedIncident;
   if (page === 'investigations') {
     const filter = $('incident-filter'), list = $('incident-list'), summary = $('incident-summary');
@@ -541,6 +664,14 @@
     open.onclick = openChat;
     async function openChat(event) {
       if (!event.detail) captureSelection();
+      if (tickRange && !controller) {
+        graphSnapshot = window.dashboardTickRange?.();
+        tickRange.checked = false;
+        tickRange.disabled = !graphSnapshot;
+        $('ai-tick-label').textContent = graphSnapshot
+          ? 'Tick graph at chat open · ' + graphSnapshot.observedTicks + ' ticks · ' + graphSnapshot.maxTickMs.toFixed(1) + ' ms peak'
+          : 'Tick graph unavailable';
+      }
       if ($('detail-ask')) {
         const option = context.querySelector('option[value=plugin]');
         option.disabled = !$('details').open;
@@ -645,6 +776,7 @@
   key.oninput = () => resetModels(model.required ? model.value.trim() : picker.value, investigationModel(), autoEffort.value);
   for (const name of templates.keys()) template.add(new Option(name, name));
   template.onchange = () => {
+    $('ai-investigation-profile').checked = false;
     const [type, url, hint] = templates.get(template.value);
     format.value = type;
     endpoint.value = url;
@@ -654,6 +786,7 @@
     key.placeholder = 'Optional for local models';
   };
   function updateKey() {
+    $('ai-investigation-profile').checked = false;
     resetModels();
     key.value = '';
     key.placeholder = 'Enter a key if required';
@@ -673,10 +806,12 @@
       resetModels(config.model, config.investigationModel, config.investigationEffort);
       if (hasKey) key.placeholder = 'Saved • leave blank to keep';
     }
+    $('ai-no-stream').checked = !!config.noStream;
     $('ai-editor').checked = config.editor;
     for (const [box, checked, available] of [[monitor, config.monitor, healthAvailable],
       [$('ai-memory'), config.memory, healthAvailable], [$('ai-log-incidents'), config.logIncidents, logAvailable],
-      [$('ai-database'), config.database, databaseAvailable]]) {
+      [$('ai-database'), config.database, databaseAvailable],
+      [$('ai-investigation-profile'), config.investigationProfile, healthAvailable]]) {
       box.checked = !!checked;
       box.disabled = !available && !checked;
     }
@@ -705,7 +840,8 @@
       await api('settings', remove ? {revision:config.revision} : {
         ...providerFields(), model:model.required ? model.value.trim() : picker.value,
         investigationModel:investigationModel(), investigationEffort:autoEffort.value,
-        editor:$('ai-editor').checked, monitor:monitor.checked,
+        investigationProfile:$('ai-investigation-profile').checked,
+        noStream:$('ai-no-stream').checked, editor:$('ai-editor').checked, monitor:monitor.checked,
         memory:$('ai-memory').checked, logIncidents:$('ai-log-incidents').checked, database:$('ai-database').checked,
       }, remove ? 'DELETE' : 'PUT');
       await load();

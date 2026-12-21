@@ -30,7 +30,19 @@ type tickConsistency struct {
 	LongestRun int     `json:"longestRun"`
 }
 
+type tickInterval struct {
+	Start      int64   `json:"start"`
+	Count      int     `json:"count"`
+	OverBudget int     `json:"overBudget"`
+	MaxMS      float64 `json:"maxMs"`
+	PeakEnd    int64   `json:"peakEnd"`
+}
+
 type tickStats struct {
+	JavaMajor   int              `json:"javaMajor,omitempty"`
+	InitialHeap int64            `json:"initialHeap,omitempty"`
+	Processors  int              `json:"processors,omitempty"`
+	Intervals   []tickInterval   `json:"intervals,omitempty"`
 	Consistency *tickConsistency `json:"consistency,omitempty"`
 	Instant     float64          `json:"instant"`
 	TPS5        float64          `json:"tps5"`
@@ -72,6 +84,9 @@ func (s *tickStats) valid(p healthPoint) bool {
 			s.Consistency = nil
 		}
 	}
+	if len(s.Intervals) > 0 && !s.validIntervals(p.Time) {
+		s.Intervals = nil
+	}
 	var prev, number int64
 	for _, t := range s.Ticks {
 		if t.Number <= number || t.Time < prev || t.Time > p.Time || t.MS < 0 {
@@ -81,6 +96,27 @@ func (s *tickStats) valid(p healthPoint) bool {
 		number = t.Number
 	}
 	return true
+}
+
+func (s *tickStats) validIntervals(last int64) bool {
+	if len(s.Intervals) > 7 {
+		return false
+	}
+	var previous int64
+	var peak float64
+	var count, slow int
+	for _, b := range s.Intervals {
+		if b.Start <= previous || b.Start%10000 != 0 || b.PeakEnd < b.Start || b.PeakEnd-b.Start >= 10000 ||
+			b.PeakEnd > last || last-b.PeakEnd > 75000 || b.Count < 1 || b.Count > 2048 ||
+			b.OverBudget < 0 || b.OverBudget > b.Count || b.MaxMS < 0 || (b.MaxMS > 50) != (b.OverBudget > 0) {
+			return false
+		}
+		previous = b.Start
+		count += b.Count
+		slow += b.OverBudget
+		peak = max(peak, b.MaxMS)
+	}
+	return count == s.Windows[2].Count && peak == s.Windows[2].Max && (s.Consistency == nil || slow == s.Consistency.OverBudget)
 }
 
 func (c *paperConsole) currentHealth() (healthReport, error) {
