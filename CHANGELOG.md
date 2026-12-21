@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.48] - 2026-12-21
+
 ### Added
 
 - Admins can dismiss stale plugin installs from pending updates and review them under **Dismissed attempts** without changing JARs or backups.
@@ -481,7 +483,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.47...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.48...HEAD
+[0.2.0-beta.48]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.47...v0.2.0-beta.48
 [0.2.0-beta.47]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.46...v0.2.0-beta.47
 [0.2.0-beta.46]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.45...v0.2.0-beta.46
 [0.2.0-beta.45]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.44...v0.2.0-beta.45
