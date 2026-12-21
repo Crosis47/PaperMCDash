@@ -7,10 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.42] - 2026-12-21
+
 ### Added
 
 - Stream Ask AI replies with elapsed time, Stop, and provider activity, summaries and token counts when available. Follow automatic investigations live on Ask AI and Investigations.
-
 - Opt in to sharing recent sampled plugin and method names with automatic investigations under Ask AI → Provider settings.
 
 ### Changed
@@ -439,7 +440,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.41...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.42...HEAD
+[0.2.0-beta.42]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.41...v0.2.0-beta.42
 [0.2.0-beta.41]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.40...v0.2.0-beta.41
 [0.2.0-beta.40]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.39...v0.2.0-beta.40
 [0.2.0-beta.39]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.38...v0.2.0-beta.39
