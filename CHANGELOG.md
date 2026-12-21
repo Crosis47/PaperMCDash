@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.46] - 2026-12-21
+
 ### Added
 
 - Opt in to server knowledge suggestions from Ask AI replies and investigations. Review and edit proposed facts before saving shared notes.
@@ -466,7 +468,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.45...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.46...HEAD
+[0.2.0-beta.46]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.45...v0.2.0-beta.46
 [0.2.0-beta.45]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.44...v0.2.0-beta.45
 [0.2.0-beta.44]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.43...v0.2.0-beta.44
 [0.2.0-beta.43]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.42...v0.2.0-beta.43
