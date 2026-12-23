@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.49] - 2026-12-23
+
 ### Changed
 
 - Ask AI and investigations can wait up to one hour for a response. Live Pooler connections send a WebSocket ping every 15 seconds and stay available for 30 minutes between turns.
@@ -492,7 +494,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.48...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.49...HEAD
+[0.2.0-beta.49]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.48...v0.2.0-beta.49
 [0.2.0-beta.48]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.47...v0.2.0-beta.48
 [0.2.0-beta.47]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.46...v0.2.0-beta.47
 [0.2.0-beta.46]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.45...v0.2.0-beta.46
