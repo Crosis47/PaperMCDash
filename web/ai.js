@@ -163,7 +163,7 @@
     continuity.textContent = !native.checked ? 'HTTP · Review recent text with each question.' :
       compacted ? 'Pooler will receive its encrypted context with your next question. Earlier details may be missing.' :
       liveSession ? 'Live context · Only your new question and attachments will be sent. Pooler may still use earlier images and text.' :
-      'New connection · Review recent text to start. Pooler can use prior attachments while connected. Idle sessions expire after 10 minutes.';
+      'New connection · Review recent text to start. Pooler can use prior attachments while connected. Idle sessions expire after 30 minutes.';
   }
   function disconnect() {
     if (liveSession) {

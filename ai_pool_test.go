@@ -10,10 +10,38 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
 )
+
+func TestPoolKeepalive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		count := 0
+		go poolKeepalive(ctx, func(check context.Context) error {
+			count++
+			if count > 180 {
+				<-check.Done()
+				return check.Err()
+			}
+			return nil
+		}, stop)
+		synctest.Wait()
+		time.Sleep(45*time.Minute + time.Second)
+		synctest.Wait()
+		if count != 180 || ctx.Err() != nil {
+			t.Fatalf("45 minutes: %d pings, %v", count, ctx.Err())
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if count != 181 || ctx.Err() == nil {
+			t.Fatal("unanswered ping did not close the connection")
+		}
+	})
+}
 
 func TestPoolContinuity(t *testing.T) {
 	app := aiFixture(t)

@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"time"
 )
@@ -131,6 +133,9 @@ func (c aiConfig) readAIResponse(body io.Reader, notify func(aiProgress)) (strin
 	reader := bufio.NewReader(io.LimitReader(body, 8<<20))
 	for {
 		b, err := reader.Peek(1)
+		if err != nil && err != io.EOF {
+			return "", providerReadError(err)
+		}
 		if err != nil {
 			return "", errAIStream
 		}
@@ -142,7 +147,10 @@ func (c aiConfig) readAIResponse(body io.Reader, notify func(aiProgress)) (strin
 	if b, _ := reader.Peek(1); b[0] == '{' {
 		var reply aiReply
 		raw, err := io.ReadAll(io.LimitReader(reader, 2<<20))
-		if err != nil || json.Unmarshal(raw, &reply) != nil {
+		if err != nil {
+			return "", providerReadError(err)
+		}
+		if json.Unmarshal(raw, &reply) != nil {
 			return "", errAIStream
 		}
 		if err := s.complete(reply); err != nil {
@@ -183,8 +191,15 @@ func (s *aiStream) events(r io.Reader) error {
 	var data bytes.Buffer
 	var showedAnswer, showedSummary bool
 	var lastActivity string
-	for scan.Scan() {
-		line := scan.Text()
+	for {
+		line := ""
+		if scan.Scan() {
+			line = scan.Text()
+		} else if scan.Err() != nil || data.Len() == 0 {
+			break
+		}
+		// Some providers close after the last data line without a blank
+		// separator. Dispatch it at clean EOF, still requiring completion.
 		field, value, _ := strings.Cut(line, ":")
 		value = strings.TrimPrefix(value, " ")
 		switch field {
@@ -230,13 +245,28 @@ func (s *aiStream) events(r io.Reader) error {
 			s.last = time.Now()
 		}
 	}
-	if !s.finished && s.answer.Len() > 0 {
-		return errors.New("The provider stream ended before confirming completion. Check the provider and proxy before retrying.")
+	if err := scan.Err(); err != nil {
+		return providerReadError(err)
 	}
-	if scan.Err() != nil || !s.finished {
-		return errAIStream
+	if !s.finished {
+		return errors.New("The provider stream ended without a completion event. Check the API format and proxy.")
 	}
 	return nil
+}
+
+// Transport errors can contain private endpoint details. Report only the category.
+func providerReadError(err error) error {
+	var network net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return errors.New("The provider request was canceled.")
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		return errors.New("The provider request timed out before completion. Try a lower reasoning effort or check proxy timeouts.")
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return errors.New("The provider connection closed unexpectedly during the response. Check provider and proxy logs.")
+	default:
+		return errors.New("Could not read the provider response. Check the connection and provider logs.")
+	}
 }
 
 // Only decode public answer text, explicit summaries and known activity types.

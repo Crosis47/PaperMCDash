@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,6 +68,36 @@ data: [DONE]
 				t.Fatalf("%q %+v %v", got, last, err)
 			}
 		})
+	}
+}
+
+func TestAIStreamTerminalFrameAndReadFailures(t *testing.T) {
+	cfg := aiConfig{Format: "responses"}
+	const delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}\n\n"
+	const done = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}"
+	for _, suffix := range []string{"", "\n", "\r\n"} {
+		answer, err := cfg.readAIResponse(strings.NewReader(delta+done+suffix), nil)
+		if err != nil || answer != "answer" {
+			t.Fatalf("terminal frame %q: %q %v", suffix, answer, err)
+		}
+	}
+	for cause, want := range map[error]string{
+		context.DeadlineExceeded:       "timed out",
+		context.Canceled:               "canceled",
+		io.ErrUnexpectedEOF:            "closed unexpectedly",
+		io.EOF:                         "without a completion event",
+		fmt.Errorf("private endpoint"): "Could not read",
+	} {
+		r, w := io.Pipe()
+		go func() {
+			io.WriteString(w, delta)
+			w.CloseWithError(cause)
+		}()
+		answer, err := cfg.readAIResponse(r, nil)
+		r.Close()
+		if answer != "" || err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "private") {
+			t.Fatalf("cause %v: %q %v", cause, answer, err)
+		}
 	}
 }
 
@@ -138,13 +169,13 @@ func TestAIQuietStream(t *testing.T) {
 		send, closeWriter := aiStreamWriter(ctx, w, cancel)
 		defer closeWriter()
 		send(aiProgress{Answer: "start"})
-		time.Sleep(21*time.Minute + time.Second)
+		time.Sleep(45*time.Minute + time.Second)
 		synctest.Wait()
-		if ctx.Err() != nil || strings.Count(w.Body.String(), "\n") != 85 {
+		if ctx.Err() != nil || strings.Count(w.Body.String(), "\n") != 181 {
 			t.Fatalf("quiet stream ended or lost keepalives: %v %q", ctx.Err(), w.Body.String())
 		}
 		send(aiProgress{Answer: "finish"})
-		time.Sleep(9 * time.Minute)
+		time.Sleep(15 * time.Minute)
 		synctest.Wait()
 		if context.Cause(ctx) != errAIDuration {
 			t.Fatal(context.Cause(ctx))

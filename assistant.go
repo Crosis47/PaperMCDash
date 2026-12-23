@@ -270,9 +270,10 @@ func (a *assistant) prepare(q aiQuestion, preview *aiPreview) ([]aiMessage, erro
 	return q.Messages, nil
 }
 
-const aiStreamLimit = 30 * time.Minute
+const aiStreamLimit = time.Hour
+const aiKeepaliveInterval = 15 * time.Second
 
-var errAIDuration = errors.New("The request exceeded the 30-minute time limit. Check the provider before retrying.")
+var errAIDuration = errors.New("The request exceeded the one-hour time limit. Check the provider before retrying.")
 
 // Quiet reasoning can last many minutes. Blank NDJSON lines keep the browser
 // connection alive without changing the displayed answer or polling the model.
@@ -298,7 +299,7 @@ func aiStreamWriter(ctx context.Context, w http.ResponseWriter, cancel context.C
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(15 * time.Second)
+		ticker := time.NewTicker(aiKeepaliveInterval)
 		defer ticker.Stop()
 		for {
 			select {

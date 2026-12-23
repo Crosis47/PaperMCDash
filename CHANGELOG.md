@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Ask AI and investigations can wait up to one hour for a response. Live Pooler connections send a WebSocket ping every 15 seconds and stay available for 30 minutes between turns.
+
+### Fixed
+
+- The dashboard recognizes a final completion event when a provider closes the stream without a trailing blank line.
+- Interrupted investigations preserve partial answers marked as incomplete and distinguish timeouts, dropped connections and missing completion events.
+
 ## [0.2.0-beta.48] - 2026-12-21
 
 ### Added

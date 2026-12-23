@@ -140,6 +140,31 @@ func TestAIHistoryLifecycle(t *testing.T) {
 	}
 }
 
+func TestInvestigationKeepsSafePartialAnswer(t *testing.T) {
+	app := aiFixture(t)
+	a := app.assistant
+	ctx := t.Context()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"Start "}`)
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `data: {"type":"response.output_text.delta","delta":"tail secretkey sec"}`)
+		fmt.Fprintln(w)
+	}))
+	defer provider.Close()
+	t.Setenv("PPU_AI_TRUSTED_ENDPOINT", provider.URL)
+	if err := a.save(ctx, aiConfig{Format: "responses", Endpoint: provider.URL, Key: "secretkey", Model: "mock", Memory: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	a.investigate(ctx, a.cfg, time.Now(), memoryIncident, nil)
+	if err := app.loadAssistant(); err != nil {
+		t.Fatal(err)
+	}
+	report := app.assistant.latest
+	if !report.Failed || !strings.Contains(report.Answer, "without a completion event") || !strings.HasSuffix(report.Answer, "**Incomplete answer**\n\nStart tail [redacted]") {
+		t.Fatalf("unexpected saved report: %q", report.Answer)
+	}
+}
+
 func TestInvestigationLimitAndFailedRequest(t *testing.T) {
 	app := aiFixture(t)
 	a := app.assistant

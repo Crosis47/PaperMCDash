@@ -224,7 +224,9 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	report, prompt := prepareInvestigation(cfg, now, reason, evidence, prior)
 	cfg.Model = report.Model
 	var last time.Time
-	report.Answer, err = cfg.askProgress(generation, []aiMessage{{"user", prompt}}, report.Effort, nil, func(p aiProgress) {
+	var partial string
+	report.Answer, err = cfg.askInvestigation(generation, prompt, report.Effort, func(p aiProgress) {
+		partial = cfg.visibleAnswer(p.Answer)
 		if time.Since(last) < 250*time.Millisecond {
 			return
 		}
@@ -234,7 +236,7 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 			return
 		}
 		last = time.Now()
-		p.Answer = cfg.visibleAnswer(p.Answer)
+		p.Answer = partial
 		a.active = &aiInvestigation{aiProgress: p, Incident: reason, Start: started}
 		a.app.live.publish("ai-progress")
 	})
@@ -245,6 +247,9 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	if err != nil {
 		report.Failed = true
 		report.Answer = err.Error()
+		if text := strings.TrimSpace(partial); text != "" && len(text) <= 64<<10 {
+			report.Answer += "\n\n**Incomplete answer**\n\n" + text
+		}
 		notice = "An automatic investigation failed. Check Investigations for details."
 	}
 	a.mu.Lock()

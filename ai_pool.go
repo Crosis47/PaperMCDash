@@ -100,7 +100,7 @@ func (a *assistant) parkPool(s *poolSession) string {
 	}
 	id := rand.Text()
 	a.pool[id] = s
-	s.idle = time.AfterFunc(10*time.Minute, func() { a.releasePool(s.owner, id) })
+	s.idle = time.AfterFunc(30*time.Minute, func() { a.releasePool(s.owner, id) })
 	return id
 }
 
@@ -147,7 +147,9 @@ func (a *assistant) dialPool(ctx, generation context.Context, cfg aiConfig, owne
 			}
 		}
 	})
-	// Continue reading between turns to handle ping and close frames.
+	// Keep the same heartbeat across turns. Only user activity renews idle expiry.
+	go poolKeepalive(life, conn.Ping, closeSession)
+	// Continue reading between turns to handle ping, pong and close frames.
 	go func() {
 		defer closeSession()
 		for {
@@ -170,6 +172,25 @@ func (a *assistant) dialPool(ctx, generation context.Context, cfg aiConfig, owne
 		}
 	}()
 	return s, nil
+}
+
+func poolKeepalive(ctx context.Context, ping func(context.Context) error, closeSession func()) {
+	ticker := time.NewTicker(aiKeepaliveInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			check, cancel := context.WithTimeout(ctx, 45*time.Second)
+			err := ping(check)
+			cancel()
+			if err != nil {
+				closeSession()
+				return
+			}
+		}
+	}
 }
 
 func (s *poolSession) frame(cfg aiConfig, q aiQuestion, messages []aiMessage, images []string) ([]byte, error) {

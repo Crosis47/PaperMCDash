@@ -84,7 +84,7 @@ func (a *assistant) simulateIncident(w http.ResponseWriter, r *http.Request, cfg
 	defer stop()
 	send(aiProgress{})
 	var latest aiProgress
-	answer, err := cfg.askProgress(ctx, []aiMessage{{"user", prompt}}, report.Effort, nil, func(p aiProgress) { latest = p; send(p) })
+	answer, err := cfg.askInvestigation(ctx, prompt, report.Effort, func(p aiProgress) { latest = p; send(p) })
 	if ctx.Err() != nil {
 		send(map[string]string{"error": "Simulation canceled."})
 		return

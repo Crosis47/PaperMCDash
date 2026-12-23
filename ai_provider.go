@@ -222,11 +222,11 @@ func validEffort(format, effort string) bool {
 }
 
 func (c aiConfig) askWithOptions(ctx context.Context, messages []aiMessage, effort string, images []string) (string, error) {
-	return c.askProgress(ctx, messages, effort, images, nil)
+	return c.askHTTP(ctx, messages, effort, images, nil, 90*time.Second)
 }
 
-func (c aiConfig) askProgress(ctx context.Context, messages []aiMessage, effort string, images []string, progress func(aiProgress)) (string, error) {
-	return c.askHTTP(ctx, messages, effort, images, progress, 90*time.Second)
+func (c aiConfig) askInvestigation(ctx context.Context, prompt, effort string, progress func(aiProgress)) (string, error) {
+	return c.askHTTP(ctx, []aiMessage{{"user", prompt}}, effort, nil, progress, aiStreamLimit)
 }
 
 func (c aiConfig) askHTTP(ctx context.Context, messages []aiMessage, effort string, images []string, progress func(aiProgress), timeout time.Duration) (string, error) {
@@ -281,6 +281,9 @@ func (c aiConfig) askHTTP(ctx context.Context, messages []aiMessage, effort stri
 	c.authorize(req)
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return "", providerReadError(err)
+		}
 		return "", errors.New("Provider unavailable. Check the endpoint, network and timeout.")
 	}
 	defer resp.Body.Close()
