@@ -4111,7 +4111,7 @@ function setupSpikeProfiler() {
       const title = [p.thread,p.plugin,p.event === 'wall' ? p.state : p.event === 'LockOwnerSample' ? 'Lock owner · '+p.state : p.event,p.frames.at(-1),
         t.overlapMs ? millis(t.overlapMs)+' overlap' : t.hits+' samples'].filter(Boolean).join(' · ');
       box.append(element('summary', title), element('p', millis(t.offsetMs)+' to '+millis(t.lastMs)+' from tick start'+
-        (p.owner ? ' · lock owner thread '+p.owner : '')+(t.sampledCpuMs ? ' · estimated CPU '+millis(t.sampledCpuMs) : ''),'directory'),
+        (p.lockInfoUnavailable ? ' · lock information unavailable' : p.owner ? ' · lock owner thread '+p.owner : '')+(t.sampledCpuMs ? ' · estimated CPU '+millis(t.sampledCpuMs) : ''),'directory'),
         element('pre',p.frames.join('\n  → ')));
       paths.append(box);
     }

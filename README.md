@@ -195,6 +195,14 @@ The companion samples the main thread at roughly 10 ms intervals during ticks. J
 
 **Bundled Spark integration**
 
+**Optional hybrid sampling**
+
+The default `spike-sampling-mode: detailed` requests thread and lock details on every eligible poll. Set `spike-sampling-mode: hybrid` and run `dashreload` to try early stack-only capture. Switch back to `detailed` the same way. Changing the mode or threshold keeps the archive and JFR stream running.
+
+Both modes skip the first 3 ms and idle time between ticks. Hybrid uses a stack-only sample for a runnable thread until `spike-escalation-ms: 30` (integer, 3–50). At or after that age, or when a poll observes blocking or waiting, it requests full thread details. Repeated observations of the same wait capture the owner stack once per tick. An owner may change what it is doing during that wait. State and stack reads can also miss brief transitions. Only the nearest 48 frames are retained, although Java can allocate the entire stack first.
+
+Use an updated dashboard to see the unavailable-lock marker. When both phases exist, the archive prioritizes the earliest lightweight stack and a detailed path, favoring one with a lock owner. AI sharing still uses the existing limits of two wall paths per tick and a byte budget. Compare equivalent workloads for allocation, CPU, tail tick times and attribution before adopting hybrid.
+
 When `spike-profiler` is enabled, the companion reads [Spark](https://docs.papermc.io/paper/profiling/) locally if available. The public Spark API supplies 10-second TPS and average and peak MSPT near capture time. With a compatible background execution sampler, expand **Spark background profile** for up to five server-thread methods ranked by approximate self sample share. These are aggregates over the displayed portion of Spark’s one-minute window. Use the per-tick stack and waits to determine which activity actually coincided with the spike. A method can appear in the same window without running during the slow tick.
 
 The call tree uses a best-effort read-only adapter to Paper’s bundled Spark internals. Versions, sampler engines and thread grouping can differ. If Spark is disabled, incompatible or occupied by a manual profile, the companion continues collecting tick data. It never starts, stops or exports Spark profiles. Some engines publish after a window rotates. The companion checks again for up to two minutes, without resending earlier AI requests. Spark method names follow the slow tick call-path sharing choice. Timing-only automatic investigations omit them.
@@ -608,6 +616,8 @@ The dashboard shows the list to admins and direct localhost users on installatio
 **Server health → Network bandwidth** shows incoming and outgoing traffic in bits per second over the selected range, initially two minutes. The companion samples network counters about once per second on the Paper host or container. The solid blue and dashed orange lines share a scale set by the highest rate in either direction.
 
 The totals include other applications using the same interfaces. Loopback is excluded. Virtual adapters and bridges can count traffic more than once. The graph appears after two usable counter readings and stays hidden on older companions or systems without supported counters. Counter resets and interface changes leave gaps. Interface names stay local.
+
+On Linux the companion reads `/proc/net/dev` in the server's network namespace, with `/sys/class/net` as a fallback. Windows and other platforms refresh cached OSHI counters and check for new adapters about every 30 seconds. No configuration changes are needed. See the [bandwidth benchmark](companion/BANDWIDTH.md) for measurements and reproduction steps.
 
 Open **Network** for the host graph and a breakdown of traffic. Only users with player roster access can view the following details. Use the matching companion and restart Paper after updating it.
 

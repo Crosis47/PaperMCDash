@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 record CompanionConfig(int version, boolean playerTraffic, boolean pluginSockets, boolean autoProfile, boolean spikeProfiler,
+                       SpikeRecorder.Sampling sampling,
                        boolean planHistory, boolean excludeLan, URI endpoint) {
     record Loaded(CompanionConfig settings, Path backup) {}
 
@@ -56,12 +57,19 @@ record CompanionConfig(int version, boolean playerTraffic, boolean pluginSockets
             if (!existing.containsKey(key)) merged.put(key, entry.getValue());
             if (!entry.getValue().getClass().isInstance(merged.get(key))) {
                 throw new IOException("Invalid " + key + ". Expected " +
-                        (entry.getValue() instanceof Boolean ? "true or false." : "a string."));
+                        (entry.getValue() instanceof Boolean ? "true or false." : entry.getValue() instanceof Integer ? "an integer." : "a string."));
             }
         }
         merged.put("config-version", current);
+        String mode = (String) merged.get("spike-sampling-mode");
+        if (!mode.equals("detailed") && !mode.equals("hybrid"))
+            throw new IOException("Expected detailed or hybrid for spike-sampling-mode.");
+        int escalation = (int) merged.get("spike-escalation-ms");
+        if (escalation < 3 || escalation > 50)
+            throw new IOException("Expected spike-escalation-ms between 3 and 50.");
         var settings = new CompanionConfig(current, (boolean) merged.get("player-traffic"),
                 (boolean) merged.get("plugin-sockets"), (boolean) merged.get("auto-profile"), Boolean.TRUE.equals(merged.get("spike-profiler")),
+                new SpikeRecorder.Sampling(mode.equals("hybrid"), escalation),
                 (boolean) merged.get("plan-history"), (boolean) merged.get("exclude-lan-ping"),
                 LiveConnection.endpoint((String) merged.get("live-url")));
         if (!fresh && merged.equals(existing)) return new Loaded(settings, null);

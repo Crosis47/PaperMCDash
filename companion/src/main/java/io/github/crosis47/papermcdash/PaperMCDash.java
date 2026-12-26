@@ -128,9 +128,12 @@ public final class PaperMCDash extends JavaPlugin implements Listener {
             if (old != null) worker.execute(old::close);
             if (settings.spikeProfiler()) {
                 var recorder = new SpikeRecorder(folder, getServer().getPluginManager().getPlugins(), getLogger());
+                recorder.sampling(settings.sampling());
                 worker.execute(recorder::start);
                 spikes = recorder;
             }
+        } else if (spikes != null) {
+            spikes.sampling(settings.sampling());
         }
         boolean usePlan = settings.planHistory() && getServer().getPluginManager().isPluginEnabled("Plan");
         if (usePlan && plan == null) plan = new PlanHistory(getLogger());

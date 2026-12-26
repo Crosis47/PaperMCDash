@@ -17,6 +17,22 @@ class CompanionConfigTest {
         }
     }
 
+    @Test void samplingSettings() throws IOException {
+        Path file = folder.resolve("config.yml");
+        Files.writeString(file, "spike-profiler: true\n");
+        var migrated = CompanionConfig.load(file, defaults()).settings();
+        assertTrue(migrated.spikeProfiler());
+        assertEquals(new SpikeRecorder.Sampling(false, 30), migrated.sampling());
+        Files.writeString(file, "spike-sampling-mode: hybrid\nspike-escalation-ms: 21\n");
+        assertEquals(new SpikeRecorder.Sampling(true, 21), CompanionConfig.load(file, defaults()).settings().sampling());
+        for (String bad : new String[]{"spike-sampling-mode: auto", "spike-escalation-ms: 2",
+                "spike-escalation-ms: 51", "spike-escalation-ms: '30'"}) {
+            Files.writeString(file, bad);
+            assertThrows(IOException.class, () -> CompanionConfig.load(file, defaults()));
+            assertEquals(bad, Files.readString(file));
+        }
+    }
+
     @Test void newAndCurrentFilesAreNotRewritten() throws IOException {
         Path file = folder.resolve("config.yml");
         var first = CompanionConfig.load(file, defaults());

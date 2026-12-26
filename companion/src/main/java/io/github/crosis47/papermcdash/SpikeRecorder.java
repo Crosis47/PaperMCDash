@@ -19,7 +19,22 @@ import java.util.logging.Logger;
 final class SpikeRecorder implements AutoCloseable {
     record Mark(long number, long start, long nanos, long cpu) {}
     record End(Mark mark, long end, double ms, Double cpuMs) {}
-    record PathSample(String thread, String state, String event, String plugin, List<String> frames, Long owner) {}
+    record PathSample(String thread, String state, String event, String plugin, List<String> frames, Long owner,
+                      boolean lockInfoUnavailable) {
+        PathSample(String thread, String state, String event, String plugin, List<String> frames, Long owner) {
+            this(thread, state, event, plugin, frames, owner, false);
+        }
+    }
+    record Sampling(boolean hybrid, int escalationMs) {
+        boolean lightweight(long age, Thread.State state) {
+            return hybrid && age < escalationMs * 1_000_000L && state == Thread.State.RUNNABLE;
+        }
+    }
+    private record Blocker(long owner, String state, String lock, long blockedCount, long waitedCount) {}
+    private Blocker captured;
+    private volatile Sampling sampling = new Sampling(false, 30);
+
+    void sampling(Sampling settings) { sampling = settings; }
     record Hit(long start, long end, long tick, PathSample path, double cpu) {}
     record Trace(PathSample path, int hits, double offsetMs, double lastMs, double overlapMs, double sampledCpuMs) {}
     record Spike(long number, long time, double ms, Double cpuMs, double gcMs, boolean jfr,
@@ -27,7 +42,8 @@ final class SpikeRecorder implements AutoCloseable {
     record Archive(long updated, boolean jfr, List<Spike> spikes) {}
 
     private final SparkContext spark = new SparkContext();
-    private final long main = Thread.currentThread().threadId();
+    private final Thread serverThread = Thread.currentThread();
+    private final long main = serverThread.threadId();
     private final ThreadMXBean bean = ManagementFactory.getThreadMXBean();
     private final Map<String,String> owners = new HashMap<>();
     private final SqlAttribution packages = new SqlAttribution();
@@ -105,34 +121,55 @@ final class SpikeRecorder implements AutoCloseable {
         }
         return value.substring(0, Math.min(value.length(), 160));
     }
-    private void sample() {
+    void sample() {
         Mark m = active;
-        if (m == null || System.nanoTime() - m.nanos < 3_000_000) return;
+        if (m == null) return;
+        long age = System.nanoTime() - m.nanos;
+        if (age < 3_000_000) return;
+        Sampling mode = sampling;
         try {
-            var info = bean.getThreadInfo(main, 48);
+            StackTraceElement[] frames = null;
+            if (mode.hybrid && mode.lightweight(age, serverThread.getState())) {
+                frames = serverThread.getStackTrace();
+                if (active != m) return;
+                // A wait may have begun while the stack was being copied.
+                if (!mode.lightweight(System.nanoTime() - m.nanos, serverThread.getState())) frames = null;
+            }
+            var info = frames == null ? bean.getThreadInfo(main, 48) : null;
+            if (info != null) frames = info.getStackTrace();
             long cpu = m.cpu < 0 ? -1 : bean.getThreadCpuTime(main);
             long at = System.currentTimeMillis();
-            if (info == null || active != m || info.getStackTrace().length == 0) return;
+            if (frames == null || frames.length == 0 || active != m) return;
+            if (last != m) captured = null;
             long previous = last == m ? lastCpu : m.cpu;
             last = m;
             lastCpu = cpu;
-            var path = stack(info, "main", "wall");
+            var path = stack(frames, info, "main", "wall");
             events.offer(new Hit(at, at, m.number, path, previous >= 0 && cpu > previous ? (cpu - previous)/1e6 : 0));
-            if (path.owner != null && path.owner != main) {
-                var owner = bean.getThreadInfo(path.owner, 48);
-                long ownerAt = System.currentTimeMillis();
-                if (active == m && owner != null && owner.getStackTrace().length > 0) {
-                    events.offer(new Hit(ownerAt, ownerAt, m.number,
-                            stack(owner, "worker-" + path.owner, "LockOwnerSample"), 0));
-                }
+            if (path.owner == null || path.owner == main) {
+                captured = null;
+                return;
+            }
+            Blocker blocker = mode.hybrid ? new Blocker(path.owner, path.state, info.getLockName(),
+                    info.getBlockedCount(), info.getWaitedCount()) : null;
+            if (blocker != null && blocker.equals(captured)) return;
+            captured = null;
+            if (active != m) return;
+            var owner = bean.getThreadInfo(path.owner, 48);
+            long ownerAt = System.currentTimeMillis();
+            if (active == m && owner != null && owner.getStackTrace().length > 0) {
+                if (events.offer(new Hit(ownerAt, ownerAt, m.number,
+                        stack(owner.getStackTrace(), owner, "worker-" + path.owner, "LockOwnerSample"), 0)))
+                    captured = blocker;
             }
         } catch (RuntimeException ignored) { /* Thread may disappear during shutdown. */ }
     }
 
-    private PathSample stack(java.lang.management.ThreadInfo info, String thread, String event) {
+    private PathSample stack(StackTraceElement[] stack, java.lang.management.ThreadInfo info, String thread, String event) {
         var frames = new ArrayList<String>();
         String plugin = null;
-        for (var frame : info.getStackTrace()) {
+        for (int i = 0; i < Math.min(48, stack.length); i++) {
+            var frame = stack[i];
             String type = frame.getClassName();
             frames.add(label(type + "." + frame.getMethodName()));
             if (plugin == null) {
@@ -142,8 +179,8 @@ final class SpikeRecorder implements AutoCloseable {
             }
         }
         Collections.reverse(frames);
-        return new PathSample(thread, info.getThreadState().name(), event, label(plugin), frames,
-                info.getLockOwnerId() > 0 ? info.getLockOwnerId() : null);
+        return new PathSample(thread, info == null ? "RUNNABLE" : info.getThreadState().name(), event, label(plugin), frames,
+                info != null && info.getLockOwnerId() > 0 ? info.getLockOwnerId() : null, info == null);
     }
 
     private void recordEvent(RecordedEvent event) {
@@ -199,11 +236,21 @@ final class SpikeRecorder implements AutoCloseable {
         var blockers = new HashSet<String>();
         for (var path : paths.keySet()) if (path.thread.equals("main") && path.owner != null) blockers.add("worker-" + path.owner);
         var top = new ArrayList<Trace>();
+        // Reserve room for the onset and the strongest detailed path even on long stalls.
+        var early = paths.values().stream().filter(t -> t.path.lockInfoUnavailable)
+                .min(Comparator.comparingDouble(Trace::offsetMs)).orElse(null);
+        if (early != null) {
+            top.add(early);
+            paths.values().stream().filter(t -> t.path.event.equals("wall") && !t.path.lockInfoUnavailable)
+                    .max(Comparator.comparing((Trace t) -> t.path.owner != null).thenComparingInt(Trace::hits))
+                    .ifPresent(top::add);
+        }
+        for (Trace trace : top) paths.remove(trace.path);
         for (String group : List.of("wall","event","worker")) {
             paths.values().stream().filter(t -> group.equals(t.path.thread.equals("main") ?
                     (t.path.event.equals("wall") ? "wall" : "event") : "worker"))
                     .sorted(Comparator.comparingDouble((Trace t) -> (blockers.contains(t.path.thread) ? 100000 : 0) + t.overlapMs + t.hits).reversed())
-                    .limit(group.equals("wall") ? 8 : 4).forEach(top::add);
+                    .limit(group.equals("wall") ? 8 - top.size() : 4).forEach(top::add);
         }
         return new Spike(tick.mark.number,end,tick.ms,tick.cpuMs,gc,jfr,
                 metrics.neighbors(tick.mark.number,true),metrics.neighbors(tick.mark.number,false),spark,top);

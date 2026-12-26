@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Optional hybrid tick sampling captures early runnable stacks and switches to detailed sampling at 30 ms by default or when the thread blocks or waits. Detailed mode remains the default and is recommended for investigations because hybrid can miss changes in a lock owner's stack during a single wait.
+- The dashboard marks samples without lock information and reserves room for early and detailed evidence when sharing tick profiles with AI investigations.
+
+### Changed
+
+- The companion reads Linux bandwidth counters in bulk and refreshes cached network adapters on other platforms. The sampling interval and chart history are unchanged. No configuration changes are required.
+
 ## [0.2.0-beta.49] - 2026-12-23
 
 ### Changed

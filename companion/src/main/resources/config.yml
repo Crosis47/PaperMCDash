@@ -16,6 +16,12 @@ auto-profile: true
 # Stores recent slow-tick stacks and plugin/method labels locally in spikes.json.
 spike-profiler: false
 
+# detailed always requests thread and lock information. hybrid starts with stacks only.
+spike-sampling-mode: detailed
+# In hybrid mode, switch to detailed samples at this tick age (3-50 ms).
+# A blocked or waiting thread always triggers detailed sampling.
+spike-escalation-ms: 30
+
 # Read aggregate server performance history via Plan when available.
 plan-history: true
 

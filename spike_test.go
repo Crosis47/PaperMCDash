@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+func TestHybridSpikeEvidence(t *testing.T) {
+	early := spikeTrace{Hits: 1, Offset: 6, Last: 6, Path: spikePath{Thread: "main", Event: "wall", LockInfoUnavailable: true}}
+	for i := 0; i < 48; i++ {
+		early.Path.Frames = append(early.Path.Frames, strings.Repeat("x", 120))
+	}
+	blocked := spikeTrace{Hits: 4, Offset: 32, Last: 62, Path: spikePath{Thread: "main", Event: "wall", Owner: 42, Frames: []string{"Plugin.lock"}}}
+	ticks := []spikeTick{{Number: 1, MS: 72, Traces: []spikeTrace{early, blocked}}}
+	got := spikeEvidence(ticks, true)["ticks"].([]spikeTick)[0].Traces
+	if len(got) != 2 || !got[0].Path.LockInfoUnavailable || got[1].Path.Owner != 42 {
+		t.Fatalf("lost mixed sampling evidence: %+v", got)
+	}
+}
+
 func TestSpikeCaptureAndSharing(t *testing.T) {
 	app := aiFixture(t)
 	dir := t.TempDir()

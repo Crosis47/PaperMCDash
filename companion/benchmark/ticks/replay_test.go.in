@@ -1,0 +1,102 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Run through the repository test overlay. No AI credentials or network calls.
+func TestTickLabReplay(t *testing.T) {
+	root := os.Getenv("TICK_RESULTS")
+	if root == "" {
+		t.Skip()
+	}
+	runs, err := filepath.Glob(filepath.Join(root, "*", "snapshots"))
+	if err != nil || len(runs) == 0 {
+		t.Fatal("missing results", err)
+	}
+	for _, folder := range runs {
+		files, _ := filepath.Glob(filepath.Join(folder, "*.json"))
+		if len(files) == 0 {
+			continue
+		}
+		app := aiFixture(t)
+		dir := t.TempDir()
+		app.console = &paperConsole{pluginsDir: dir}
+		if err := os.Mkdir(filepath.Join(dir, "PaperMCDash"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var detector aiDetectors
+		cfg := aiConfig{SpikeMonitor: true, InvestigationStacks: true}
+		seen := map[int64]spikeTick{}
+		var investigations []any
+		var admitted []any
+		var lastAttempt int64
+		var next int64
+
+		poll := func() {
+			now := time.UnixMilli(next)
+			reason, ev := detector.detect(app, cfg, now)
+			if reason == spikeIncident {
+				report, prompt := prepareInvestigation(cfg, now, reason, ev, nil)
+				if !strings.Contains(prompt, report.Evidence) || !strings.Contains(prompt, "slowTickProfiles") {
+					t.Fatal("prompt dropped evidence")
+				}
+				var decoded map[string]any
+				if err := json.Unmarshal([]byte(report.Evidence), &decoded); err != nil {
+					t.Fatal(err)
+				}
+				investigations = append(investigations, decoded["slowTickProfiles"])
+				// Model the standard one-hour gate assuming a fresh monitor and an idle provider.
+				if now.Unix()-lastAttempt >= 3600 {
+					lastAttempt = now.Unix()
+					admitted = append(admitted, decoded["slowTickProfiles"])
+				}
+			}
+			next += 5000
+		}
+		for _, file := range files {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var a spikeArchive
+			if err = json.Unmarshal(raw, &a); err != nil {
+				t.Fatal(err)
+			}
+			if next == 0 {
+				next = a.Updated + 5000
+			}
+			for next < a.Updated {
+				poll()
+			}
+
+			if err = os.WriteFile(filepath.Join(dir, "PaperMCDash", "spikes.json"), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := app.console.spikeArchive(time.UnixMilli(a.Updated))
+			if err != nil {
+				t.Fatal(file, err)
+			}
+			for _, tick := range got.Spikes {
+				seen[tick.Number] = spikeEvidence([]spikeTick{tick}, true)["ticks"].([]spikeTick)[0]
+				if len(spikeEvidence([]spikeTick{tick}, false)["ticks"].([]spikeTick)[0].Traces) > 0 {
+					t.Fatal("paths leaked")
+				}
+			}
+		}
+		poll()
+		data, err := json.Marshal(map[string]any{"eligible": seen, "investigations": investigations, "admitted": admitted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(filepath.Dir(folder), "replay.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(folder, len(seen), len(investigations))
+	}
+}

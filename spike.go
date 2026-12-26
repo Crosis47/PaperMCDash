@@ -13,12 +13,13 @@ import (
 )
 
 type spikePath struct {
-	Thread string   `json:"thread"`
-	State  string   `json:"state"`
-	Event  string   `json:"event"`
-	Plugin string   `json:"plugin,omitempty"`
-	Frames []string `json:"frames"`
-	Owner  int64    `json:"owner,omitempty"`
+	Thread              string   `json:"thread"`
+	State               string   `json:"state"`
+	Event               string   `json:"event"`
+	Plugin              string   `json:"plugin,omitempty"`
+	Frames              []string `json:"frames"`
+	Owner               int64    `json:"owner,omitempty"`
+	LockInfoUnavailable bool     `json:"lockInfoUnavailable,omitempty"`
 }
 type spikeTrace struct {
 	Path    spikePath `json:"path"`
@@ -165,7 +166,7 @@ func (app *dashboard) spikeHandler(authenticated bool) http.HandlerFunc {
 	}
 }
 
-const spikeExplanation = "Real tick times are Unix milliseconds at tick end. Spark stats cover 10 seconds ending at observed. Spark background methods are approximate main-thread self sample percentages across the stated window, possibly incomplete. They cannot attribute a specific tick. Before and after summarize up to 40 neighboring ticks on each side excluding this one. Frames run caller to leaf. cpuMs measures main-thread CPU between hooks. sampledCpuMs estimates CPU between samples attributed to the later stack, not exact method time. Offsets are milliseconds from tick start. Wall hits sample main-thread state roughly every 10 ms. JFR worker execution samples show concurrency only, not causation. Check lock owner IDs. JFR event overlap and GC pauses can overlap each other and wall samples. Missing samples cannot rule out a cause. Stacks and paths are bounded. Separate measured contributors from hypotheses and cite tick numbers, timings, confidence and missing evidence."
+const spikeExplanation = "Real tick times are Unix milliseconds at tick end. Spark stats cover 10 seconds ending at observed. Spark background methods are approximate main-thread self sample percentages across the stated window, possibly incomplete. They cannot attribute a specific tick. Before and after summarize up to 40 neighboring ticks on each side excluding this one. Frames run caller to leaf. cpuMs measures main-thread CPU between hooks. sampledCpuMs estimates CPU between samples attributed to the later stack, not exact method time. Offsets are milliseconds from tick start. Wall hits sample main-thread state roughly every 10 ms. JFR worker execution samples show concurrency only, not causation. Check lock owner IDs. When lockInfoUnavailable is true the stack and state were sampled separately without lock details. JFR event overlap and GC pauses can overlap each other and wall samples. Missing samples cannot rule out a cause. Stacks and paths are bounded. Separate measured contributors from hypotheses and cite tick numbers, timings, confidence and missing evidence."
 
 // Bound provider input independently from the local profiler. Never attach the
 // whole archive. Prioritize the worst ticks and preserve evidence of waits.
@@ -213,13 +214,18 @@ func spikeEvidence(ticks []spikeTick, details bool) map[string]any {
 			for idx, frame := range tr.Path.Frames {
 				tr.Path.Frames[idx] = redactAI(frame)
 			}
+			limit := budget[kind]
+			// Hybrid archives lead with the onset. Leave room for a detailed wall path.
+			if kind == "wall" && counts[kind] == 0 && tr.Path.LockInfoUnavailable {
+				limit /= 2
+			}
 			raw, _ := json.MarshalIndent(tr, "", "  ")
 			// Prefer the executing leaf frames of a deep stack over dropping it.
-			for len(raw) > budget[kind] && len(tr.Path.Frames) > 3 {
+			for len(raw) > limit && len(tr.Path.Frames) > 3 {
 				tr.Path.Frames = tr.Path.Frames[1:]
 				raw, _ = json.MarshalIndent(tr, "", "  ")
 			}
-			if len(raw) > budget[kind] {
+			if len(raw) > limit {
 				continue
 			}
 			counts[kind]++
