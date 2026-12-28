@@ -1,34 +1,55 @@
+# Save as compose.yaml beside .env. Set PAPER_DIR in .env before starting.
+# Check with docker compose config --quiet and apply with docker compose up -d dashboard.
 services:
   dashboard:
     image: "ghcr.io/crosis47/papermcdash:${PAPERMCDASH_TAG:-beta}"
     restart: unless-stopped
+    # These two options are command-line flags, supplied through .env.
+    command: ["-interval=${DASHBOARD_INTERVAL:-30m}", "-offline=${DASHBOARD_OFFLINE:-false}"]
     # updater defaults to 1000:1000. Set PAPER_USER if Paper uses other IDs.
     # Prepare /data first using the README's file ownership instructions.
     user: "${PAPER_USER:-updater}"
     # Native terminal only. Use the numeric group of the host bridge socket.
     # group_add:
     #   - "${TERMINAL_GID}"
+    # Host access stays on loopback. The container port must match PPU_LISTEN.
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"
     environment:
+      # Image defaults. Keep paths aligned with the volume targets below.
+      PPU_PLUGINS: "${PPU_PLUGINS:-/plugins}"
+      PPU_DATA: "${PPU_DATA:-/data}"
+      PPU_LISTEN: "${PPU_LISTEN:-0.0.0.0:8080}"
+
+      # Paper release checks and staging policy
       PPU_MINECRAFT: "${PPU_MINECRAFT:-}"
       PPU_PAPER_UPDATES: "${PPU_PAPER_UPDATES:-stage}"
       # Optional read-only build detection without a current companion.
-      # PPU_PAPER_JAR: /paper-server.jar
+      PPU_PAPER_JAR: "${PPU_PAPER_JAR:-}"
+
+      # Appearance and Basic authentication
+      PPU_BRAND_LOGO: "${PPU_BRAND_LOGO:-}"
       PPU_BRAND_NAME: "${PPU_BRAND_NAME:-PaperMCDash}"
       PPU_BRAND_ACCENT: "${PPU_BRAND_ACCENT:-}"
       PPU_PASSWORD: "${PPU_PASSWORD:-}"
-      # Independent opt-ins. Ask AI also requires dashboard authentication.
+
+      # Ask AI and MCP are independent. Tick history persists in /data.
       PPU_AI_ENABLED: "${PPU_AI_ENABLED:-false}"
       PPU_AI_TICK_RETENTION_DAYS: "${PPU_AI_TICK_RETENTION_DAYS:-90}"
       PPU_AI_TRUSTED_ENDPOINT: "${PPU_AI_TRUSTED_ENDPOINT:-}"
       PPU_MCP_TOKEN: "${PPU_MCP_TOKEN:-}"
+
+      # Optional MariaDB monitoring. Dashboard state still uses SQLite.
       PPU_MARIADB_HOST: "${PPU_MARIADB_HOST:-}"
       PPU_MARIADB_PORT: "${PPU_MARIADB_PORT:-3306}"
       PPU_MARIADB_USERNAME: "${PPU_MARIADB_USERNAME:-}"
       PPU_MARIADB_PASSWORD: "${PPU_MARIADB_PASSWORD:-}"
       PPU_MARIADB_TLS: "${PPU_MARIADB_TLS:-false}"
-      # PPU_REPORT_SERVER_DIR: /report-settings
+
+      # Optional read-only directory for diagnostic reports
+      PPU_REPORT_SERVER_DIR: "${PPU_REPORT_SERVER_DIR:-}"
+
+      # Discord alerts, gateway permissions and status channel
       PPU_DISCORD_BOT_TOKEN: "${PPU_DISCORD_BOT_TOKEN:-}"
       PPU_DISCORD_GATEWAY_ENABLED: "${PPU_DISCORD_GATEWAY_ENABLED:-false}"
       PPU_DISCORD_GUILD_ID: "${PPU_DISCORD_GUILD_ID:-}"
@@ -36,15 +57,21 @@ services:
       PPU_DISCORD_ADMIN_IDS: "${PPU_DISCORD_ADMIN_IDS:-}"
       PPU_DISCORD_ROLE_IDS: "${PPU_DISCORD_ROLE_IDS:-}"
       PPU_DISCORD_STATUS_CHANNEL_ID: "${PPU_DISCORD_STATUS_CHANNEL_ID:-}"
+
+      # Email delivery
       PPU_SMTP_HOST: "${PPU_SMTP_HOST:-}"
       PPU_SMTP_PORT: "${PPU_SMTP_PORT:-587}"
       PPU_SMTP_FROM: "${PPU_SMTP_FROM:-}"
       PPU_SMTP_USERNAME: "${PPU_SMTP_USERNAME:-}"
       PPU_SMTP_PASSWORD: "${PPU_SMTP_PASSWORD:-}"
+
+      # SMS Gateway for Android
       PPU_SMS_URL: "${PPU_SMS_URL:-}"
       PPU_SMS_USERNAME: "${PPU_SMS_USERNAME:-}"
       PPU_SMS_PASSWORD: "${PPU_SMS_PASSWORD:-}"
       PPU_SMS_RECIPIENTS: "${PPU_SMS_RECIPIENTS:-}"
+
+      # Dashboard OIDC takes precedence over Basic and file-only sign-in.
       PPU_OIDC_ISSUER: "${PPU_OIDC_ISSUER:-}"
       PPU_OIDC_CLIENT_ID: "${PPU_OIDC_CLIENT_ID:-}"
       PPU_OIDC_CLIENT_SECRET: "${PPU_OIDC_CLIENT_SECRET:-}"
@@ -53,19 +80,39 @@ services:
       PPU_OIDC_VIEWER_GROUPS: "${PPU_OIDC_VIEWER_GROUPS:-}"
       PPU_OIDC_ADMIN_SUBJECTS: "${PPU_OIDC_ADMIN_SUBJECTS:-}"
       PPU_OIDC_VIEWER_SUBJECTS: "${PPU_OIDC_VIEWER_SUBJECTS:-}"
+
+      # Optional file administrator login when dashboard OIDC is disabled
+      PPU_FILE_OIDC_ISSUER: "${PPU_FILE_OIDC_ISSUER:-}"
+      PPU_FILE_OIDC_CLIENT_ID: "${PPU_FILE_OIDC_CLIENT_ID:-}"
+      PPU_FILE_OIDC_CLIENT_SECRET: "${PPU_FILE_OIDC_CLIENT_SECRET:-}"
+      PPU_FILE_OIDC_REDIRECT_URL: "${PPU_FILE_OIDC_REDIRECT_URL:-}"
+      PPU_FILE_OIDC_ADMIN_SUBJECTS: "${PPU_FILE_OIDC_ADMIN_SUBJECTS:-}"
+
+      # Optional source credentials. Leave blank for dashboard-managed tokens.
+      PPU_MODRINTH_TOKEN: "${PPU_MODRINTH_TOKEN:-}"
+      PPU_HANGAR_API_KEY: "${PPU_HANGAR_API_KEY:-}"
+      PPU_CURSEFORGE_API_KEY: "${PPU_CURSEFORGE_API_KEY:-}"
+      PPU_GITHUB_TOKEN: "${PPU_GITHUB_TOKEN:-}"
+      PPU_GITLAB_TOKEN: "${PPU_GITLAB_TOKEN:-}"
+      PPU_CODEBERG_TOKEN: "${PPU_CODEBERG_TOKEN:-}"
+
+      # Private RCON connection and restart dialog defaults
       PPU_RCON_ADDRESS: "${PPU_RCON_ADDRESS:-}"
       PPU_RCON_PASSWORD: "${PPU_RCON_PASSWORD:-}"
       PPU_RESTART_INTERVAL: "${PPU_RESTART_INTERVAL:-60}"
       PPU_RESTART_REASON: "${PPU_RESTART_REASON:-}"
-      # Enable these together with their corresponding mounts below.
-      # PPU_CONSOLE_LOG: /paper-logs/latest.log
-      # PPU_CRASH_REPORTS: /paper-crashes
-      # PPU_CRASH_REPORT_DIR: /paper-crashes
-      # PPU_TERMINAL_SOCKET: /paper-terminal/console.sock
-      # PPU_UPDATE_DIR: /paper-update
-      # PPU_FILE_ROOTS: '{"Plugins":"/plugins"}'
+      # Set paths in .env only after enabling their mounts below.
+      PPU_CONSOLE_LOG: "${PPU_CONSOLE_LOG:-}"
+      PPU_CRASH_REPORTS: "${PPU_CRASH_REPORTS:-}"
+      PPU_CRASH_REPORT_DIR: "${PPU_CRASH_REPORT_DIR:-}"
+      PPU_TERMINAL_SOCKET: "${PPU_TERMINAL_SOCKET:-}"
+      PPU_UPDATE_DIR: "${PPU_UPDATE_DIR:-}"
+      PPU_FILE_ROOTS: "${PPU_FILE_ROOTS:-}"
     volumes:
       - dashboard-data:/data
+      # Branding and build detection. Set PPU_BRAND_LOGO or PPU_PAPER_JAR
+      # to the container path on the right. Only mount files that already exist.
+      # - "./logo.png:/branding/logo.png:ro"
       # Optional. Adjust the host filename to match the JAR your server runs.
       # - "${PAPER_DIR}/paper.jar:/paper-server.jar:ro"
       - type: bind
@@ -76,7 +123,8 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      # Optional console and update queue. Create plugins/update first.
+      # Set PPU_CONSOLE_LOG=/paper-logs/latest.log for logs. For crash reports,
+      # use /paper-crashes for PPU_CRASH_REPORTS (UI) or PPU_CRASH_REPORT_DIR (Discord).
       # - "${PAPER_DIR}/logs:/paper-logs:ro"
       # - "${PAPER_DIR}/crash-reports:/paper-crashes:ro"
       # Optional selected settings for diagnostic exports. Mount only existing files.
@@ -85,8 +133,9 @@ services:
       # - "${PAPER_DIR}/bukkit.yml:/report-settings/bukkit.yml:ro"
       # - "${PAPER_DIR}/config/paper-global.yml:/report-settings/config/paper-global.yml:ro"
       # - "${PAPER_DIR}/config/paper-world-defaults.yml:/report-settings/config/paper-world-defaults.yml:ro"
-      # - "${PAPER_DIR}/crash-reports:/paper-crashes:ro"
+      # Native terminal only. Set PPU_TERMINAL_SOCKET and group_add above.
       # - "/run/paper-terminal:/paper-terminal:ro"
+      # For staging, create plugins/update on the host and set PPU_UPDATE_DIR=/paper-update.
       # - "${PAPER_DIR}/plugins/update:/paper-update:rw"
       # Optional admin uploads in Files > Plugins > update. Keep /plugins read-only.
       # - "${PAPER_DIR}/plugins/update:/plugins/update:rw"
