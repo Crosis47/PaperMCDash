@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -180,26 +181,30 @@ func (app *dashboard) updateCandidates() ([]pluginUpdate, string) {
 	return availableUpdates(plugins), directory
 }
 
-func (app *dashboard) listUpdates(w http.ResponseWriter, r *http.Request) {
-	updates, directory := app.updateCandidates()
-	rows, err := app.db.QueryContext(r.Context(), "SELECT update_id FROM skipped_updates WHERE server_path = ?", directory)
+func (app *dashboard) skippedUpdates(ctx context.Context, directory string) (map[string]bool, error) {
+	rows, err := app.db.QueryContext(ctx, "SELECT update_id FROM skipped_updates WHERE server_path = ?", directory)
 	if err != nil {
-		log.Printf("Read skipped updates: %v", err)
-		writeError(w, http.StatusInternalServerError, "Could not read skipped updates")
-		return
+		return nil, err
 	}
 	defer rows.Close()
 	skipped := make(map[string]bool)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			log.Printf("Read skipped update ID: %v", err)
-			writeError(w, http.StatusInternalServerError, "Could not read skipped updates")
-			return
+			return nil, err
 		}
 		skipped[id] = true
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return skipped, nil
+}
+
+func (app *dashboard) listUpdates(w http.ResponseWriter, r *http.Request) {
+	updates, directory := app.updateCandidates()
+	skipped, err := app.skippedUpdates(r.Context(), directory)
+	if err != nil {
 		log.Printf("Read skipped updates: %v", err)
 		writeError(w, http.StatusInternalServerError, "Could not read skipped updates")
 		return

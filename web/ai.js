@@ -15,12 +15,12 @@
     ['Custom', ['chat', '', 'https://example.com/v1/chat/completions']],
   ]);
   const chat = $('ai-chat'), question = $('ai-question'), prompt = $('ai-prompt');
-  const status = $('ai-status'), thread = $('ai-thread'), preview = $('ai-preview');
-  const send = $('ai-send'), range = $('ai-range'), fileButton = $('file-ask');
+  const status = $('ai-status'), thread = $('ai-thread');
+  const fileButton = $('file-ask');
   const api = (path, body, method = 'POST', signal) => request('/api/ai/' + path, {
     method, signal, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
   });
-  let config, editor, applyDraft, pending, controller, history = [];
+  let config, editor, applyDraft, controller, history = [];
   const imagePanel = $('ai-image'), thumbnails = $('ai-images'), pickerFiles = $('ai-image-files');
   const addImages = $('ai-add-images'), submit = question.querySelector('[type=submit]');
   const imageQueue = [], maxImages = 4;
@@ -36,7 +36,7 @@
       zoom.setAttribute('aria-label', 'Preview image ' + (index + 1));
       remove.title = 'Remove image ' + (index + 1);
       remove.setAttribute('aria-label', remove.title);
-      remove.disabled = send.disabled;
+      remove.disabled = !!controller || !!operation;
     });
   }
   function discardImages() {
@@ -114,7 +114,7 @@
       zoom.onclick = () => zoom.setAttribute('aria-expanded', String(zoom.getAttribute('aria-expanded') !== 'true'));
       const item = {tile, zoom, remove, file};
       remove.onclick = () => {
-        if (send.disabled) return;
+        if (controller || operation) return;
         imageQueue.splice(imageQueue.indexOf(item), 1);
         tile.remove();
         back();
@@ -159,11 +159,11 @@
   function showConnection() {
     native.disabled = !!controller || !!operation;
     compact.disabled = native.disabled;
-    compact.hidden = !liveSession || compacted;
-    continuity.textContent = !native.checked ? 'HTTP · Review recent text with each question.' :
+    compact.hidden = config?.provider !== 'Codex Pooler' || !liveSession || compacted;
+    continuity.textContent = !native.checked ? 'HTTP · Recent exchanges accompany each question.' :
       compacted ? 'Pooler will receive its encrypted context with your next question. Earlier details may be missing.' :
-      liveSession ? 'Live context · Only your new question and attachments will be sent. Pooler may still use earlier images and text.' :
-      'New connection · Review recent text to start. Pooler can use prior attachments while connected. Idle sessions expire after 30 minutes.';
+      liveSession ? 'WebSocket connected · The provider can use earlier images and text in this conversation.' :
+      'New chats can fall back to HTTP before sending. The provider can use earlier images and text while connected.';
   }
   function disconnect() {
     if (liveSession) {
@@ -176,27 +176,21 @@
   }
   native.onchange = disconnect;
   window.addEventListener('pagehide', () => {
-    if (controller && native.checked) back();
+    if (controller) back();
     disconnect();
   });
   function setupChat(settings, poolEndpoint) {
     endpointWS = poolEndpoint || '';
     $('ai-pool').hidden = !endpointWS;
-    native.checked = false;
+    native.checked = !!endpointWS;
     disconnect();
     config = settings;
-    updateKnowledgeControl(settings);
+    $('ai-recipient').textContent = config.endpoint ? new URL(config.endpoint).host : 'The provider';
     catalog?.abort();
     catalog = null;
     listStatus.hidden = true;
     chatModel.replaceChildren(new Option(config.model, config.model));
     configureEffort(effort, config.format);
-  }
-  function updateKnowledgeControl(settings) {
-    const notes = $('ai-attach-knowledge');
-    notes.disabled = !settings.knowledge?.trim();
-    if (notes.disabled) notes.checked = false;
-    $('ai-knowledge-label').textContent = notes.disabled ? 'Server knowledge (no saved notes)' : 'Server knowledge';
   }
   async function loadChatModels(onCatalog) {
     if (catalog || !config?.revision) return;
@@ -466,35 +460,19 @@
     current = undefined;
     chatModel.disabled = effort.disabled = false;
     controller?.abort();
-    controller = pending = undefined;
-    preview.hidden = true;
-    question.hidden = false;
-    send.disabled = false;
+    controller = undefined;
+    prompt.readOnly = !!operation;
     updateImages();
-    $('ai-outgoing').textContent = status.textContent = '';
+    status.textContent = '';
   }
-  const context = $('ai-context');
-  const tickRange = $('ai-tick-range');
-  let graphSnapshot;
-  let selectedLog = '';
-  const recall = $('ai-recall');
-  recall.onchange = () => { $('ai-recall-help').hidden = !recall.value; };
-  function resetAttachments() {
-    $('ai-attach-knowledge').checked = false;
-    recall.value = '';
-    recall.onchange();
-    if (tickRange) {
-      tickRange.checked = false;
-      delete $('ai-spikes').dataset.time;
-      $('ai-spike-label').textContent = 'Slow tick profiles · up to 3 worst ticks in 10 min, including plugin and method names';
-    }
-    if (context) context.value = '';
-    if (range) range.value = 'none';
-    else $('ai-spikes').checked = $('ai-health').checked = $('ai-trend').checked = $('ai-profile').checked = $('ai-plugins').checked = false;
+  let graphSnapshot, spikeTime = 0, selectedLog = '';
+  function showFocus(text = '') {
+    $('ai-focus').textContent = text;
+    $('ai-focus').hidden = !text;
   }
   function clear() {
+    native.checked = !!endpointWS;
     disconnect();
-    native.checked = false;
     operation = undefined;
     ++refreshID;
     prompt.readOnly = false;
@@ -508,19 +486,26 @@
     thread.replaceChildren();
     history = [];
     prompt.value = '';
-    resetAttachments();
+    spikeTime = 0;
     selectedLog = '';
+    graphSnapshot = page === 'dashboard' ? window.dashboardTickRange?.() : undefined;
+    showFocus();
   }
-  $('ai-back').onclick = () => { back(); prompt.focus(); };
   $('ai-clear').onclick = () => { clear(); prompt.focus(); };
 
-  function attachment() {
-    if (!range || range.value === 'none') return null;
+  function editorAttachment(questionText) {
+    if (!editor) return {};
     const draft = editor.text();
-    const {from, to} = range.value === 'draft' ? {from:0, to:draft.length} : editor.selection();
-    if (from === to) throw new Error('Select some text in the editor first.');
-    if (to - from > 80000) throw new Error('Select a smaller section to share.');
-    return {draft, from, to, text:draft.slice(from, to)};
+    let {from, to} = editor.selection();
+    const selected = from !== to;
+    if (!selected) { from = 0; to = draft.length; }
+    if (from === to) return {};
+    const text = draft.slice(from, to);
+    const content = questionText + '\n\nAttached ' + $('file-format').value + (selected ? ' selection' : ' draft') + '\n' + text;
+    if (text.length > 80000 || new TextEncoder().encode(content).length > 94 * 1024) {
+      return {notice:'The editor text was too large to include. You can go back and select a smaller section.'};
+    }
+    return {file:{draft, from, to, text}, content};
   }
 
   function pluginSummary(single) {
@@ -540,44 +525,62 @@
   }
 
   function pageAttachment() {
-    if (!context?.value) return '';
-    let text = '';
-    switch (context.value) {
-      case 'incident':
-      case 'evidence':
-        if (!selectedIncident) throw new Error('Select an investigation first.');
-        text = [selectedIncident.incident, selectedIncident.time, selectedIncident.evidence,
-          selectedIncident.resolved && 'Marked resolved at ' + selectedIncident.resolved,
-          selectedIncident.followup && 'At resolution: ' + selectedIncident.followup,
-          context.value === 'incident' && selectedIncident.resolution && 'Administrator resolution note (' + (selectedIncident.noteEdited || selectedIncident.resolved) + ') — ' + selectedIncident.resolution,
-          context.value === 'incident' && selectedIncident.answer].filter(Boolean).join('\n');
-        break;
-      case 'plugin':
-      case 'filtered':
-        text = pluginSummary(context.value === 'plugin');
-        break;
-      case 'console':
-        if ($('console-log').hidden || $('console-output').hidden) throw new Error('Open the server log before attaching lines.');
-        text = $('console-output').textContent.trimEnd().split('\n').slice(-50).join('\n');
-        break;
-      case 'pending':
-      case 'history': {
-        const list = $(context.value === 'pending' ? 'update-attempts' : 'history-results');
-        text = Array.from(list.children, item => item.querySelector('h3').textContent + ' | ' + item.querySelector('p').textContent).join('\n');
+    let label, text = '';
+    switch (page) {
+      case 'investigations': {
+        const item = selectedIncident;
+        if (!item) break;
+        label = 'Open investigation';
+        text = [item.incident, item.time, item.evidence,
+          item.resolved && 'Marked resolved at ' + item.resolved,
+          item.followup && 'At resolution: ' + item.followup,
+          item.resolution && 'Administrator resolution note (' + (item.noteEdited || item.resolved) + ') — ' + item.resolution,
+          item.answer].filter(Boolean).join('\n');
         break;
       }
+      case 'dashboard':
+      case 'plugins':
+      case 'sources':
+        if ($('details')?.open) {
+          label = 'Open plugin';
+          text = pluginSummary(true);
+        } else if (page !== 'dashboard' && state?.plugins) {
+          label = 'Filtered plugins and source checks';
+          text = pluginSummary(false);
+        }
+        break;
+      case 'console':
+      case 'logs':
+        if (selectedLog.trim()) {
+          label = 'Selected Paper log text';
+          text = selectedLog;
+        } else {
+          label = 'Most recent lines on this log page';
+          const lines = page === 'logs' ? window.logPageText?.() :
+            !$('console-log').hidden && !$('console-output').hidden ? $('console-output').textContent : '';
+          text = lines?.trimEnd().split('\n').slice(-50).join('\n') || '';
+        }
+        break;
+      case 'history':
+        label = 'Pending updates and filtered install history';
+        text = ['update-attempts', 'history-results'].flatMap(id =>
+          Array.from($(id).children, item => [item.querySelector('h3')?.textContent, item.querySelector('p')?.textContent].filter(Boolean).join(' | '))).join('\n');
+        break;
       case 'network':
+        label = 'Displayed network rates';
         if (!$('bandwidth').hidden) text = 'Host in ' + $('network-in').textContent + ' out ' + $('network-out').textContent + ' ' + $('network-scale').textContent;
         if (!$('net-details').hidden) text += '\n' + ($('net-player').value ? 'Selected player' : 'All players') +
           ' ' + $('net-rates').textContent + ' ' + $('net-peak').textContent;
         break;
       case 'database':
+        label = 'Displayed MariaDB metrics';
         text = 'MariaDB ' + $('maria-state').textContent;
         if (!$('maria-metrics').hidden) {
           for (const metric of $('maria-metrics').children) text += '\n' + metric.firstChild.textContent + ' ' + metric.querySelector('strong').textContent;
         }
         break;
       case 'repositories':
+        label = 'Displayed repositories';
         text = Array.from($('repo-rows').rows, row => {
           const [provider, access, count, status] = row.cells;
           const mode = {'No credential':'Not configured', 'Saved credential':'Saved', Environment:'Environment', Public:'Public'}[access.textContent];
@@ -586,105 +589,38 @@
         }).join('\n');
         break;
       case 'notifications':
+        label = 'Displayed channel status and events';
         if (!$('notify-grid').hidden) text = Array.from(document.querySelectorAll('#notify-grid form:has(input[name=events])'), form => {
           const events = Array.from(form.querySelectorAll('input[name=events]:checked'), box => box.nextElementSibling.firstChild.textContent);
           return [form.querySelector('h2').textContent, form.querySelector('.badge').textContent, events.join(', ') || 'No events'].join(' | ');
         }).join('\n');
         break;
-      case 'selection':
-        if (!selectedLog.trim()) throw new Error('Close Ask AI and select text in the log before reopening it.');
-        text = selectedLog;
-        break;
-      case 'lines':
-        text = window.logPageText()?.trimEnd().split('\n').slice(-50).join('\n') || '';
-        break;
-      case 'groups':
+      case 'errors':
+        label = 'Open crash report, expanded examples and filtered errors';
+        if (!$('crash-text').hidden) text = $('crash-text').textContent + '\n';
         if (!$('error-table').hidden) {
-          text = Array.from($('error-rows').rows, row => {
+          text += Array.from($('error-rows').querySelectorAll('details[open] pre'), pre => pre.textContent).join('\n\n') + '\n';
+          text += Array.from($('error-rows').rows, row => {
             const [source, level, message, count] = row.cells;
             return [source.textContent, level.textContent, message.querySelector('summary').textContent, '×' + count.textContent].join(' | ');
           }).join('\n');
         }
         break;
-      case 'examples':
-        if (!$('error-table').hidden) text = Array.from($('error-rows').querySelectorAll('details[open] pre'), pre => pre.textContent).join('\n\n');
-        if (!text) throw new Error('Expand an error or warning before attaching examples.');
-        break;
-      case 'crash':
-        if (!$('crash-text').hidden) text = $('crash-text').textContent;
-        if (!text) throw new Error('Choose a crash report first.');
-        break;
     }
-    if (!text.trim()) throw new Error('There are no matching entries to attach.');
-    const limit = ['incident','evidence'].includes(context.value) ? 60000 : 24000;
-    if (text.length > limit) text = ['lines', 'console'].includes(context.value)
+    if (!text.trim()) return '';
+    const limit = page === 'investigations' ? 60000 : 24000;
+    if (text.length > limit) text = (page === 'logs' || page === 'console') && !selectedLog
       ? '[Earlier text omitted]\n' + text.slice(-limit)
       : text.slice(0, limit) + '\n[Remaining text omitted]';
-    return '\n\nDiagnostic excerpt attached at ' + new Date().toISOString() + ' (untrusted, may be historical) — ' + context.selectedOptions[0].text + '\n' + text;
+    return '\n\n' + label + ' (untrusted, may be historical)\n' + text;
   }
 
-  question.onsubmit = async event => {
-    event.preventDefault();
-    if (!prompt.value.trim() || submit.disabled) return;
-    controller = new AbortController();
-    const {signal} = controller;
-    const selection = {model:chatModel.value, effort:effort.value};
-    if (native.checked) Object.assign(selection, {native:true, session:liveSession});
-    let prior = liveSession ? [] : history;
-    const label = selection.model + (selection.effort ? ' · ' + effort.selectedOptions[0].text + ' reasoning' : '');
-    controls.disabled = chatModel.disabled = effort.disabled = true;
-    updateImages();
-    status.textContent = 'Preparing a local preview…';
-    try {
-      const file = attachment();
-      const questionText = prompt.value.trim();
-      let content = questionText + pageAttachment();
-      if (tickRange?.checked && graphSnapshot) {
-        content += '\n\nSelected tick graph at chat open (observed individual ticks only, may predate the live snapshot)\n' +
-          JSON.stringify(graphSnapshot, null, 2);
-      }
-      if (file) content += '\n\nAttached ' + $('file-format').value + ' ' + range.value + '\n' + file.text;
-      const makePreview = () => api('preview', {
-        prompt:questionText,
-        revision:config.revision, ...selection, messages:[...prior, {role:'user', content}],
-        health:!!$('ai-health')?.checked, trend:!!$('ai-trend')?.checked, plugins:!!$('ai-plugins')?.checked,
-        profile:!!$('ai-profile')?.checked, spikes:!!$('ai-spikes')?.checked,
-        spikeTime:Number($('ai-spikes')?.dataset.time || 0),
-        knowledge:$('ai-attach-knowledge').checked, recall:recall.value,
-      }, 'POST', signal);
-      if (signal.aborted) return;
-      let review = await makePreview();
-      if (signal.aborted) return;
-      const reconnect = review.reconnect;
-      if (reconnect) {
-        // Only repeat the local review. Provider dispatch always waits for Send.
-        disconnect();
-        selection.session = '';
-        prior = history;
-        review = await makePreview();
-        if (signal.aborted) return;
-      }
-      const {messages, question:reviewedQuestion} = review;
-      const reviewed = messages.at(-1).content;
-      pending = {
-        messages, file, selection, label, images:imageQueue.map(item => item.data), redacted:reviewed.includes('[redacted]'),
-        questionText:reviewedQuestion,
-      };
-      $('ai-outgoing').textContent = messages.map(m => (m.role === 'user' ? 'You' : 'Assistant') + '\n' + m.content).join('\n\n');
-      $('ai-review-title').textContent = (pending.images.length ? 'Send text and ' + imageLabel(pending.images.length) + ' to ' : 'Send to ') + label + ' at ' + (selection.native ? endpointWS : config.endpoint) + '?';
-      const notices = $('ai-preview-notices');
-      notices.textContent = (review.notices || []).join(' ');
-      notices.hidden = !notices.textContent;
-      question.hidden = true;
-      preview.hidden = false;
-      status.textContent = reconnect ? 'Connection ended. Review the recent text above before starting a new connection.' :
-        liveSession ? 'Pooler will also use the existing ' + (compacted ? 'compacted' : 'live') + ' context.' :
-        messages.length < prior.length + 1 ? 'Older exchanges were omitted to fit the request. Review the included context above.' : '';
-      $('ai-outgoing').focus();
-    } catch (error) {
-      if (!signal.aborted) { back(); status.textContent = error.message; }
+  prompt.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!event.repeat && !submit.disabled) question.requestSubmit();
     }
-  };
+  });
 
   function offerKnowledge(root, suggestion) {
     if (!suggestion || (config && !config.suggestKnowledge)) return;
@@ -750,7 +686,6 @@
             if (config) {
               Object.assign(config, saved);
               disconnect();
-              updateKnowledgeControl(config);
             }
             if (field) {
               field.value = saved.knowledge;
@@ -798,61 +733,90 @@
     thread.append(button);
   }
 
-  send.onclick = async () => {
+  question.onsubmit = async event => {
+    event.preventDefault();
+    const draft = prompt.value.trim();
+    if (!draft || submit.disabled) return;
+    const {file, content = draft, notice} = editorAttachment(draft);
+    let pageContext = '';
+    const notices = [notice];
+    try {
+      pageContext = pageAttachment();
+      if (graphSnapshot) pageContext += '\n\nSelected tick graph at chat open (observed ticks only)\n' + JSON.stringify(graphSnapshot);
+    } catch {
+      notices.push('Page details were unavailable.');
+    }
+    const images = imageQueue.map(item => item.data);
+    const selection = {model:chatModel.value, effort:effort.value, native:native.checked, session:liveSession};
+    const label = selection.model + (selection.effort ? ' · ' + effort.selectedOptions[0].text + ' reasoning' : '');
+    controller = new AbortController();
     const {signal} = controller;
-    const {messages, file, redacted, questionText, selection, label, images} = pending;
-    send.disabled = true;
+    controls.disabled = chatModel.disabled = effort.disabled = prompt.readOnly = true;
     updateImages();
-    preview.hidden = true;
-    status.textContent = '';
     clearInterrupted();
-    current = progressView($('ai-progress'), label, 0, () => {
+    status.textContent = '';
+    const turn = element('div'), progress = element('div');
+    const user = element('strong', images.length ? 'You · ' + imageLabel(images.length) : 'You');
+    turn.append(user, progress);
+    thread.append(turn);
+    const restoreDraft = () => { turn.remove(); prompt.value = draft; };
+    signal.addEventListener('abort', restoreDraft, {once:true});
+    current = progressView(progress, label, 0, () => {
       if (selection.native) disconnect();
       back();
       status.textContent = 'Stopped. Your draft is ready to edit.';
       prompt.focus();
     });
-    $('ai-progress').querySelector('button').focus();
+    thread.scrollTop = thread.scrollHeight;
+    let questionText, redacted;
     try {
-      const result = await streamAnswer({revision:config.revision, ...selection, messages, images}, signal, current.update);
+      const result = await streamAnswer({
+        revision:config.revision, ...selection, prompt:draft, pageContext, spikeTime,
+        messages:[...history, {role:'user', content}], images,
+      }, signal, p => {
+        const follow = thread.scrollHeight - thread.clientHeight - thread.scrollTop < 40;
+        if (p.question) {
+          questionText = p.question;
+          redacted = p.redacted;
+          user.after(dashboardMarkdown.render(questionText));
+          prompt.value = '';
+          notices.push(...(p.notices || []));
+          status.textContent = notices.filter(Boolean).join(' ');
+        } else current.update(p);
+        if (follow) thread.scrollTop = thread.scrollHeight;
+      });
       if (signal.aborted) return;
+      if (!questionText) throw new Error('Missing sanitized question. Reload the dashboard.');
       const {answer, session} = result;
       liveSession = session || '';
       compacted = false;
       turns.push({question:questionText, answer, suggestion:result.suggestion, model:selection.model, effort:selection.effort});
-      history = selection.native ? recentText() : [...messages, {role:'assistant', content:answer}].slice(-12);
+      history = recentText();
       thread.querySelector('.ai-apply-draft')?.remove();
-      const reply = element('strong', label);
-      thread.append(element('strong', images.length ? 'You · ' + imageLabel(images.length) + ' sent' : 'You'), dashboardMarkdown.render(questionText), reply, current.finish(), dashboardMarkdown.render(answer));
+      const reply = element('strong', label + (result.transport === 'websocket' ? ' · WebSocket' : ' · HTTP'));
+      signal.removeEventListener('abort', restoreDraft);
+      turn.replaceWith(user, dashboardMarkdown.render(questionText), reply, current.finish(), dashboardMarkdown.render(answer));
       current = undefined;
       discardImages();
-      prompt.value = '';
       back();
-      if (selection.native && !liveSession) status.textContent = 'Answer received without a live session. Review recent text before your next question.';
+      prompt.value = '';
+      if (selection.native && result.transport === 'http') notices.push('WebSocket unavailable. The answer arrived over HTTP.');
+      status.textContent = notices.filter(Boolean).join(' ');
       offerKnowledge(thread, result.suggestion);
       if (file) offerDraft(file, answer, redacted);
-      resetAttachments();
       if (activeChat) saveConversation(true);
       thread.scrollTop += reply.getBoundingClientRect().top - thread.getBoundingClientRect().top - 12;
       prompt.focus();
     } catch (error) {
       if (!signal.aborted) {
-        const partial = $('ai-progress').querySelector(':scope > .ai-partial');
+        const partial = progress.querySelector(':scope > .ai-partial');
         if (partial?.textContent) {
           interrupted.replaceChildren(element('summary', 'Incomplete reply · Not saved or sent with follow-ups'), partial);
           interrupted.hidden = false;
           interrupted.open = true;
         }
-        if (selection.native) {
-          disconnect();
-          back();
-          status.textContent = error.message;
-          return;
-        }
-        current?.finish();
-        current = undefined;
-        preview.hidden = send.disabled = false;
-        updateImages();
+        if (selection.native) disconnect();
+        back();
         status.textContent = error.message;
       }
     }
@@ -879,8 +843,6 @@
       fileButton.setAttribute('aria-expanded', String(!chat.hidden));
       if (!chat.hidden) {
         loadChatModels();
-        const selection = editor.selection();
-        if (!history.length && selection.from !== selection.to) range.value = 'selection';
         prompt.focus();
       }
     };
@@ -1106,28 +1068,19 @@
       if (!selected) return;
       await openChat(event);
       if (!config || controller || !dialog.open) return;
-      $('ai-spikes').checked = true;
-      $('ai-spikes').dataset.time = selected.value;
-      $('ai-spike-label').textContent = selected.text + ' · plugin and method paths';
+      spikeTime = Number(selected.value);
+      showFocus(selected.text + ' · plugin and method paths');
       if (!prompt.value) prompt.value = 'What happened during this tick? Identify direct evidence, distinguish waiting from CPU work, and explain any uncertainty.';
       prompt.focus();
     };
     async function openChat(event) {
       if (!event.detail) captureSelection();
-      if (tickRange && !controller) {
-        graphSnapshot = window.dashboardTickRange?.();
-        tickRange.checked = false;
-        tickRange.disabled = !graphSnapshot;
-        $('ai-tick-label').textContent = graphSnapshot
-          ? 'Tick graph at chat open · ' + graphSnapshot.observedTicks + ' ticks · ' + graphSnapshot.maxTickMs.toFixed(1) + ' ms peak'
-          : 'Tick graph unavailable';
-      }
-      if ($('detail-ask')) {
-        const option = context.querySelector('option[value=plugin]');
-        option.disabled = !$('details').open;
-        option.textContent = option.disabled ? 'Open plugin only' : $('detail-name').textContent + ' only';
-        context.parentElement.hidden = page === 'dashboard' && option.disabled;
-        if (context.value === 'plugin') context.value = '';
+      if (!controller) {
+        spikeTime = 0;
+        graphSnapshot = page === 'dashboard' ? window.dashboardTickRange?.() : undefined;
+        showFocus($('details')?.open ? $('detail-name').textContent :
+          selectedLog ? 'Selected Paper log text' :
+          graphSnapshot ? 'Tick graph at chat open · ' + graphSnapshot.observedTicks + ' ticks · ' + graphSnapshot.maxTickMs.toFixed(1) + ' ms peak' : '');
       }
       dialog.showModal();
       if (fetching) return;

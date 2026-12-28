@@ -65,16 +65,16 @@ func TestSpikeCaptureAndSharing(t *testing.T) {
 	if reason != spikeIncident || !strings.Contains(string(raw), "SlowPlugin.lock") || !strings.Contains(string(raw), "SparkOnly.hotPath") || strings.Contains(string(raw), "token=unsafe") || strings.Contains(string(raw), "secret=value") {
 		t.Fatal(reason, string(raw))
 	}
-	q := aiQuestion{Messages: []aiMessage{{"user", "lag?"}}, Spikes: true, SpikeTime: tick.Time}
-	preview := &aiPreview{}
-	msgs, err := app.assistant.prepare(q, preview)
+	q := aiQuestion{Messages: []aiMessage{{"user", "lag?"}}, SpikeTime: tick.Time}
+	preview := &aiTurnInfo{}
+	msgs, err := app.assistant.prepare(httptest.NewRequest("POST", "/api/ai/ask", nil), q, preview)
 	if err != nil || !strings.Contains(msgs[0].Content, "SlowPlugin.lock") || !strings.Contains(msgs[0].Content, "SparkOnly.hotPath") || strings.Contains(msgs[0].Content, "secret=value") {
 		t.Fatal(err, msgs)
 	}
 	q.Messages[0].Content = "lag?"
 	q.SpikeTime++
-	msgs, err = app.assistant.prepare(q, preview)
-	if err != nil || len(preview.Notices) != 1 || msgs[0].Content != "lag?" {
+	msgs, err = app.assistant.prepare(httptest.NewRequest("POST", "/api/ai/ask", nil), q, preview)
+	if err != nil || len(preview.Notices) != 1 || strings.Contains(msgs[0].Content, "slowTickProfiles") || !strings.Contains(msgs[0].Content, "selectedTick") {
 		t.Fatal("substituted a different tick")
 	}
 	if _, err := app.console.spikeArchive(now.Add(time.Minute)); err == nil {

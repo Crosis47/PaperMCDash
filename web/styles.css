@@ -821,7 +821,7 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-card label.ai-note { display: grid; gap: 6px; margin-top: 8px; }
 .ai-note textarea { width: 100%; min-width: 0; resize: vertical; padding: 10px; font: inherit; line-height: 1.5; background: var(--input-bg); color: inherit; border: 1px solid var(--strong-border); border-radius: 8px; }
 #incident-note-status:empty { display: none; }
-#ai-prompt, #ai-outgoing { display: block; width: 100%; margin-top: 12px; padding: 12px; background: var(--input-bg); border: 1px solid var(--strong-border); border-radius: 8px; color: inherit; }
+#ai-prompt { display: block; width: 100%; margin-top: 12px; padding: 12px; background: var(--input-bg); border: 1px solid var(--strong-border); border-radius: 8px; color: inherit; }
 #ai-prompt { font: inherit; resize: vertical; }
 #ai-prompt:focus-visible { outline: 2px solid var(--accent); }
 #ai-question button[type=submit] { margin-left: auto; }
@@ -829,10 +829,6 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 #ai-dialog > .files-actions { justify-content: space-between; }
 #ai-loading:empty { display: none; }
 #ai-dialog .ai-card { border: 0; padding: 12px 0 0; box-shadow: none; }
-.ai-attachments { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 12px 0 0; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
-.ai-attachments legend { font-size: 14px; font-weight: 600; padding: 0 5px; }
-.ai-attachments label:has(select) { display: grid; width: 100%; min-width: 0; gap: 4px; color: var(--muted); }
-.ai-attachments select { width: 100%; min-width: 0; font-size: 14px; }
 #logs-view .page-heading, .page-heading:has(#page-ask) { flex-wrap: wrap; }
 #detail-ask { margin-left: auto; flex-shrink: 0; }
 #details .dialog-heading:has(#detail-ask) { gap: 10px; }
@@ -854,8 +850,8 @@ dialog.file-preview { width: min(1040px, calc(100% - 24px)); }
 .ai-activity { color: var(--muted); margin: 6px 0; font-size: 13px; }
 .ai-partial { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 28dvh; line-height: 1.55; font-size: 14px; }
 .ai-activity .ai-partial { max-height: 14dvh; margin: 6px 0; font-size: inherit; }
-#ai-thread, #ai-outgoing { max-height: 38dvh; overflow: auto; }
-#ai-thread:not(:empty), #ai-preview { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+#ai-thread { max-height: 38dvh; overflow: auto; }
+#ai-thread:not(:empty) { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 #ai-thread > strong { color: var(--muted); font-size: 13px; }
 .ai-markdown { margin: 8px 0 18px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .ai-markdown :is(p, ol, ul, blockquote, pre, .ai-table) { margin: 0 0 .8em; }

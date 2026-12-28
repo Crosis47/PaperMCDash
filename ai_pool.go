@@ -15,22 +15,30 @@ import (
 	"github.com/google/uuid"
 )
 
-var errPoolLost = errors.New("Live context unavailable. Review recent text before reconnecting or choose HTTP.")
-var errPoolBinary = errors.New("Pooler returned a binary WebSocket frame. Check the native Responses endpoint.")
-var errPoolSize = errors.New("Pooler exceeded the dashboard’s response size limit. Try a shorter question or fewer attachments.")
+// Only these pre-dispatch failures allow automatic HTTP fallback.
+var errUpgradeUnavailable = errors.New("WebSocket upgrade unavailable. No prompt was sent.")
+var errFrameLimit = errors.New("The request exceeds the WebSocket message limit. No prompt was sent.")
+var errPoolLost = errors.New("Live context unavailable. Send again to reconnect with recent messages.")
+var errPoolBinary = errors.New("The provider returned a binary WebSocket frame. Check the native Responses endpoint.")
+var errPoolSize = errors.New("The provider exceeded the dashboard’s response size limit. Try a shorter question or fewer attachments.")
 
-// Derive only the native Responses route on the configured Pooler origin.
-// Validate the original exact trusted URL and reuse its restricted transport.
+// Standard Responses upgrades the configured URL in place. Only Pooler
+// uses a native route. Both reuse the exact HTTP endpoint's restricted client.
 func (c aiConfig) poolEndpoint() string {
-	if c.Provider != "Codex Pooler" || c.NoStream || c.Format != "responses" {
+	if c.NoStream || c.Format != "responses" {
 		return ""
 	}
 	u, err := url.Parse(c.Endpoint)
-	if err != nil || u.RawPath != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Hostname() == "" || u.RawPath != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(c.Endpoint, "#") {
 		return ""
 	}
 	path := strings.TrimSuffix(u.Path, "/")
 	switch {
+	case c.Provider != "Codex Pooler":
+		if !strings.HasSuffix(path, "/responses") {
+			return ""
+		}
+		path = u.Path
 	case strings.HasSuffix(path, "/backend-api/codex/v1/responses"), strings.HasSuffix(path, "/backend-api/codex/responses"):
 	case strings.HasSuffix(path, "/v1/responses"):
 		path = strings.TrimSuffix(path, "/v1/responses") + "/backend-api/codex/responses"
@@ -112,10 +120,12 @@ func (a *assistant) dialPool(ctx, generation context.Context, cfg aiConfig, owne
 	defer client.CloseIdleConnections()
 	header := make(http.Header)
 	thread := uuid.NewString()
-	header.Set("session-id", thread)
-	header.Set("thread-id", thread)
-	header.Set("x-client-request-id", thread)
-	header.Set("x-codex-window-id", thread+":0")
+	if cfg.Provider == "Codex Pooler" {
+		header.Set("session-id", thread)
+		header.Set("thread-id", thread)
+		header.Set("x-client-request-id", thread)
+		header.Set("x-codex-window-id", thread+":0")
+	}
 	if cfg.Key != "" {
 		header.Set("Authorization", "Bearer "+cfg.Key)
 	}
@@ -123,11 +133,17 @@ func (a *assistant) dialPool(ctx, generation context.Context, cfg aiConfig, owne
 	defer cancel()
 	conn, upgrade, err := websocket.Dial(connect, cfg.poolEndpoint(), &websocket.DialOptions{HTTPClient: client, HTTPHeader: header})
 	if err != nil {
-		status := ""
-		if upgrade != nil {
-			status = " (HTTP " + strconv.Itoa(upgrade.StatusCode) + ")"
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		return nil, errors.New("Cannot open Pooler’s native WebSocket" + status + ". Check the route and proxy or choose HTTP. No prompt was sent.")
+		// Don't route around an authentication refusal, redirect or rate limit.
+		if upgrade != nil {
+			code := upgrade.StatusCode
+			if code == 401 || code == 403 || code == 407 || code == 429 || code >= 300 && code < 400 {
+				return nil, errors.New("WebSocket upgrade refused (HTTP " + strconv.Itoa(code) + "). No prompt was sent.")
+			}
+		}
+		return nil, errUpgradeUnavailable
 	}
 	conn.SetReadLimit(2 << 20)
 	life, end := context.WithCancelCause(generation)
@@ -194,6 +210,18 @@ func poolKeepalive(ctx context.Context, ping func(context.Context) error, closeS
 }
 
 func (s *poolSession) frame(cfg aiConfig, q aiQuestion, messages []aiMessage, images []string) ([]byte, error) {
+	if cfg.Provider != "Codex Pooler" {
+		if q.Compact {
+			return nil, errors.New("Compaction requires Codex Pooler.")
+		}
+		frame := cfg.responsesPayload(messages, q.Effort, images)
+		frame["type"] = "response.create"
+		if s.previous != "" {
+			frame["previous_response_id"] = s.previous
+		}
+		cfg.agent.configure(frame, "responses")
+		return json.Marshal(frame)
+	}
 	var input []any
 	// Pre-turn compaction and its continuation share a turn identity,
 	// but the continuation enters a new context window without an anchor.
@@ -245,7 +273,21 @@ func (s *poolSession) frame(cfg aiConfig, q aiQuestion, messages []aiMessage, im
 	encoded, _ := json.Marshal(meta)
 	frame["client_metadata"] = map[string]string{"session_id": s.thread, "thread_id": s.thread, "turn_id": turn, "root_turn_id": turn, "x-codex-window-id": windowID, "x-codex-turn-metadata": string(encoded)}
 	frame["input"] = input
+	cfg.agent.configure(frame, "responses")
 	return json.Marshal(frame)
+}
+
+// Continuations only contain the new question. Never replay them over
+// HTTP without prior context, or replay any turn after a write attempt.
+func (a *assistant) streamTurn(ctx, generation context.Context, cfg aiConfig, owner string, q aiQuestion, messages []aiMessage, images []string, notify func(aiProgress)) (session, transport string, err error) {
+	if q.Native {
+		session, err = a.poolTurn(ctx, generation, cfg, owner, q, messages, images, notify)
+		if (err != errUpgradeUnavailable && err != errFrameLimit) || q.Session != "" || q.Compact || ctx.Err() != nil || generation.Err() != nil {
+			return session, "websocket", err
+		}
+	}
+	_, err = cfg.askHTTP(ctx, messages, q.Effort, images, notify, 0)
+	return "", "http", err
 }
 
 func (a *assistant) poolTurn(ctx, generation context.Context, cfg aiConfig, owner string, q aiQuestion, messages []aiMessage, images []string, notify func(aiProgress)) (string, error) {
@@ -262,31 +304,47 @@ func (a *assistant) poolTurn(ctx, generation context.Context, cfg aiConfig, owne
 			return "", err
 		}
 	}
-	frame, err := s.frame(cfg, q, messages, images)
-	if err != nil {
-		s.cancel()
-		return "", err
-	}
-	if s.maxMessageBytes > 0 && len(frame) > s.maxMessageBytes {
-		s.cancel()
-		return "", errors.New("The request exceeds Pooler’s WebSocket message limit. Remove attachments or switch off live context. No prompt was sent.")
-	}
-	if ctx.Err() != nil || s.conn.Write(ctx, websocket.MessageText, frame) != nil {
-		s.cancel()
-		return "", errors.New("The live connection failed while sending the request. Check Pooler before trying again.")
-	}
-	err = s.receive(ctx, cfg, q.Compact, notify)
-	if err != nil || ctx.Err() != nil {
-		s.cancel()
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", errAIDuration
+	for {
+		frame, err := s.frame(cfg, q, messages, images)
+		if err != nil {
+			s.cancel()
+			return "", err
 		}
-		if ctx.Err() != nil {
-			return "", errors.New("Live request canceled.")
+		if s.maxMessageBytes > 0 && len(frame) > s.maxMessageBytes {
+			s.cancel()
+			if cfg.agent != nil && cfg.agent.rounds > 0 {
+				return "", errors.New("Tool results exceeded the WebSocket frame limit.")
+			}
+			return "", errFrameLimit
 		}
-		return "", err
+		if ctx.Err() != nil || s.conn.Write(ctx, websocket.MessageText, frame) != nil {
+			s.cancel()
+			return "", errors.New("The live connection failed while sending the request. Check the provider before trying again.")
+		}
+		err = s.receive(ctx, cfg, q.Compact, notify)
+		if err != nil || ctx.Err() != nil {
+			s.cancel()
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return "", errAIDuration
+			}
+			if ctx.Err() != nil {
+				return "", errors.New("Live request canceled.")
+			}
+			return "", err
+		}
+		if !cfg.agent.pending() {
+			break
+		}
+		if s.previous == "" {
+			s.cancel()
+			return "", errAIStream
+		}
+		if err := cfg.agent.resolve(ctx, "responses", nil, notify); err != nil {
+			s.cancel()
+			return "", err
+		}
 	}
-	if s.previous == "" && len(s.compact) == 0 {
+	if owner == "" || s.previous == "" && len(s.compact) == 0 {
 		s.cancel()
 		return "", nil
 	}
@@ -321,11 +379,11 @@ func (s *poolSession) receive(ctx context.Context, cfg aiConfig, compact bool, n
 			}
 			if code, ok := cause.(poolCloseCode); ok {
 				if code == 1009 {
-					return errors.New("The WebSocket rejected a large message (1009). Remove attachments or switch off live context.")
+					return errors.New("The WebSocket rejected a large message (1009). Remove attachments or choose HTTP.")
 				}
 				stage += " (" + code.Error() + ")"
 			}
-			return errors.New("The WebSocket closed " + stage + ". Check the proxy and Pooler or switch off live context.")
+			return errors.New("The WebSocket closed " + stage + ". Check the proxy and provider or choose HTTP.")
 		case data := <-s.events:
 			remaining -= len(data)
 			if remaining < 0 {
@@ -410,8 +468,8 @@ func (s *poolSession) receive(ctx context.Context, cfg aiConfig, compact bool, n
 						stream.answer.WriteString(finalText.String())
 					}
 				}
-				if stream.answer.Len() == 0 {
-					return errors.New("Pooler completed the request without a text answer. Check model support or switch off live context.")
+				if stream.answer.Len() == 0 && !cfg.agent.pending() {
+					return errors.New("The provider completed the request without a text answer. Check model support or choose HTTP.")
 				}
 				_, err := stream.finalAnswer()
 				return err
@@ -456,21 +514,21 @@ func poolRejection(data []byte) error {
 	case "previous_response_not_found", "invalid_previous_response_id", "pinned_continuation_unavailable":
 		return errPoolLost
 	case "native_websocket_message_too_large", "request_too_large":
-		return errors.New("Pooler rejected a large request. Remove attachments or switch off live context.")
+		return errors.New("The provider rejected a large request. Remove attachments or choose HTTP.")
 	case "context_length_exceeded":
-		return errors.New("Pooler’s context limit was reached. Start a new chat or attach less data.")
+		return errors.New("The provider’s context limit was reached. Start a new chat or choose a model with a larger context window.")
 	case "max_output_tokens":
 		return errAIOutputLimit
 	case "usage_limit_reached", "usage_limit_exceeded", "insufficient_quota", "credit_balance_exhausted", "api_key_spend_limit_exceeded":
-		return errors.New("Pooler reported a usage limit. Check the account quota.")
+		return errors.New("The provider reported a usage limit. Check the account quota.")
 	case "rate_limit_exceeded", "slow_down", "websocket_connection_limit_reached":
-		return errors.New("Pooler is rate limiting live requests. Wait before retrying.")
+		return errors.New("The provider is rate limiting live requests. Wait before retrying.")
 	case "model_not_found", "unsupported_model", "model_not_supported":
-		return errors.New("Pooler rejected the model. Check model access or choose another model.")
+		return errors.New("The provider rejected the model. Check model access or choose another model.")
 	case "invalid_api_key", "invalid_authentication", "unauthorized", "upstream_unauthorized":
-		return errors.New("Pooler reported an authentication failure. Check the key and upstream account.")
+		return errors.New("The provider reported an authentication failure. Check the key and upstream account.")
 	case "server_is_overloaded", "overloaded_error", "upstream_request_timeout":
-		return errors.New("Pooler’s upstream timed out or is overloaded. Check its status before retrying.")
+		return errors.New("The provider’s upstream timed out or is overloaded. Check its status before retrying.")
 	case "content_filter":
 		return errors.New("The provider filtered the response.")
 	}
@@ -478,13 +536,13 @@ func poolRejection(data []byte) error {
 	case "previous_response_id":
 		return errPoolLost
 	case "reasoning", "reasoning.effort", "reasoning.summary", "model", "input", "max_output_tokens", "client_metadata", "client_metadata.x-codex-turn-metadata", "prompt_cache_key", "stream", "store":
-		return errors.New("Pooler rejected the " + problem.Param + " field. Check model compatibility or switch off live context.")
+		return errors.New("The provider rejected the " + problem.Param + " field. Check model compatibility or choose HTTP.")
 	}
 	if e.Status >= 400 && e.Status <= 599 {
-		return errors.New("Pooler rejected the live request (status " + strconv.Itoa(e.Status) + "). Check the Pooler request log.")
+		return errors.New("The provider rejected the live request (status " + strconv.Itoa(e.Status) + "). Check the provider request log.")
 	}
 	if e.Type == "response.incomplete" {
-		return errors.New("Pooler returned an incomplete answer. Check its request log before retrying.")
+		return errors.New("The provider returned an incomplete answer. Check its request log before retrying.")
 	}
-	return errors.New("Pooler reported a failed live request. Check the Pooler request log or switch off live context.")
+	return errors.New("The provider reported a failed live request. Check the provider request log or choose HTTP.")
 }

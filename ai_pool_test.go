@@ -181,7 +181,7 @@ func TestPoolContinuity(t *testing.T) {
 	}
 	q.Session = first
 	q.Model = "other"
-	call("preview", q, 409)
+	call("ask", q, 409)
 	q.Model = ""
 	q.Messages = []aiMessage{{"user", "second prompt"}}
 	second := call("ask", q, 200)
@@ -191,18 +191,8 @@ func TestPoolContinuity(t *testing.T) {
 	q.Messages[0].Content = "after compact"
 	q.Session = call("ask", q, 200)
 	call("ask", q, 200)
-	call("preview", q, 409)
-	q.Prompt = "review"
-	raw, _ := json.Marshal(q)
-	req := httptest.NewRequest("POST", "/api/ai/preview", bytes.NewReader(raw))
-	req.Header.Set("Content-Type", "application/json")
-	review := httptest.NewRecorder()
-	a.handle(review, req)
-	if review.Code != 200 || !strings.Contains(review.Body.String(), `"reconnect":true`) {
-		t.Fatal("missing local recovery preview")
-	}
-	q.Prompt = ""
-	q.Session = ""
+	call("ask", q, 409)
+	q.Prompt = "start over"
 	q.Messages = []aiMessage{{"user", "first prompt"}, {"assistant", "Answer 1"}, {"user", "start over"}}
 	session := call("ask", q, 200)
 	if calls.Load() != 6 || upgrades.Load() != 2 {
@@ -228,9 +218,24 @@ func TestPoolEndpoint(t *testing.T) {
 		t.Fatal("single reply mode")
 	}
 	c.NoStream = false
-	c.Provider = "OpenAI"
-	if c.poolEndpoint() != "" {
-		t.Fatal("unexpected native mode")
+	for _, provider := range []string{"OpenAI", "Custom", "OpenRouter"} {
+		c.Provider = provider
+		if c.poolEndpoint() != "wss://example.org/proxy/v1/responses" {
+			t.Fatal("wrong standard endpoint", c.poolEndpoint())
+		}
+	}
+	for _, format := range []string{"chat", "messages"} {
+		c.Format = format
+		if c.poolEndpoint() != "" {
+			t.Fatal("unexpected WebSocket", format)
+		}
+	}
+	c.Format = "responses"
+	for _, endpoint := range []string{"https://example.org/v1/chat/completions", "https://u:p@example.org/v1/responses", "https://example.org/v1/responses?secret=abc", "https://example.org/v1/responses#frag"} {
+		c.Endpoint = endpoint
+		if c.poolEndpoint() != "" {
+			t.Fatal("unsafe or unsupported endpoint")
+		}
 	}
 }
 func TestPoolEvents(t *testing.T) {
@@ -313,5 +318,167 @@ func TestPoolBeforeFirstReply(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("socket not closed")
 		}
+	}
+}
+
+// Exercise transport negotiation through the streaming API without any
+// browser-supplied preference. Count actual prompt writes independently.
+func TestAIWebSocketPreference(t *testing.T) {
+	for _, mode := range []string{"standard", "unsupported", "pooler-unsupported", "size", "rejected", "closed", "denied", "limited", "http", "no-stream", "investigation", "investigation-http", "redirect"} {
+		t.Run(mode, func(t *testing.T) {
+			a := aiFixture(t).assistant
+			defer a.stop()
+			var upgrades, posts, frames atomic.Int32
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer test-key" {
+					t.Error("missing provider key")
+				}
+				if r.Method == "POST" {
+					posts.Add(1)
+					var payload struct {
+						Input  []aiMessage
+						Stream bool
+					}
+					if r.URL.Path != "/v1/responses" || json.NewDecoder(r.Body).Decode(&payload) != nil || len(payload.Input) != 1 || (mode == "investigation-http" && payload.Input[0].Content != "question" || mode != "investigation-http" && !strings.HasPrefix(payload.Input[0].Content, "question\n\nDashboard snapshot")) || payload.Stream != (mode != "no-stream") {
+						t.Error("incorrect HTTP payload")
+					}
+					fmt.Fprint(w, `{"output":[{"content":[{"type":"output_text","text":"HTTP result"}]}]}`)
+					return
+				}
+				upgrades.Add(1)
+				if r.Header.Get("Upgrade") != "websocket" || r.Method != "GET" || r.ContentLength > 0 {
+					t.Error("unexpected handshake")
+				}
+				if mode == "pooler-unsupported" {
+					if r.URL.Path != "/backend-api/codex/responses" {
+						t.Error("missing native route")
+					}
+					w.WriteHeader(404)
+					return
+				}
+				if r.URL.Path != "/v1/responses" || r.Header.Get("session-id") != "" {
+					t.Error("standard upgrade used native metadata")
+				}
+				switch mode {
+				case "redirect":
+					w.Header().Set("Location", "/different")
+					w.WriteHeader(307)
+					return
+				case "unsupported", "investigation-http":
+					w.WriteHeader(405)
+					return
+				case "limited":
+					w.WriteHeader(429)
+					return
+				case "denied":
+					w.WriteHeader(401)
+					return
+				case "size":
+					w.Header().Set("x-codex-websocket-max-message-bytes", "5")
+				}
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.CloseNow()
+				for {
+					_, raw, err := conn.Read(r.Context())
+					if err != nil {
+						return
+					}
+					n := frames.Add(1)
+					var event map[string]any
+					if json.Unmarshal(raw, &event) != nil || event["type"] != "response.create" || event["model"] != "model" || event["store"] != false || event["client_metadata"] != nil || event["stream"] != nil || event["prompt_cache_key"] != nil || !bytes.Contains(raw, []byte(`"effort":"high"`)) {
+						t.Error("bad standard frame")
+					}
+					if n == 1 && (!bytes.Contains(raw, []byte("question")) || event["previous_response_id"] != nil) || n == 2 && (event["previous_response_id"] != "internal-anchor" || !bytes.Contains(raw, []byte("follow-up"))) {
+						t.Error("invalid continuation")
+					}
+					if mode == "closed" {
+						return
+					}
+					reply := `{"type":"response.completed","response":{"id":"internal-anchor","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"WS result"}]}]}}`
+					if mode == "rejected" {
+						reply = `{"type":"error","error":{"code":"model_not_found","message":"private"}}`
+					}
+					if conn.Write(r.Context(), websocket.MessageText, []byte(reply)) != nil {
+						return
+					}
+				}
+			}))
+			defer provider.Close()
+			cfg := aiConfig{Revision: "r", Provider: "Custom", Endpoint: provider.URL + "/v1/responses", Format: "responses", Model: "model", Key: "test-key", NoStream: mode == "no-stream"}
+			if mode == "pooler-unsupported" {
+				cfg.Provider = "Codex Pooler"
+			}
+			t.Setenv("PPU_AI_TRUSTED_ENDPOINT", cfg.Endpoint)
+			a.cfg = cfg
+			call := func(prompt, session string) map[string]any {
+				data := map[string]any{"revision": "r", "messages": []aiMessage{{"user", prompt}}, "effort": "high", "session": session}
+				if mode == "http" {
+					data["native"] = false
+				}
+				raw, _ := json.Marshal(data)
+				r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewReader(raw))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Accept", "application/x-ndjson")
+				w := httptest.NewRecorder()
+				a.handle(w, r)
+				body := w.Body.String()
+				lines := strings.Split(strings.TrimSpace(body), "\n")
+				var last map[string]any
+				if w.Code != 200 || strings.Contains(body, "internal-anchor") || strings.Contains(body, "private") || json.Unmarshal([]byte(lines[len(lines)-1]), &last) != nil {
+					t.Fatal(body)
+				}
+				return last
+			}
+			if mode == "investigation" || mode == "investigation-http" {
+				answer, err := a.askInvestigation(t.Context(), cfg, "question", "high", nil)
+				want := "WS result"
+				if mode == "investigation-http" {
+					want = "HTTP result"
+				}
+				a.mu.Lock()
+				idle := len(a.pool)
+				a.mu.Unlock()
+				if err != nil || answer != want || idle != 0 || upgrades.Load() != 1 || frames.Load()+posts.Load() != 1 {
+					t.Fatalf("investigation %q: %v, %d idle sessions", answer, err, idle)
+				}
+				return
+			}
+			last := call("question", "")
+			var wantFrames, wantPosts int32
+			wantUpgrades := int32(1)
+			switch mode {
+			case "standard":
+				session, _ := last["session"].(string)
+				if last["transport"] != "websocket" || last["answer"] != "WS result" || session == "" {
+					t.Fatal(last)
+				}
+				if next := call("follow-up", session); next["answer"] != "WS result" {
+					t.Fatal(next)
+				}
+				wantFrames = 2
+			case "closed", "rejected", "limited", "denied", "redirect":
+				if last["error"] == nil {
+					t.Fatal(last)
+				}
+				if mode == "closed" || mode == "rejected" {
+					wantFrames = 1
+				}
+			default:
+				if mode == "http" || mode == "no-stream" {
+					wantUpgrades = 0
+				}
+				wantPosts = 1
+				if last["transport"] != "http" || last["answer"] != "HTTP result" || last["session"] != nil {
+					t.Fatal(last)
+				}
+			}
+			if frames.Load() != wantFrames || upgrades.Load() != wantUpgrades || posts.Load() != wantPosts {
+				t.Fatalf("upgrades %d, websocket prompts %d, HTTP prompts %d", upgrades.Load(), frames.Load(), posts.Load())
+			}
+		})
 	}
 }

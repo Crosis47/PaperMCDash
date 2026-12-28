@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Ask AI now gathers dashboard diagnostics, saved knowledge, past investigations and current page details automatically. Enter or Send starts the conversation immediately. Models can use read-only tools to investigate across dashboard sources and follow up on findings. File editor questions include the selection or current draft. Automatic investigation settings are unchanged.
+- Streaming Responses requests now prefer WebSockets with HTTP fallback before dispatch. Chat replies show which transport was used.
+
 ## [0.2.0-beta.50] - 2026-12-26
 
 ### Added

@@ -62,7 +62,7 @@ The dashboard downloads direct artifacts from supported providers or accepts man
 2. **Save conversations locally (implemented in v0.2.0-beta.43).** Optional encrypted SQLite history supports named chats, resume across pages, rename, copy, delete and retention controls. OIDC accounts have separate histories. Shared admin logins share history. Screenshots and attachments are excluded.
 3. **Reduce repeated context (implemented in v0.2.0-beta.43).** Opt-in native Codex Pooler WebSocket follow-ups reuse the original connection. Manual compaction and reviewed reconnection are available alongside HTTP.
 4. **Remember server context (implemented in v0.2.0-beta.43).** Editable server knowledge, resolution notes and dated investigation recall are available in Ask AI. Automatic checks have separate sharing controls.
-5. **Expand troubleshooting.** Offer separately enabled web research with citations and bounded diagnostic tools. Show what was checked and require approval before changing server state.
+5. **Expand troubleshooting.** Interactive chat now uses bounded read-only dashboard tools and shows what it checked. Separately enabled web research with citations remains planned. Require approval before changing server state.
 
 ### Optional PostgreSQL storage
 

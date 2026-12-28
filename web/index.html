@@ -564,7 +564,7 @@
           <button type="button" id="incident-save-note" hidden>Save note</button>
         </div>
         <p class="directory" role="status" id="incident-note-status"></p>
-        <p class="directory">Notes are shared with admins and can be included in AI requests when recall is enabled. Keep credentials and personal details out. Marking resolved saves a health snapshot. Reopening removes the note and snapshot.</p>
+        <p class="directory">Notes are shared with admins and may appear in Ask AI chats and in automatic investigations with recall enabled. Keep credentials and personal details out. Marking resolved saves a health snapshot. Reopening removes the note and snapshot.</p>
       </article>
     </div>
   </main>
@@ -596,9 +596,9 @@
         <label class="ai-note">Server knowledge
           <textarea id="ai-knowledge" rows="4" maxlength="4000" placeholder="Server setup, scheduled tasks, known issues and operating constraints"></textarea>
         </label>
-        <p class="directory">Shared with admins and encrypted locally. Leave out credentials and personal details. Attach notes to individual questions or enable automatic sharing below. Clear the text and save to remove it. <span id="ai-knowledge-time"></span></p>
+        <p class="directory">Shared with admins and encrypted locally. Leave out credentials and personal details. Ask AI includes saved notes in chat. Automatic investigations use the separate setting below. Clear the text and save to remove it. <span id="ai-knowledge-time"></span></p>
         <label><input id="ai-suggest-knowledge" type="checkbox" aria-describedby="ai-suggest-help"> Suggest server knowledge from chats and investigations</label>
-        <p class="directory" id="ai-suggest-help">Ask the model to flag lasting facts in new replies. Review and edit suggestions before adding them to shared notes. This makes no extra AI requests and does not attach existing notes.</p>
+        <p class="directory" id="ai-suggest-help">Ask the model to flag lasting facts in new replies. Review and edit suggestions before adding them to shared notes. This makes no extra AI requests.</p>
         <strong>Automatic investigations</strong>
         <div class="ai-fields">
           <label>Investigation model<select id="ai-investigation-model"></select></label>
@@ -1124,7 +1124,7 @@
 {{define "aiProgress"}}<section class="inventory ai-card" id="ai-investigating" hidden></section>{{end}}
 {{define "chat"}}
 <section class="inventory ai-card" id="ai-chat" aria-label="Ask AI" hidden>
-  <div class="files-actions"><strong>{{if eq .Page "assistant" "files"}}Ask AI{{else}}Answer settings{{end}}</strong><button type="button" id="ai-clear">Clear chat</button></div>
+  <div class="files-actions"><strong>{{if eq .Page "assistant" "files"}}Ask AI{{else}}Conversation{{end}}</strong><button type="button" id="ai-clear">Clear chat</button></div>
   <details id="ai-history">
     <summary id="ai-history-label">Saved chats · Temporary chat</summary>
     <fieldset id="ai-history-controls">
@@ -1155,7 +1155,7 @@
   </div>
   <div id="ai-pool" hidden>
     <div class="files-actions">
-      <label><input type="checkbox" id="ai-native" autocomplete="off"> Use live Pooler context (WebSocket)</label>
+      <label><input type="checkbox" id="ai-native" autocomplete="off"> Prefer WebSocket</label>
       <button type="button" id="ai-compact" hidden>Compact context</button>
     </div>
     <p class="directory" id="ai-continuity"></p>
@@ -1168,66 +1168,15 @@
   </div>
   <form id="ai-question" method="post">
     <textarea id="ai-prompt" aria-label="Question" rows="4" maxlength="12000" placeholder="{{if eq .Page "files"}}What does this setting do?{{else}}What would you like to check on your server?{{end}}" required></textarea>
-    <fieldset class="ai-attachments">
-      <legend>Attach to this question (optional)</legend>
-      {{if eq .Page "files"}}
-      <label>Editor text<select id="ai-range"><option value="none">No file text</option><option value="selection">Selected text</option><option value="draft">Entire draft, including unsaved edits</option></select></label>
-      {{else}}
-      {{if eq .Page "investigations"}}
-      <label>Selected investigation<select id="ai-context"><option value="">No investigation</option><option value="incident">Findings and evidence</option><option value="evidence">Evidence only</option></select></label>
-      {{else if eq .Page "logs"}}
-      <label>Log excerpt<select id="ai-context"><option value="">No log text</option><option value="selection">Selected log text</option><option value="lines">Last 50 lines on this filtered page</option></select></label>
-      {{else if eq .Page "errors"}}
-      <label>Diagnostic details<select id="ai-context"><option value="">No error details</option><option value="groups">Filtered error and warning summaries</option><option value="examples">Expanded examples only</option><option value="crash">Start of selected crash report</option></select></label>
-      {{else if eq .Page "console"}}
-      <label>Paper server log<select id="ai-context"><option value="">No server log</option><option value="selection">Selected server log text</option><option value="console">Last 50 displayed log lines</option></select></label>
-      {{else if eq .Page "plugins" "sources" "dashboard"}}
-      <label>Plugin details<select id="ai-context"><option value="">No plugin details</option><option value="plugin" disabled>Open plugin only</option>{{if ne .Page "dashboard"}}<option value="filtered">Filtered plugins and source checks</option>{{end}}</select></label>
-      {{else if eq .Page "history"}}
-      <label>Install history<select id="ai-context"><option value="">No history</option><option value="pending">Pending update summaries</option><option value="history">Filtered install and rollback summaries</option></select></label>
-      {{else if eq .Page "network"}}
-      <label>Network<select id="ai-context"><option value="">No traffic data</option><option value="network">Host and filtered traffic rates without names</option></select></label>
-      {{else if eq .Page "database"}}
-      <label>Database<select id="ai-context"><option value="">No database data</option><option value="database">MariaDB health and current metrics</option></select></label>
-      {{else if eq .Page "repositories"}}
-      <label>Repositories<select id="ai-context"><option value="">No repository data</option><option value="repositories">Filtered provider status and plugin counts</option></select></label>
-      {{else if eq .Page "notifications"}}
-      <label>Notifications<select id="ai-context"><option value="">No notification settings</option><option value="notifications">Channel status and selected events only</option></select></label>
-      {{end}}
-      <label><input type="checkbox" id="ai-health"> Server health snapshot</label>
-      <label><input type="checkbox" id="ai-trend"> Performance trend (2 min) and tick peaks (1 min)</label>
-      <label><input type="checkbox" id="ai-spikes"><span id="ai-spike-label">Slow tick profiles · up to 3 worst ticks in 10 min, including plugin and method names</span></label>
-      <label><input type="checkbox" id="ai-profile"> Latest main-thread profile (plugins and methods)</label>
-      {{if eq .Page "dashboard"}}
-      <label><input type="checkbox" id="ai-tick-range"><span id="ai-tick-label">Tick graph at chat open</span></label>
-      {{end}}
-      <label><input type="checkbox" id="ai-plugins"> Installed plugins and updates</label>
-      {{end}}
-      <label><input type="checkbox" id="ai-attach-knowledge" autocomplete="off"><span id="ai-knowledge-label">Server knowledge</span></label>
-      <label>Previous investigations
-        <select id="ai-recall" autocomplete="off" aria-describedby="ai-recall-help">
-          <option value="">None</option>
-          <option value="related">Related to my question</option>
-          <option value="recent">Most recent</option>
-          <option value="resolved">Resolved only</option>
-        </select>
-      </label>
-      <small id="ai-recall-help" class="directory" hidden>Review up to three dated reports, including AI excerpts and resolution notes. They may contain plugin names or other sensitive details.</small>
-    </fieldset>
+    <p class="directory">Ask AI automatically includes available dashboard data and relevant details from this page. {{if eq .Page "files"}}It also includes selected text or the current draft, including unsaved edits. {{end}}<span id="ai-recipient">The provider</span> can inspect server data using read-only tools. Redaction can miss sensitive information.</p>
+    <p class="directory" id="ai-focus" hidden></p>
     <div class="files-actions">
       <input id="ai-image-files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
       <button id="ai-add-images" type="button">Add images</button>
-      <button type="submit" class="primary">Preview request</button>
+      <button type="submit" class="primary">Send</button>
     </div>
-    <p class="directory">Paste or choose up to 4 images per question. HTTP follow-ups include up to six recent exchanges. Clear chat starts a temporary chat.</p>
+    <p class="directory">Enter sends · Shift+Enter adds a line · Up to 4 images</p>
   </form>
-  <div id="ai-preview" hidden>
-    <strong id="ai-review-title"></strong>
-    <p class="directory">Review the text below for secrets{{if eq .Page "logs" "errors" "console"}}, player names, IP addresses and commands{{end}}. Automatic redaction can miss sensitive values.</p>
-    <p id="ai-preview-notices" class="directory" role="status" hidden></p>
-    <pre id="ai-outgoing" tabindex="0"></pre>
-    <div class="files-actions"><button id="ai-send" class="primary" type="button">Send to provider</button><button id="ai-back" type="button">Back</button></div>
-  </div>
   <div id="ai-progress" hidden></div>
   <p id="ai-status" class="directory" role="status"></p>
 </section>

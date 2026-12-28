@@ -83,10 +83,11 @@ func TestAIPageChat(t *testing.T) {
 		}
 		dialog := path != "/assistant"
 		for marker, want := range map[string]bool{
-			`id="ai-chat"`: true, `src="/ai.js"`: true, `<legend>Attach to this question`: true,
+			`id="ai-chat"`: true, `src="/ai.js"`: true, `<legend>Attach to this question`: false,
 			`id="page-ask"`: dialog, `id="ai-dialog"`: dialog,
-			`id="ai-context"`: dialog,
-			`id="detail-ask"`: path == "/" || path == "/updates" || path == "/plugins" || path == "/sources",
+			`id="ai-context"`: false, `id="ai-health"`: false, `id="ai-recall"`: false,
+			`Ask AI automatically includes`: true,
+			`id="detail-ask"`:               path == "/" || path == "/updates" || path == "/plugins" || path == "/sources",
 		} {
 			if n := strings.Count(body, marker); n > 1 || (n == 1) != want {
 				t.Errorf("%s has %d instances of %s, expected present=%t", path, n, marker, want)
@@ -140,7 +141,7 @@ func TestAIConversation(t *testing.T) {
 		if n == 2 && (!bytes.Contains(data, []byte(`"reasoning":{"effort":"high"}`)) || !bytes.Contains(data, []byte(`"model":"a"`))) {
 			t.Error("missing chat overrides")
 		}
-		if r.Header.Get("Authorization") != "Bearer private-key-value" || bytes.Contains(data, []byte("private")) || !bytes.Contains(data, []byte("ExamplePlugin")) || !bytes.Contains(data, []byte(`"store":false`)) {
+		if r.Header.Get("Authorization") != "Bearer private-key-value" || bytes.Contains(data, []byte("private")) || !bytes.Contains(data, []byte("ExamplePlugin")) || !bytes.Contains(data, []byte("[redacted]")) || !bytes.Contains(data, []byte(`"store":false`)) {
 			t.Error("incorrect request or disclosure")
 		}
 		io.WriteString(w, `{"output":[{"content":[{"type":"output_text","text":"works"}]}]}`)
@@ -178,15 +179,8 @@ func TestAIConversation(t *testing.T) {
 	if cfg.Key != c.Key || cfg.Revision == "" || cfg.InvestigationModel != "auto" || cfg.InvestigationEffort != "low" {
 		t.Fatal("settings did not survive reload")
 	}
-	q := aiQuestion{Revision: cfg.Revision, Plugins: true, Health: true, Messages: []aiMessage{{"user", "What is wrong?\npassword: private-secret\napi_key: private-other"}}}
-	call("POST", "ask", q, 400)
-	data := call("POST", "preview", q, 200)
-	if bytes.Contains(data, []byte("private")) || !bytes.Contains(data, []byte("[redacted]")) || calls.Load() != 0 {
-		t.Fatal("preview leaked data or dispatched a request")
-	}
-	if err := json.Unmarshal(data, &q.Messages); err != nil {
-		t.Fatal(err)
-	}
+	q := aiQuestion{Revision: cfg.Revision, Messages: []aiMessage{{"user", "What is wrong?\npassword: private-secret\napi_key: private-other"}}}
+	q.Prompt = q.Messages[0].Content
 	q.Image = "https://example.org/screenshot.png"
 	call("POST", "ask", q, 400)
 	q.Image = ""
@@ -196,7 +190,6 @@ func TestAIConversation(t *testing.T) {
 	q.Model, q.Effort = "a", "invalid"
 	call("POST", "ask", q, 400)
 	q.Effort = "high"
-	call("POST", "preview", q, 200)
 	call("POST", "ask", q, 200)
 	if calls.Load() != 2 || app.assistant.cfg != cfg {
 		t.Fatal("chat changed provider settings or dispatched extra requests")

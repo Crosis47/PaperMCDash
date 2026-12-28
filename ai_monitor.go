@@ -225,7 +225,7 @@ func (a *assistant) investigate(ctx context.Context, cfg aiConfig, now time.Time
 	cfg.Model = report.Model
 	var last time.Time
 	var partial string
-	report.Answer, err = cfg.askInvestigation(generation, prompt, report.Effort, func(p aiProgress) {
+	report.Answer, err = a.askInvestigation(generation, cfg, prompt, report.Effort, func(p aiProgress) {
 		partial = cfg.visibleAnswer(p.Answer)
 		if time.Since(last) < 250*time.Millisecond {
 			return

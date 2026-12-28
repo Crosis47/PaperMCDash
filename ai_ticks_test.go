@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -44,20 +45,13 @@ func TestAIIndividualTickEvidence(t *testing.T) {
 			t.Fatal("unexpected plugin profile disclosure")
 		}
 	}
-	preview := func(profile bool) string {
-		t.Helper()
-		msgs, err := app.assistant.prepare(aiQuestion{Health: true, Trend: true, Profile: profile, Messages: []aiMessage{{Role: "user", Content: "Why did ticks spike?"}}}, &aiPreview{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return msgs[0].Content
+	msgs, err := app.assistant.prepare(httptest.NewRequest("POST", "/api/ai/ask", nil), aiQuestion{Messages: []aiMessage{{Role: "user", Content: "Why did ticks spike?"}}}, &aiTurnInfo{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	body := preview(false)
-	if strings.Count(body, `"tickDiagnostics"`) != 1 || !strings.Contains(body, `"maxMSPT": 21.8`) || !strings.Contains(body, `"maxMs": 200`) || !strings.Contains(body, `"elapsedMs": 24`) || strings.Contains(body, "Hidden") {
+	body := msgs[0].Content
+	if strings.Count(body, `"tickDiagnostics"`) != 1 || !strings.Contains(body, `"maxMSPT": 21.8`) || !strings.Contains(body, `"maxMs": 200`) || !strings.Contains(body, `"elapsedMs": 24`) || !strings.Contains(body, "HiddenMethod") {
 		t.Fatal(body)
-	}
-	if !strings.Contains(preview(true), "HiddenMethod") {
-		t.Fatal("selected profile missing")
 	}
 	h.Stats.Intervals[0].OverBudget = 0
 	raw, _ = json.Marshal(h)

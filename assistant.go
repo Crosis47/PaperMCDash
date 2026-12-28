@@ -154,24 +154,18 @@ func (a *assistant) saveLocked(ctx context.Context, c aiConfig, remove bool) err
 }
 
 type aiQuestion struct {
-	Spikes    bool        `json:"spikes,omitempty"`
-	SpikeTime int64       `json:"spikeTime,omitempty"`
-	Knowledge bool        `json:"knowledge,omitempty"`
-	Recall    string      `json:"recall,omitempty"`
-	Native    bool        `json:"native,omitempty"`
-	Session   string      `json:"session,omitempty"`
-	Compact   bool        `json:"compact,omitempty"`
-	Prompt    string      `json:"prompt,omitempty"`
-	Image     string      `json:"image,omitempty"`
-	Images    []string    `json:"images,omitempty"`
-	Model     string      `json:"model,omitempty"`
-	Effort    string      `json:"effort,omitempty"`
-	Revision  string      `json:"revision"`
-	Messages  []aiMessage `json:"messages"`
-	Health    bool        `json:"health"`
-	Trend     bool        `json:"trend"`
-	Profile   bool        `json:"profile"`
-	Plugins   bool        `json:"plugins"`
+	PageContext string      `json:"pageContext,omitempty"`
+	SpikeTime   int64       `json:"spikeTime,omitempty"`
+	Native      bool        `json:"native,omitempty"`
+	Session     string      `json:"session,omitempty"`
+	Compact     bool        `json:"compact,omitempty"`
+	Prompt      string      `json:"prompt,omitempty"`
+	Image       string      `json:"image,omitempty"`
+	Images      []string    `json:"images,omitempty"`
+	Model       string      `json:"model,omitempty"`
+	Effort      string      `json:"effort,omitempty"`
+	Revision    string      `json:"revision"`
+	Messages    []aiMessage `json:"messages"`
 }
 
 func profileEvidence(p *tickProfile) map[string]any {
@@ -188,64 +182,20 @@ func profileEvidence(p *tickProfile) map[string]any {
 	}
 }
 
-// Preview notices are local UI feedback and must never enter provider input.
-type aiPreview struct {
-	Notices  []string    `json:"notices,omitempty"`
-	Messages []aiMessage `json:"messages"`
-	Question string      `json:"question"`
+// The browser receives only the sanitized question and local notices.
+// Never echo the assembled snapshot into the transcript.
+type aiTurnInfo struct {
+	Question string   `json:"question,omitempty"`
+	Redacted bool     `json:"redacted,omitempty"`
+	Notices  []string `json:"notices,omitempty"`
 }
 
-func (a *assistant) prepare(q aiQuestion, preview *aiPreview) ([]aiMessage, error) {
+const aiTextLimit = 96 << 10
+
+func (a *assistant) prepare(r *http.Request, q aiQuestion, info *aiTurnInfo) ([]aiMessage, error) {
 	n := len(q.Messages)
 	if n == 0 || n > 13 || n%2 == 0 {
 		return nil, errors.New("Start a new conversation.")
-	}
-	if preview != nil {
-		context := map[string]any{}
-		if err := a.previewMemory(q, context, preview); err != nil {
-			return nil, err
-		}
-		if q.Spikes {
-			archive, _ := a.app.console.spikeArchive(time.Now())
-			var selected []spikeTick
-			for _, s := range archive.Spikes {
-				if q.SpikeTime == 0 || q.SpikeTime == s.Time {
-					selected = append(selected, s)
-				}
-			}
-			if len(selected) > 0 {
-				context["slowTickProfiles"] = spikeEvidence(selected, true)
-			} else {
-				preview.Notices = append(preview.Notices, "No matching slow tick profiles. Enable spike-profiler in the companion and wait for a tick over 50 ms.")
-			}
-		}
-		if q.Health || q.Trend || q.Profile {
-			h := a.app.aiReadings()
-			if q.Profile {
-				p := h.Profile
-				if !h.Live || p == nil || p.Samples == 0 {
-					preview.Notices = append(preview.Notices, "No main-thread profile was available. Run dashprofile in the Paper console to capture one.")
-				} else {
-					context["mainThreadProfile"] = profileEvidence(p)
-				}
-			}
-			if q.Health {
-				context["server"] = a.app.healthEvidence(h)
-			}
-			if q.Trend && q.Health {
-				context["performanceTrend"] = sampledTrend(h)
-			} else if q.Trend {
-				context["performanceTrend"] = healthTrend(h)
-			}
-		}
-		if q.Plugins {
-			context["plugins"] = a.app.aiPlugins()
-		}
-		if len(context) > 0 {
-			context["assembledAt"] = time.Now().UTC()
-			data, _ := json.MarshalIndent(context, "", "  ")
-			q.Messages[n-1].Content += "\n\nDashboard snapshot\n" + string(data)
-		}
 	}
 	total := 0
 	for i, m := range q.Messages {
@@ -253,19 +203,36 @@ func (a *assistant) prepare(q aiQuestion, preview *aiPreview) ([]aiMessage, erro
 			return nil, errors.New("Invalid conversation.")
 		}
 		clean := redactAI(m.Content)
-		if preview == nil && clean != m.Content {
-			return nil, errors.New("Review redactions before sending.")
+		if i == n-1 {
+			info.Redacted = clean != m.Content || strings.Contains(clean, "[redacted]")
+			info.Question = redactAI(q.Prompt)
 		}
 		q.Messages[i].Content = clean
 		total += len(clean)
 	}
+	last := &q.Messages[n-1]
+	room := aiTextLimit - len(last.Content)
+	if room < 0 {
+		return nil, errors.New("The question and editor text are too large. Shorten the question or select a smaller range.")
+	}
+	reserve := min(total-len(last.Content), 16<<10, room/3)
+	extra, err := a.dashboardContext(r, q, info, room-reserve)
+	if err != nil {
+		return nil, err
+	}
+	extra = redactAI(extra)
+	last.Content += extra
+	total += len(extra)
 	// Keep complete exchanges together when a long saved conversation is resumed.
-	for preview != nil && total > 96<<10 && len(q.Messages) > 1 {
+	for total > aiTextLimit && len(q.Messages) > 1 {
 		total -= len(q.Messages[0].Content) + len(q.Messages[1].Content)
 		q.Messages = q.Messages[2:]
 	}
-	if total > 96<<10 {
-		return nil, errors.New("Too much context. Select fewer lines or clear the chat.")
+	if total > aiTextLimit {
+		return nil, errors.New("Too much context. Shorten the message.")
+	}
+	if len(q.Messages) < n {
+		info.Notices = append(info.Notices, "Older messages were omitted to fit the request.")
 	}
 	return q.Messages, nil
 }
@@ -353,11 +320,8 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 	decode := func(dst any) bool {
 		content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		limit := int64(192 << 10)
-		if route == "POST /api/ai/preview" {
-			limit = 2 << 20
-		}
 		if route == "POST /api/ai/ask" {
-			limit += maxChatImages * maxImageEncoded
+			limit = (2 << 20) + maxChatImages*maxImageEncoded
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 		decoder.DisallowUnknownFields()
@@ -462,8 +426,9 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, true)
-	case "POST /api/ai/preview", "POST /api/ai/ask":
-		var q aiQuestion
+	case "POST /api/ai/ask":
+		// Streaming clients prefer WebSocket unless they explicitly choose HTTP.
+		q := aiQuestion{Native: r.Header.Get("Accept") == "application/x-ndjson" && cfg.poolEndpoint() != ""}
 		if !decode(&q) {
 			return
 		}
@@ -483,50 +448,32 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Choose a supported reasoning level.")
 			return
 		}
-		preview := r.URL.Path == "/api/ai/preview"
+		var info aiTurnInfo
 		var owner string
 		if q.Native || q.Session != "" || q.Compact {
 			var ok bool
 			owner, ok = a.chatOwner(r)
-			if !ok || !q.Native || cfg.poolEndpoint() == "" || (!preview && !q.Compact && r.Header.Get("Accept") != "application/x-ndjson") {
-				writeError(w, 400, "Choose a streaming Codex Pooler Responses endpoint for a live chat.")
+			if !ok || !q.Native || cfg.poolEndpoint() == "" || (!q.Compact && r.Header.Get("Accept") != "application/x-ndjson") {
+				writeError(w, 400, "Choose a streaming Responses endpoint for a live chat.")
 				return
 			}
-			if q.Compact && (preview || q.Session == "" || len(q.Messages) != 0 || len(q.Images) != 0 || q.Image != "") || !q.Compact && q.Session != "" && len(q.Messages) != 1 {
+			if q.Compact && (cfg.Provider != "Codex Pooler" || q.Session == "" || len(q.Messages) != 0 || len(q.Images) != 0 || q.Image != "") {
 				writeError(w, 400, "Invalid live chat request.")
 				return
 			}
-			if q.Session != "" && a.poolLookup(owner, q.Session, cfg, false) == nil {
-				if preview && q.Prompt != "" {
-					writeJSON(w, 200, map[string]bool{"reconnect": true})
-					return
+			if q.Session != "" {
+				if a.poolLookup(owner, q.Session, cfg, false) == nil {
+					if q.Compact || q.Prompt == "" {
+						writeError(w, 409, errPoolLost.Error())
+						return
+					}
+					// No prompt has been sent. Reconnect with recent text only.
+					q.Session = ""
+					info.Notices = append(info.Notices, "Live session expired. Reconnecting with recent messages.")
+				} else if !q.Compact && len(q.Messages) > 0 {
+					q.Messages = q.Messages[len(q.Messages)-1:]
 				}
-				writeError(w, 409, errPoolLost.Error())
-				return
 			}
-		}
-		var messages []aiMessage
-		var review *aiPreview
-		if preview {
-			review = &aiPreview{}
-		}
-		var err error
-		if !q.Compact {
-			messages, err = a.prepare(q, review)
-		}
-		if err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
-		if preview {
-			if q.Prompt != "" {
-				review.Messages = messages
-				review.Question = redactAI(q.Prompt)
-				writeJSON(w, 200, review)
-				return
-			}
-			writeJSON(w, 200, messages)
-			return
 		}
 		select {
 		case a.slots <- struct{}{}:
@@ -555,13 +502,23 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]string{"session": session})
 			return
 		}
+		account, admin := a.chatOwner(r)
+		if !admin {
+			account = ""
+		}
+		cfg.agent = &aiAgent{a: a, owner: account}
+		messages, err := a.prepare(r.WithContext(ctx), q, &info)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
 		if r.Header.Get("Accept") == "application/x-ndjson" {
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Accel-Buffering", "no")
 			send, stop := aiStreamWriter(ctx, w, cancel)
 			defer stop()
-			send(aiProgress{})
+			send(info)
 			var latest aiProgress
 			notify := func(p aiProgress) {
 				latest = p
@@ -570,12 +527,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 					send(p)
 				}
 			}
-			var session string
-			if q.Native {
-				session, err = a.poolTurn(ctx, generation, cfg, owner, q, messages, images, notify)
-			} else {
-				_, err = cfg.askHTTP(ctx, messages, q.Effort, images, notify, 0)
-			}
+			session, transport, err := a.streamTurn(ctx, generation, cfg, owner, q, messages, images, notify)
 			if cause := context.Cause(ctx); cause == errAIDuration {
 				err = cause
 			}
@@ -593,7 +545,8 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 					Suggestion string `json:"suggestion,omitempty"`
 					Done       bool   `json:"done"`
 					Session    string `json:"session,omitempty"`
-				}{latest, suggestion, true, session})
+					Transport  string `json:"transport"`
+				}{latest, suggestion, true, session, transport})
 			}
 			return
 		}

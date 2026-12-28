@@ -1525,7 +1525,7 @@ function setupHealth() {
   const tickRange = chartRange('tick-range');
   tickRange.bind(graph, healthTime, 500);
   let frozenTicks, frozenHistory, tickScale;
-  if ($('ai-tick-range')) {
+  if ($('page-ask')) {
     window.dashboardTickRange = () => playback && summarizeTickGraph(frozenTicks || ticks, tickRange.period(plotTime(playback)));
   }
   tickRange.onChange(() => {

@@ -153,6 +153,9 @@ func (c aiConfig) readAIResponse(body io.Reader, notify func(aiProgress)) (strin
 		if json.Unmarshal(raw, &reply) != nil {
 			return "", errAIStream
 		}
+		if err := c.agent.collect(c.Format, "", raw); err != nil {
+			return "", err
+		}
 		if err := s.complete(reply); err != nil {
 			return "", err
 		}
@@ -174,6 +177,13 @@ func (s *aiStream) finalAnswer() (string, error) {
 		return "", errAIStream
 	}
 	p := s.snapshot(true)
+	if g := s.cfg.agent; g != nil {
+		g.tokens += p.Tokens
+		if g.pending() {
+			return "", nil
+		}
+		p.Tokens = g.tokens
+	}
 	p.Answer = strings.TrimSpace(p.Answer)
 	if p.Answer == "" || len(p.Answer) > 64<<10 || len(p.Summary) > 64<<10 {
 		return "", errAIStream
@@ -292,6 +302,9 @@ func (s *aiStream) event(name string, data []byte) error {
 	if name == "error" {
 		return errAIStream
 	}
+	if err := s.cfg.agent.collect(s.cfg.Format, name, data); err != nil {
+		return err
+	}
 	switch s.cfg.Format {
 	case "responses":
 		switch name {
@@ -364,7 +377,7 @@ func (s *aiStream) event(name string, data []byte) error {
 			switch choice.Finish {
 			case "length":
 				return errAIOutputLimit
-			case "stop":
+			case "stop", "tool_calls":
 				s.finished = true
 			case "":
 			default:

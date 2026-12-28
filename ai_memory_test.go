@@ -11,23 +11,20 @@ import (
 	"time"
 )
 
-func TestAIOptionalEvidencePreview(t *testing.T) {
+func TestAIChatWithoutOptionalData(t *testing.T) {
 	app := aiFixture(t)
 	a := app.assistant
 	a.cfg = aiConfig{Revision: "r", InvestigationKnowledge: true}
-	q := aiQuestion{Revision: "r", Prompt: "How is the server?", Knowledge: true, Profile: true, Health: true, Plugins: true, Trend: true, Recall: "recent"}
+	q := aiQuestion{Revision: "r", Prompt: "How is the server?"}
 	q.Messages = []aiMessage{{"user", q.Prompt}}
-	data, _ := json.Marshal(q)
-	r := httptest.NewRequest("POST", "/api/ai/preview", bytes.NewReader(data))
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	a.handle(w, r)
-	var review aiPreview
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &review) != nil || len(review.Messages) != 1 || len(review.Notices) != 3 {
-		t.Fatal(w.Body.String())
+	r := httptest.NewRequest("POST", "/api/ai/ask", nil)
+	var review aiTurnInfo
+	messages, err := a.prepare(r, q, &review)
+	if err != nil || len(messages) != 1 || len(review.Notices) != 0 {
+		t.Fatal(err, review)
 	}
-	text := review.Messages[0].Content
-	for _, want := range []string{q.Prompt, "performanceTrend", "ExamplePlugin", "pluginCount"} {
+	text := messages[0].Content
+	for _, want := range []string{q.Prompt, "server", "ExamplePlugin", "pluginCount"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %s: %s", want, text)
 		}
@@ -37,9 +34,7 @@ func TestAIOptionalEvidencePreview(t *testing.T) {
 			t.Fatalf("unexpected provider input %q", omit)
 		}
 	}
-	if _, err := a.prepare(aiQuestion{Messages: review.Messages}, nil); err != nil {
-		t.Fatal(err)
-	}
+
 }
 
 func TestAIHistoryProjection(t *testing.T) {
@@ -125,19 +120,12 @@ func TestAIServerMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = app.assistant
-	preview := func(knowledge bool, mode string) string {
-		t.Helper()
-		q := aiQuestion{Prompt: "tick spikes", Messages: []aiMessage{{"user", "tick spikes"}}, Knowledge: knowledge, Recall: mode}
-		messages, err := a.prepare(q, &aiPreview{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return messages[0].Content
+	q := aiQuestion{Prompt: "tick spikes", Messages: []aiMessage{{"user", "tick spikes"}}}
+	messages, err := a.prepare(httptest.NewRequest("POST", "/api/ai/ask", nil), q, &aiTurnInfo{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := preview(false, ""); got != "tick spikes" {
-		t.Fatal("implicit attachment", got)
-	}
-	if got := preview(true, "related"); !strings.Contains(got, "Sundays") || !strings.Contains(got, "Tuesday") || !strings.Contains(got, "prior hypothesis") || strings.Contains(got, "OldPlugin") {
+	if got := messages[0].Content; !strings.Contains(got, "Sundays") || !strings.Contains(got, "Tuesday") || !strings.Contains(got, "prior hypothesis") || strings.Contains(got, "OldPlugin") {
 		t.Fatal(got)
 	}
 	cfg.InvestigationKnowledge = true
