@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.51] - 2026-12-28
+
 ### Changed
 
 - Ask AI now gathers dashboard diagnostics, saved knowledge, past investigations and current page details automatically. Enter or Send starts the conversation immediately. Models can use read-only tools to investigate across dashboard sources and follow up on findings. File editor questions include the selection or current draft. Automatic investigation settings are unchanged.
@@ -510,7 +512,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.50...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.51...HEAD
+[0.2.0-beta.51]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.50...v0.2.0-beta.51
 [0.2.0-beta.50]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.49...v0.2.0-beta.50
 [0.2.0-beta.49]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.48...v0.2.0-beta.49
 [0.2.0-beta.48]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.47...v0.2.0-beta.48
