@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0-beta.52] - 2026-12-28
+
 ### Added
 
 - Ask AI can search encrypted tick history by player or time, measure recurring spikes and check matching slow-tick profiles across Paper and dashboard restarts. Retention defaults to 90 days and can be set to 1–365 days.
@@ -516,7 +518,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Sign in through OpenID Connect, including Authentik, with viewer and admin access by subject or group.
 - Customize the dashboard name, logo, accent, and browser appearance.
 
-[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.51...HEAD
+[Unreleased]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.52...HEAD
+[0.2.0-beta.52]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.51...v0.2.0-beta.52
 [0.2.0-beta.51]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.50...v0.2.0-beta.51
 [0.2.0-beta.50]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.49...v0.2.0-beta.50
 [0.2.0-beta.49]: https://github.com/Crosis47/PaperMCDash/compare/v0.2.0-beta.48...v0.2.0-beta.49
