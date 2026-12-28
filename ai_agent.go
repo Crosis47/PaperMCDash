@@ -39,10 +39,19 @@ func (g *aiAgent) configure(p map[string]any, format string) {
 		{"server_health", "Read live Paper health and scan status."},
 		{"performance_trend", "Read sampled health, GC and individual tick statistics."},
 		{"plugin_inventory", "List installed plugin versions and release candidates. Use inspect_dashboard for detailed checks."},
+		{"tick_history", fmt.Sprintf("Search up to %d days of individual Paper ticks and matched stack profiles, even after live graphs expire. Supply player for an exact case-insensitive sampled name. Optional start/end are RFC3339 with offset. windowSeconds defaults to 180. For recurring spikes supply minGapMs and maxGapMs between slow ticks. Omit bounds to find the densest window.", g.a.app.tickDays())},
 		{"inspect_dashboard", "Inspect one section. query filters plugins by name, investigations by topic, logs/errors/crashes by literal text. For ticks, query selects the end time in Unix ms. For database_analysis it sets the latest bucket start in Unix ms (30 days of database and tick history). Leave query empty to browse. file selects an exact log or crash filename from archives, default latest. offset skips matching rows (or database samples), starting at 0."},
 	} {
 		props := map[string]any{}
 		schema := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+		if spec.name == "tick_history" {
+			for _, k := range []string{"player", "start", "end"} {
+				props[k] = map[string]string{"type": "string"}
+			}
+			for _, k := range []string{"windowSeconds", "minGapMs", "maxGapMs"} {
+				props[k] = map[string]any{"type": "integer", "minimum": 0}
+			}
+		}
 		if spec.name == "inspect_dashboard" {
 			props["section"] = map[string]any{"type": "string", "enum": dashboardSections}
 			props["query"] = map[string]any{"type": "string"}

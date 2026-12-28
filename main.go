@@ -48,25 +48,26 @@ type snapshot struct {
 }
 
 type dashboard struct {
-	assistant     *assistant
-	mcp           http.Handler
-	live          liveBus
-	branding      branding
-	oidc          *oidcAuth
-	db            *sql.DB
-	credentials   *credentialStore
-	notifications *notifier
-	console       *paperConsole
-	files         *fileManager
-	delivery      *updateDelivery
-	paper         *paperUpdater
-	provider      *modrinth
-	catalog       *sourceCatalog
-	ctx           context.Context
-	worker        sync.WaitGroup
-	mu            sync.Mutex
-	state         snapshot
-	pending       bool
+	tickHistoryDays int
+	assistant       *assistant
+	mcp             http.Handler
+	live            liveBus
+	branding        branding
+	oidc            *oidcAuth
+	db              *sql.DB
+	credentials     *credentialStore
+	notifications   *notifier
+	console         *paperConsole
+	files           *fileManager
+	delivery        *updateDelivery
+	paper           *paperUpdater
+	provider        *modrinth
+	catalog         *sourceCatalog
+	ctx             context.Context
+	worker          sync.WaitGroup
+	mu              sync.Mutex
+	state           snapshot
+	pending         bool
 }
 
 func main() {
@@ -180,6 +181,9 @@ func run() error {
 	app.worker.Go(func() { app.notifications.monitorHealth(ctx) })
 	if app.assistant != nil {
 		app.worker.Go(func() { app.assistant.monitor(ctx) })
+		if app.console != nil {
+			app.worker.Go(func() { app.assistant.recordTickHistory(ctx) })
+		}
 	}
 	app.worker.Go(func() { app.monitorUpdates(ctx) })
 	app.worker.Go(app.monitorPaper)

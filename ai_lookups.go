@@ -15,6 +15,7 @@ import (
 )
 
 type dashboardArgs struct {
+	tickSearch
 	Section, Query, File string
 	Offset               int
 }
@@ -35,6 +36,8 @@ func toolJSON(v any) string {
 func (g *aiAgent) reader(ctx context.Context, name string, q dashboardArgs) (string, func() string) {
 	app := g.a.app
 	switch name {
+	case "tick_history":
+		return "historical ticks and profiles", func() string { return g.a.searchTicks(ctx, q.tickSearch, time.Now()) }
 	case "server_health":
 		return "server health", func() string { return toolJSON(app.aiHealth()) }
 	case "performance_trend":
@@ -173,10 +176,7 @@ func (g *aiAgent) inspect(ctx context.Context, q dashboardArgs) string {
 		results = results[min(q.Offset, len(results)):]
 		addRows(&s, "investigations", results[:min(5, len(results))], 20<<10)
 	case "ticks":
-		archive, err := app.console.spikeArchive(now)
-		if err != nil {
-			return "Tick archive unavailable or expired."
-		}
+		archive, _ := app.console.spikeArchive(now)
 		var index []string
 		for _, tick := range archive.Spikes {
 			if strconv.FormatInt(tick.Time, 10) == query {
@@ -185,9 +185,21 @@ func (g *aiAgent) inspect(ctx context.Context, q dashboardArgs) string {
 			index = append(index, fmt.Sprintf("%d %.2f ms", tick.Time, tick.MS))
 		}
 		if query != "" {
-			return "No retained capture with that end time."
+			if stamp, err := strconv.ParseInt(query, 10, 64); err == nil {
+				if tick, ok := g.a.historyProfile(ctx, stamp); ok {
+					return toolJSON(spikeEvidence([]spikeTick{tick}, true))
+				}
+			}
+			for _, tick := range g.a.investigationTicks() {
+				if strconv.FormatInt(tick.Time, 10) == query {
+					data := spikeEvidence([]spikeTick{tick}, len(tick.Traces) > 0)
+					data["source"] = "isolated saved investigation, no player attribution"
+					return toolJSON(data)
+				}
+			}
+			return "No retained capture with that end time. Use tick_history for historical timings and exact profileEndMs."
 		}
-		return toolJSON(index[min(q.Offset, len(index)):])
+		return toolJSON(map[string]any{"savedInvestigations": g.a.isolatedTicks(0, now.UnixMilli()), "liveCaptures": index[min(q.Offset, len(index)):], "history": "Use tick_history for earlier sessions and expired live graphs."})
 	case "archives", "logs", "errors", "crashes":
 		if app.console != nil {
 			return app.console.lookupLog(ctx, q)

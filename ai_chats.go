@@ -44,6 +44,9 @@ type savedChat struct {
 }
 
 func (app *dashboard) purgeExpiredChats(ctx context.Context) error {
+	if err := app.purgeTickHistory(ctx, time.Now()); err != nil {
+		return err
+	}
 	_, err := app.db.ExecContext(ctx, "DELETE FROM assistant_chats WHERE expires<=?", time.Now().Unix())
 	return err
 }
@@ -53,7 +56,7 @@ func (app *dashboard) expireChats(ctx context.Context) {
 	defer timer.Stop()
 	for {
 		if err := app.purgeExpiredChats(ctx); err != nil && ctx.Err() == nil {
-			log.Print("Cannot remove expired Ask AI chats")
+			log.Print("Cannot clean up Ask AI chats and tick history")
 		}
 		select {
 		case <-ctx.Done():

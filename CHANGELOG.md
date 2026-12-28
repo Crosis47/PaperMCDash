@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Ask AI can search encrypted tick history by player or time, measure recurring spikes and check matching slow-tick profiles across Paper and dashboard restarts. Retention defaults to 90 days and can be set to 1–365 days.
+
 ## [0.2.0-beta.51] - 2026-12-28
 
 ### Changed

@@ -53,7 +53,7 @@ func agentFixture(t *testing.T) (*dashboard, *atomic.Int32) {
 				Tools    []json.RawMessage
 				Previous string `json:"previous_response_id"`
 			}
-			if json.Unmarshal(raw, &frame) != nil || len(frame.Tools) != 4 || len(frame.Input) == 0 {
+			if json.Unmarshal(raw, &frame) != nil || len(frame.Tools) != 5 || !bytes.Contains(raw, []byte(`"name":"tick_history"`)) || len(frame.Input) == 0 {
 				t.Error("bad frame")
 				return
 			}

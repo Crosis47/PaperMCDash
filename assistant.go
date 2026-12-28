@@ -299,7 +299,7 @@ func (a *assistant) handle(w http.ResponseWriter, r *http.Request) {
 	case "GET /api/ai/settings":
 		hasKey := cfg.Key != ""
 		cfg.Key = ""
-		writeJSON(w, 200, map[string]any{"settings": cfg, "hasKey": hasKey, "poolEndpoint": cfg.poolEndpoint(), "healthAvailable": a.app.console != nil,
+		writeJSON(w, 200, map[string]any{"settings": cfg, "hasKey": hasKey, "poolEndpoint": cfg.poolEndpoint(), "tickRetentionDays": a.app.tickDays(), "healthAvailable": a.app.console != nil,
 			"logAvailable": a.app.console != nil && a.app.console.logPath != "", "databaseAvailable": a.app.notifications.maria != nil})
 		return
 	case "GET /api/ai/investigations":

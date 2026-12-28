@@ -35,11 +35,14 @@ func (r healthReport) message() healthMessage {
 // One file monitor serves every open Dashboard and Updates tab. Each client
 // needs only the most recent snapshot, even if its connection falls behind.
 type healthFeed struct {
-	direct    healthReport
-	received  time.Time
-	mu        sync.Mutex
-	listeners map[chan healthMessage]struct{}
-	current   healthMessage
+	// Bounded overlap for the history writer, independent of browser subscribers.
+	historyTicks []tickReading
+	historyWake  chan struct{}
+	direct       healthReport
+	received     time.Time
+	mu           sync.Mutex
+	listeners    map[chan healthMessage]struct{}
+	current      healthMessage
 }
 
 func (feed *healthFeed) subscribe(directory string) (<-chan healthMessage, func()) {

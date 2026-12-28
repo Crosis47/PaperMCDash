@@ -592,6 +592,7 @@
         <p class="directory" id="ai-model-status" role="status"></p>
         <p class="directory">Shared by dashboard admins. Changing the provider, endpoint or format clears the saved key. Private endpoints must match PPU_AI_TRUSTED_ENDPOINT.</p>
         <label><input id="ai-no-stream" type="checkbox"> Use single JSON replies for providers without streaming support</label>
+        <p class="directory">With a provider configured, Ask AI keeps <span id="ai-tick-retention">90 days</span> of encrypted tick timings and sampled player presence for local searches. It keeps the latest 2,048 slow-tick profiles and a sample of older profiles from that period. Removing the provider clears this history.</p>
         <label><input id="ai-editor" type="checkbox"> Offer Ask AI in the file editor</label>
         <label class="ai-note">Server knowledge
           <textarea id="ai-knowledge" rows="4" maxlength="4000" placeholder="Server setup, scheduled tasks, known issues and operating constraints"></textarea>

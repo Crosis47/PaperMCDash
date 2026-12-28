@@ -163,6 +163,15 @@ func (c *paperConsole) pushHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.CloseNow()
+	defer func() {
+		// Wake the recorder without blocking the companion or waiting for the next poll.
+		c.feed.mu.Lock()
+		defer c.feed.mu.Unlock()
+		select {
+		case c.feed.historyWake <- struct{}{}:
+		default:
+		}
+	}()
 	ws.SetReadLimit(512 << 10)
 	var previous time.Time
 	var mode string
@@ -202,6 +211,9 @@ func (c *paperConsole) pushHealth(w http.ResponseWriter, r *http.Request) {
 				points = points[1:]
 			}
 			report.Samples = append(append([]healthPoint(nil), points...), point)
+		}
+		if feed.historyWake != nil {
+			feed.retainTicks(report)
 		}
 		feed.direct = report
 		feed.mu.Unlock()

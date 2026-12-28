@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,12 @@ import (
 )
 
 func (app *dashboard) setupAssistants(password string) error {
+	// Cleanup runs even while the chat feature is disabled.
+	days, err := strconv.Atoi(envOr("PPU_AI_TICK_RETENTION_DAYS", strconv.Itoa(defaultTickDays)))
+	if err != nil || days < 1 || days > 365 {
+		return errors.New("PPU_AI_TICK_RETENTION_DAYS must be a whole number from 1 to 365")
+	}
+	app.tickHistoryDays = days
 	if token := os.Getenv("PPU_MCP_TOKEN"); token != "" {
 		if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || token == password {
 			return errors.New("PPU_MCP_TOKEN must be a separate random secret of at least 32 characters without spaces")

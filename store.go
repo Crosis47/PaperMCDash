@@ -42,6 +42,14 @@ func openStore(ctx context.Context, directory string) (*sql.DB, error) {
 	CREATE TABLE IF NOT EXISTS assistant_settings (
 		scope TEXT PRIMARY KEY, config BLOB NOT NULL, last_attempt INTEGER NOT NULL DEFAULT 0, report BLOB
 	);
+	CREATE TABLE IF NOT EXISTS assistant_ticks (
+		scope TEXT NOT NULL, kind INTEGER NOT NULL, stamp INTEGER NOT NULL,
+		payload BLOB NOT NULL, PRIMARY KEY(scope,kind,stamp)
+	);
+	CREATE INDEX IF NOT EXISTS assistant_ticks_expiry ON assistant_ticks(stamp);
+	CREATE INDEX IF NOT EXISTS assistant_tick_profiles ON assistant_ticks(scope, stamp / 900000, stamp) WHERE kind=1;
+	CREATE TRIGGER IF NOT EXISTS remove_assistant_ticks AFTER DELETE ON assistant_settings
+	BEGIN DELETE FROM assistant_ticks WHERE scope=OLD.scope; END;
 	CREATE TABLE IF NOT EXISTS assistant_chats (
 		scope TEXT NOT NULL, owner TEXT NOT NULL, id TEXT NOT NULL,
 		version INTEGER NOT NULL, updated INTEGER NOT NULL, expires INTEGER NOT NULL,

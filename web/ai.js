@@ -1200,7 +1200,7 @@
   endpoint.oninput = format.onchange = updateKey;
 
   async function load() {
-    const {settings, poolEndpoint, hasKey, healthAvailable, logAvailable, databaseAvailable} = await request('/api/ai/settings');
+    const {settings, poolEndpoint, hasKey, tickRetentionDays, healthAvailable, logAvailable, databaseAvailable} = await request('/api/ai/settings');
     clear();
     setupChat(settings, poolEndpoint);
     const ready = !!config.revision;
@@ -1228,6 +1228,7 @@
       box.checked = !!checked;
       box.disabled = !available && !checked;
     }
+    $('ai-tick-retention').textContent = tickRetentionDays + (tickRetentionDays === 1 ? ' day' : ' days');
     $('ai-availability').textContent = [!healthAvailable && 'Performance and memory need Paper companion health.',
       !logAvailable && 'Log detection needs a configured Paper log.', !databaseAvailable && 'Database detection needs MariaDB monitoring.'].filter(Boolean).join(' ');
     $('ai-provider').open = !ready || location.hash === '#ai-provider';

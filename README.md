@@ -145,7 +145,7 @@ After you send a question, the panel shows elapsed time and partial text as it a
 
 Watch automatic investigations on **Investigations** or **Ask AI**. Live previews are temporary and visible to dashboard admins. The completed report replaces the preview.
 
-Admins share the provider settings and investigation history. The dashboard encrypts both in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears settings, investigation history and all admins’ saved chats for this server and login configuration. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
+Admins share the provider settings and investigation history. The dashboard encrypts both in SQLite with the local `provider-credentials.key`. Protect the key and database together. A blank API key keeps the previous key only for the same provider, endpoint and format. **Remove provider** clears settings, tick history, investigation history and all admins’ saved chats for this server and login configuration. Disabling the environment flag hides the feature and stops requests while retaining saved settings.
 
 Ask AI builds a fresh, read-only snapshot locally for each question, including follow-ups. You can ask about the whole server from any panel. Depending on what the dashboard can read, the snapshot includes these details.
 
@@ -211,6 +211,22 @@ Use an updated dashboard to see the unavailable-lock marker. When both phases ex
 When `spike-profiler` is enabled, the companion reads [Spark](https://docs.papermc.io/paper/profiling/) locally if available. The public Spark API supplies 10-second TPS and average and peak MSPT near capture time. With a compatible background execution sampler, expand **Spark background profile** for up to five server-thread methods ranked by approximate self sample share. These are aggregates over the displayed portion of Spark’s one-minute window. Use the per-tick stack and waits to determine which activity actually coincided with the spike. A method can appear in the same window without running during the slow tick.
 
 The call tree uses a best-effort read-only adapter to Paper’s bundled Spark internals. Versions, sampler engines and thread grouping can differ. If Spark is disabled, incompatible or occupied by a manual profile, the companion continues collecting tick data. It never starts, stops or exports Spark profiles. Some engines publish after a window rotates. The companion checks again for up to two minutes, without resending earlier AI requests. Spark method names follow the slow tick call-path sharing choice. Timing-only automatic investigations omit them.
+
+**Searching earlier sessions in Ask AI**
+
+With Ask AI enabled and a provider saved, the dashboard records the companion’s individual tick timings locally for 90 days by default, even with the browser closed and automatic investigations off. Ask a question like “While Alex was playing earlier today, what caused ticks to exceed 50 ms every three to five seconds for about three minutes?” The model can search by player or time, count consecutive spike intervals without crossing gaps in coverage, and compare matching stack samples, CPU time and garbage collection pauses. The live chart can stay on its current range.
+
+The dashboard encrypts tick batches, server-specific player name hashes and slow-tick profiles in SQLite. Within the chosen retention window, it keeps the latest 2,048 profiles and samples older captures across 15-minute intervals. Hourly cleanup keeps up to 64 profiles per interval in addition to any protected recent captures. Individual timings remain searchable even when a detailed profile has been removed. A 90-day test at 20 TPS with 20 players and one synthetic 24-frame profile per minute used about 2.3 GiB in SQLite. Larger or more frequent stack profiles and larger rosters need more space.
+
+Set `PPU_AI_TICK_RETENTION_DAYS` to a whole number from 1 to 365 and restart the dashboard (recreate the container for Compose). Provider settings show the active duration. Shortening it permanently removes expired samples during cleanup. SQLite reuses freed space. Increasing it preserves future data and cannot bring back deleted samples.
+
+The search uses sampled presence at the end of each batch. Session boundaries are approximate. Searches return matches without sharing the roster. Expired history is hidden and cleaned up hourly. Removing the provider clears it. Recording itself makes no provider calls.
+
+**Restart persistence.** Keep the dashboard data directory (`PPU_DATA`, or `/data` in Docker) on persistent storage. The Compose example uses the `dashboard-data` named volume. Reuse that volume when replacing the container. Back up `inventory.sqlite` and `provider-credentials.key` together with the dashboard stopped. Keep the same plugins mount path and login configuration so the dashboard opens the same server history.
+
+Committed samples survive Paper and dashboard restarts within the configured window. The dashboard checks for updates every five seconds and makes a final save on companion WebSocket disconnect or graceful dashboard shutdown. A sudden stop can lose readings that have not yet been published or committed. The search treats gaps and tick counter resets as separate periods.
+
+Timing data needs companion health reports. For stack samples, enable the companion’s `spike-profiler` and make its snapshot readable by the dashboard. Heavy bursts can displace profiles before collection. Missing samples, recorder downtime and disabled profiling limit what can be attributed. Older saved investigations can supply isolated observations, but cannot recreate missing tick sequences.
 
 The companion retains up to 24 ticks over 50 ms for ten minutes, favoring both recent and long ticks. It waits about three seconds for delayed events, then publishes a bounded `plugins/PaperMCDash/spikes.json` snapshot. The dashboard needs read access to this file even with live telemetry. The snapshot includes class and method names, plugin labels and numeric thread IDs. It excludes thread names, raw file paths, socket addresses and arguments. Treat the file and the JVM's local JFR repository as sensitive. Turning off the recorder with `dashreload` stops collection and clears the snapshot. Previously saved investigation evidence remains in encrypted history.
 
@@ -930,6 +946,7 @@ The scanner reads top-level JARs, including those with duplicate declared plugin
 | | `PPU_RCON_PASSWORD` | Required when configuring RCON |
 | | `PPU_PASSWORD` | HTTP Basic authentication disabled |
 | | `PPU_AI_ENABLED` | Dashboard AI disabled |
+| | `PPU_AI_TICK_RETENTION_DAYS` | 90 days (1–365) |
 | | `PPU_AI_TRUSTED_ENDPOINT` | No private endpoint allowed |
 | | `PPU_MCP_TOKEN` | Read-only MCP endpoint disabled |
 

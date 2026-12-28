@@ -108,6 +108,12 @@ func (a *assistant) dashboardContext(r *http.Request, q aiQuestion, info *aiTurn
 	if q.SpikeTime != 0 {
 		i := slices.IndexFunc(ticks, func(t spikeTick) bool { return t.Time == q.SpikeTime })
 		if i < 0 {
+			if stored, ok := a.historyProfile(ctx, q.SpikeTime); ok {
+				ticks = []spikeTick{stored}
+				i = 0
+			}
+		}
+		if i < 0 {
 			info.Notices = append(info.Notices, "The selected tick profile has expired or is unavailable.")
 			s.add("selectedTick", map[string]any{"endUnixMs": q.SpikeTime, "available": false})
 		} else {
